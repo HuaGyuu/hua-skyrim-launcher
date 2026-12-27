@@ -1,0 +1,49 @@
+mod archive;
+mod base;
+mod commands;
+mod error;
+mod inifile;
+mod launch;
+mod model;
+mod plugins;
+mod saves;
+mod store;
+mod util;
+
+use commands::AppState;
+use store::Store;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let root = Store::default_root();
+    if let Err(error) = Store::new(root.clone()).ensure_root() {
+        eprintln!("无法创建启动器数据目录 {}：{error}", root.display());
+    }
+
+    tauri::Builder::default()
+        .manage(AppState { root })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_dashboard,
+            commands::pick_folder,
+            commands::pick_archives,
+            commands::register_base,
+            commands::create_instance,
+            commands::clone_instance,
+            commands::get_instance,
+            commands::update_instance,
+            commands::delete_instance,
+            commands::install_mod,
+            commands::set_mod_enabled,
+            commands::move_mod,
+            commands::remove_mod,
+            commands::launch_instance,
+            commands::backup_saves,
+            commands::read_latest_log,
+            commands::open_instance_folder,
+            commands::open_saves_folder,
+            commands::open_data_folder,
+            commands::open_base_folder,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

@@ -1,0 +1,104 @@
+export type Accent = "gold" | "frost" | "ember" | "moss" | "violet" | "rose";
+
+export const ACCENTS: { id: Accent; label: string; color: string }[] = [
+  { id: "gold", label: "琥珀", color: "#e8b45a" },
+  { id: "frost", label: "霜蓝", color: "#7fd7f0" },
+  { id: "ember", label: "余烬", color: "#f08b5a" },
+  { id: "moss", label: "苔绿", color: "#86c99a" },
+  { id: "violet", label: "暮紫", color: "#b8a2f2" },
+  { id: "rose", label: "蔷薇", color: "#f08ca6" }
+];
+
+export type BaseInfo = {
+  path: string;
+  valid: boolean;
+  gameVersion: string | null;
+  sksePresent: boolean;
+  pluginCount: number;
+  warnings: string[];
+  errors: string[];
+};
+
+export type InstanceSummary = {
+  id: string;
+  name: string;
+  accent: Accent | string;
+  createdAt: number;
+  lastPlayedAt: number | null;
+  modCount: number;
+  enabledModCount: number;
+  saveCount: number;
+  activePluginCount: number;
+  missingMasterCount: number;
+};
+
+export type ModEntry = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  plugins: string[];
+  fileCount: number;
+  sizeBytes: number;
+  rootFileCount: number;
+  sourceArchive: string;
+  installedAt: number;
+};
+
+export type SaveEntry = {
+  fileName: string;
+  modifiedAt: number;
+  sizeBytes: number;
+  hasCoSave: boolean;
+};
+
+export type BackupEntry = {
+  id: string;
+  createdAt: number;
+  kind: "auto" | "manual";
+  fileCount: number;
+  sizeBytes: number;
+};
+
+export type MissingMaster = {
+  plugin: string;
+  master: string;
+  modName: string | null;
+};
+
+export type InstancePaths = {
+  root: string;
+  mods: string;
+  saves: string;
+  config: string;
+  logs: string;
+  backups: string;
+};
+
+export type LaunchLogInfo = {
+  fileName: string;
+  modifiedAt: number;
+};
+
+export type InstanceDetail = {
+  summary: InstanceSummary;
+  mods: ModEntry[];
+  saves: SaveEntry[];
+  backups: BackupEntry[];
+  activePlugins: string[];
+  missingMasters: MissingMaster[];
+  paths: InstancePaths;
+  latestLog: LaunchLogInfo | null;
+  base: BaseInfo | null;
+};
+
+export type Dashboard = {
+  base: BaseInfo | null;
+  instances: InstanceSummary[];
+  dataRoot: string;
+  version: string;
+};
+
+export type LaunchResult = {
+  logPath: string;
+  helperPid: number;
+};

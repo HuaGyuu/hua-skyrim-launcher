@@ -1,0 +1,140 @@
+# HUA · 天际启动器
+
+**HUA Skyrim Launcher** 是一个面向《The Elder Scrolls V: Skyrim Special Edition》的轻量实例启动器。
+
+它不提供游戏下载，而是使用你自己准备好的游戏本体；在这个共享本体之上创建多个互相隔离的实例，
+每个实例拥有独立的 Mod、存档、INI、插件列表和根目录层。启动时通过 SKSE 进入对应的实例，
+不会把当前实例的 Mod 文件写回共享本体，也不会与其他实例共用存档。
+
+> 当前版本：`0.1.0` · 许可证：GPL-3.0-or-later · 平台：Windows 10/11 x64
+
+## 界面预览
+
+默认是白色主调 + 天际蓝强调色；设置页可以切换“晴空 / 夜幕”模式，以及蓝、青、紫、金、玫瑰五种强调色。
+
+![浅色首页](docs/screenshots/home-light.png)
+
+![浅色实例页](docs/screenshots/instance-light.png)
+
+![浅色设置页](docs/screenshots/settings-light.png)
+
+![深色设置页](docs/screenshots/settings-dark.png)
+
+## 功能
+
+- **共享本体，实例隔离**：一份 Skyrim SE 本体可以挂载多个实例；每个实例单独保存 `mods`、`saves`、`config`、`plugins.txt` 与 `overwrite`。
+- **本地 Mod 导入**：支持 `.zip` / `.7z`；自动识别 `Data/` 包装层、`meshes` / `textures` / `SKSE` 等数据目录，以及 ENB / ReShade / DLL 等根目录文件。
+- **启用、停用与优先级**：按列表顺序决定文件覆盖优先级；排在顶部的 Mod 文件优先。
+- **插件列表与前置检查**：读取 TES4 插件头部的 MAST 记录，按 master 依赖排序，发现缺失前置时阻止启动并给出说明。
+- **独立存档与自动备份**：使用每实例唯一的虚拟存档目录；启动前自动备份已有存档（保留最近 12 份自动备份），也支持手动备份。
+- **独立 INI**：每个实例一份 `Skyrim.ini` / `SkyrimPrefs.ini`，不会更改真实“文档”目录里的配置。
+- **每个实例自己的 ENB / ReShade / DLSS 层**：这些不在 `Data` 下的文件可以作为根目录 Mod 导入，仅对当前实例生效。
+- **好看的桌面体验**：自绘无边框标题栏、白色主调 + 蓝色强调色、可切换晴空/夜幕与五种强调色、实例卡片、页面/页签/弹窗/列表动效，并支持 `prefers-reduced-motion`。
+
+### 当前限制
+
+- 暂不支持 FOMOD 安装向导；检测到 `fomod/ModuleConfig.xml` 时会拒绝安装并提示。请先用其他工具处理，或等待后续版本。
+- 暂不支持 `.rar`；请转换为 `.zip` / `.7z`。
+- 加载顺序使用“官方 master 优先 + 插件 master 依赖 + Mod 优先级”的确定性排序，尚未接入 LOOT 规则库，也没有冲突补丁生成。
+- 暂未提供单独禁用某个插件、恢复历史备份的界面。
+- 根目录里已经存在的 ENB / ReShade / 游戏本体文件属于共享层；要让它们按实例隔离，请把这类文件作为根目录 Mod 导入实例，并保持共享本体干净。
+- 一个实例绑定一个已登记的本体；如果同时管理 1.5.97 和 1.6.x，请分别登记两个本体。
+
+## 使用
+
+1. 通过 Steam 准备一份干净的 **Skyrim Special Edition** 本体，并安装与游戏版本匹配的 **SKSE**。
+2. 启动 HUA 天际启动器，点击“选择游戏本体”，指向包含 `SkyrimSE.exe` 与 `Data\Skyrim.esm` 的目录。
+3. 新建实例，设置名称与主题色。
+4. 在实例的“Mod”页导入本地 `.zip` / `.7z`，调整启用状态和优先级。
+5. 点击“启动游戏”，启动器会准备 USVFS 映射并通过 `skse64_loader.exe` 启动。
+
+启动器数据默认位于：
+
+```text
+%LOCALAPPDATA%\hua-skyrim-launcher\
+  config.json
+  instances\<实例 ID>\
+    instance.json
+    mods\<Mod ID>\data|root
+    saves\
+    config\          # 虚拟的“文档\My Games\Skyrim Special Edition”
+    localappdata\    # 虚拟的 %LOCALAPPDATA%\Skyrim Special Edition
+    overwrite\data|root
+    logs\
+    backups\saves\
+  runtime\           # 内置的 USVFS 启动助手与运行库
+```
+
+## 构建
+
+### 环境
+
+- Windows 10/11 x64
+- [Rust](https://rustup.rs/) stable MSVC 工具链
+- Node.js 20+ 与 pnpm
+- Visual Studio（含 C++ 桌面开发工具与 CMake；用于构建 USVFS 启动助手）
+- WebView2 Runtime（Windows 11 自带；Windows 10 通常已随 Edge 安装）
+
+### 步骤
+
+```powershell
+# 1. 前端依赖
+pnpm install
+
+# 2. 构建 C++ USVFS 启动助手（会输出到 helper/bin）
+.\scripts\build-helper.ps1
+
+# 3. 开发运行
+pnpm tauri dev
+
+# 4. 构建可执行文件
+pnpm tauri build --no-bundle
+```
+
+如果使用 VS 18 的 CMake 生成器遇到 v143 工具集问题，`scripts/build-helper.ps1` 会自动使用
+Visual Studio 开发环境 + Ninja 构建；这是当前验证过的路径。
+
+### 测试
+
+```powershell
+cd src-tauri
+cargo test
+cd ..
+pnpm check
+pnpm build
+```
+
+## 架构
+
+```text
+Svelte UI
+   │ Tauri commands
+Rust 内核（实例 / Mod / 插件 / 存档 / 启动配置）
+   │ 生成 TSV 启动计划 + 内嵌启动助手
+C++ USVFS 助手（只在游戏进程树内可见的虚拟文件系统）
+   └─ skse64_loader.exe → SkyrimSE.exe
+```
+
+- 游戏本体本体只读地参与映射；Mod 目录和每实例覆盖目录按优先级叠加到 `Data` 与游戏根目录。
+- 存档通过每实例唯一的 `sLocalSavePath=Saves\__HUA_<id>__\` 重定向，并把该虚拟目录映射到实例 `saves`。
+- `Skyrim.ini`、`SkyrimPrefs.ini`、`plugins.txt`、`loadorder.txt` 使用文件级映射重定向到实例目录。
+- 游戏或工具在 `Data` / 游戏根目录创建的新文件写入实例的 `overwrite`，不会污染共享本体。
+
+## 第三方与许可
+
+本项目以 **GNU GPL v3 或更高版本** 发布；完整条款见 [LICENSE](LICENSE)，第三方声明见 [NOTICE.md](NOTICE.md)。
+
+USVFS 归属声明（按 USVFS 许可证要求）：
+
+> **usvfs - User-Space Virtual File System, Copyright (C) Sebastian Herbord**
+>
+> ModOrganizer2 Team · <https://github.com/ModOrganizer2/usvfs>
+
+USVFS 以 GPLv3 及 GPLv3 第 7 条附加许可授权；对应源码位于 `third_party/usvfs/`（v0.5.7.2），
+SDK 与运行库位于 `third_party/usvfs-sdk/`。`helper/bin/` 中还随附了 Microsoft Visual C++
+运行库的可再分发文件，适用 Microsoft 的许可，详见 `NOTICE.md`。
+
+## 致谢
+
+- [Mod Organizer 2](https://github.com/ModOrganizer2/modorganizer) 与 USVFS 项目：虚拟文件系统与大量可参考的启动/映射实践。
+- Svelte、Tauri、zip-rs、sevenz-rust2、rfd 及所有开源依赖的作者。

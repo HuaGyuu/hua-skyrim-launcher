@@ -1,0 +1,49 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { BaseInfo, Dashboard, InstanceDetail, LaunchResult } from "./types";
+
+function cleanError(error: unknown): Error {
+  if (typeof error === "string") return new Error(error);
+  if (error instanceof Error) return error;
+  return new Error(String(error ?? "未知错误"));
+}
+
+async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (error) {
+    throw cleanError(error);
+  }
+}
+
+export const api = {
+  getDashboard: () => call<Dashboard>("get_dashboard"),
+  pickFolder: () => call<string | null>("pick_folder"),
+  pickArchives: () => call<string[]>("pick_archives"),
+  registerBase: (path: string) => call<BaseInfo>("register_base", { path }),
+  createInstance: (name: string, accent: string) =>
+    call<InstanceDetail>("create_instance", { name, accent }),
+  cloneInstance: (id: string) => call<InstanceDetail>("clone_instance", { id }),
+  getInstance: (id: string) => call<InstanceDetail>("get_instance", { id }),
+  updateInstance: (id: string, name: string | null, accent: string | null) =>
+    call<InstanceDetail>("update_instance", { id, name, accent }),
+  deleteInstance: (id: string) => call<void>("delete_instance", { id }),
+  installMod: (instanceId: string, archivePath: string) =>
+    call<InstanceDetail>("install_mod", { instanceId, archivePath }),
+  setModEnabled: (instanceId: string, modId: string, enabled: boolean) =>
+    call<InstanceDetail>("set_mod_enabled", { instanceId, modId, enabled }),
+  moveMod: (instanceId: string, modId: string, direction: 1 | -1) =>
+    call<InstanceDetail>("move_mod", { instanceId, modId, direction }),
+  removeMod: (instanceId: string, modId: string) =>
+    call<InstanceDetail>("remove_mod", { instanceId, modId }),
+  launchInstance: (id: string) => call<LaunchResult>("launch_instance", { id }),
+  backupSaves: (id: string) => call<InstanceDetail>("backup_saves", { id }),
+  readLatestLog: (id: string) => call<string | null>("read_latest_log", { id }),
+  openInstanceFolder: (id: string) => call<void>("open_instance_folder", { id }),
+  openSavesFolder: (id: string) => call<void>("open_saves_folder", { id }),
+  openDataFolder: () => call<void>("open_data_folder"),
+  openBaseFolder: () => call<void>("open_base_folder")
+};
+
+export function errorText(error: unknown): string {
+  return cleanError(error).message;
+}

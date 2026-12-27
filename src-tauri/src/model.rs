@@ -1,0 +1,186 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginRef {
+    pub name: String,
+    #[serde(default)]
+    pub masters: Vec<String>,
+    #[serde(default)]
+    pub is_light: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Config {
+    #[serde(default)]
+    pub base_path: Option<String>,
+    #[serde(default)]
+    pub schema_version: u32,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            base_path: None,
+            schema_version: 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModEntry {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    #[serde(default)]
+    pub plugins: Vec<String>,
+    #[serde(default)]
+    pub file_count: u64,
+    #[serde(default)]
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub root_file_count: u64,
+    #[serde(default)]
+    pub source_archive: String,
+    #[serde(default)]
+    pub installed_at: i64,
+    /// Plugin headers (masters / light flag) kept for load-order calculation.
+    /// Not part of the UI contract; the frontend simply ignores this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub plugin_headers: Vec<PluginRef>,
+}
+
+impl ModEntry {
+    pub fn effective_plugin_headers(&self) -> Vec<PluginRef> {
+        if !self.plugin_headers.is_empty() {
+            return self.plugin_headers.clone();
+        }
+        self.plugins
+            .iter()
+            .map(|name| PluginRef {
+                name: name.clone(),
+                masters: Vec::new(),
+                is_light: false,
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceMeta {
+    pub id: String,
+    pub name: String,
+    pub accent: String,
+    pub created_at: i64,
+    #[serde(default)]
+    pub last_played_at: Option<i64>,
+    #[serde(default)]
+    pub mods: Vec<ModEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BaseInfo {
+    pub path: String,
+    pub valid: bool,
+    pub game_version: Option<String>,
+    pub skse_present: bool,
+    pub plugin_count: usize,
+    pub warnings: Vec<String>,
+    pub errors: Vec<String>,
+    #[serde(skip)]
+    pub plugins: Vec<PluginRef>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingMaster {
+    pub plugin: String,
+    pub master: String,
+    pub mod_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveEntry {
+    pub file_name: String,
+    pub modified_at: i64,
+    pub size_bytes: u64,
+    pub has_co_save: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupEntry {
+    pub id: String,
+    pub created_at: i64,
+    pub kind: String,
+    pub file_count: usize,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstancePaths {
+    pub root: String,
+    pub mods: String,
+    pub saves: String,
+    pub config: String,
+    pub logs: String,
+    pub backups: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchLogInfo {
+    pub file_name: String,
+    pub modified_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceSummary {
+    pub id: String,
+    pub name: String,
+    pub accent: String,
+    pub created_at: i64,
+    pub last_played_at: Option<i64>,
+    pub mod_count: usize,
+    pub enabled_mod_count: usize,
+    pub save_count: usize,
+    pub active_plugin_count: usize,
+    pub missing_master_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceDetail {
+    pub summary: InstanceSummary,
+    pub mods: Vec<ModEntry>,
+    pub saves: Vec<SaveEntry>,
+    pub backups: Vec<BackupEntry>,
+    pub active_plugins: Vec<String>,
+    pub missing_masters: Vec<MissingMaster>,
+    pub paths: InstancePaths,
+    pub latest_log: Option<LaunchLogInfo>,
+    pub base: Option<BaseInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Dashboard {
+    pub base: Option<BaseInfo>,
+    pub instances: Vec<InstanceSummary>,
+    pub data_root: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaunchResult {
+    pub log_path: String,
+    pub helper_pid: u32,
+}

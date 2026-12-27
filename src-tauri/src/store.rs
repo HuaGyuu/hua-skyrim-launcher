@@ -1,0 +1,487 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::archive::install_archive;
+use crate::base::{read_global_active_plugins, validate_base};
+use crate::error::{AppError, AppResult, ResultExt};
+use crate::inifile::seed_config_files;
+use crate::launch::{latest_log_info, read_latest_log};
+use crate::model::{
+    BaseInfo, Config, Dashboard, InstanceDetail, InstanceMeta, InstancePaths, InstanceSummary,
+};
+use crate::plugins::compute_load_order;
+use crate::saves::{backup_saves, count_saves, list_backups, list_saves};
+use crate::util::{
+    copy_dir_all, new_id, now_ms, read_json, sanitize_accent, sanitize_name, validate_instance_id,
+    validate_mod_id, write_json,
+};
+
+#[derive(Debug, Clone)]
+pub struct Store {
+    root: PathBuf,
+}
+
+impl Store {
+    pub fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    pub fn default_root() -> PathBuf {
+        if let Ok(value) = std::env::var("HSL_DATA_DIR") {
+            if !value.trim().is_empty() {
+                return PathBuf::from(value);
+            }
+        }
+        dirs::data_local_dir()
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("hua-skyrim-launcher")
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn ensure_root(&self) -> AppResult<()> {
+        fs::create_dir_all(self.instances_dir())
+            .with_context(|| format!("无法创建数据目录 {}", self.root.display()))
+    }
+
+    fn config_path(&self) -> PathBuf {
+        self.root.join("config.json")
+    }
+
+    fn instances_dir(&self) -> PathBuf {
+        self.root.join("instances")
+    }
+
+    pub fn load_config(&self) -> AppResult<Config> {
+        let path = self.config_path();
+        if !path.is_file() {
+            return Ok(Config::default());
+        }
+        read_json::<Config>(&path)
+    }
+
+    fn save_config(&self, config: &Config) -> AppResult<()> {
+        write_json(&self.config_path(), config)
+    }
+
+    pub fn instance_dir(&self, id: &str) -> AppResult<PathBuf> {
+        validate_instance_id(id)?;
+        Ok(self.instances_dir().join(id))
+    }
+
+    pub fn load_meta(&self, id: &str) -> AppResult<InstanceMeta> {
+        let dir = self.instance_dir(id)?;
+        let meta_path = dir.join("instance.json");
+        if !meta_path.is_file() {
+            return Err(AppError::msg("实例不存在，或已被删除"));
+        }
+        let meta: InstanceMeta = read_json(&meta_path)?;
+        if meta.id != id {
+            return Err(AppError::msg("实例数据与目录不匹配，已停止操作"));
+        }
+        Ok(meta)
+    }
+
+    pub fn save_meta(&self, meta: &InstanceMeta) -> AppResult<()> {
+        let dir = self.instance_dir(&meta.id)?;
+        write_json(&dir.join("instance.json"), meta)
+    }
+
+    fn create_instance_dirs(&self, dir: &Path) -> AppResult<()> {
+        for sub in [
+            "mods",
+            "saves",
+            "config",
+            "localappdata",
+            "overwrite/data",
+            "overwrite/root",
+            "logs",
+            "backups/saves",
+        ] {
+            fs::create_dir_all(dir.join(sub))
+                .with_context(|| format!("无法创建实例目录 {}", dir.join(sub).display()))?;
+        }
+        Ok(())
+    }
+
+    pub fn base_info(&self) -> Option<BaseInfo> {
+        let config = self.load_config().ok()?;
+        let path = config.base_path?;
+        Some(validate_base(Path::new(&path)))
+    }
+
+    pub fn register_base(&self, input: &Path) -> AppResult<BaseInfo> {
+        let info = validate_base(input);
+        if !info.valid {
+            let message = if info.errors.is_empty() {
+                "这不是有效的《天际特别版》游戏目录".to_string()
+            } else {
+                info.errors.join("；")
+            };
+            return Err(AppError::msg(message));
+        }
+        let mut config = self.load_config().unwrap_or_default();
+        config.base_path = Some(info.path.clone());
+        config.schema_version = 1;
+        self.save_config(&config)?;
+        Ok(info)
+    }
+
+    fn list_instance_ids(&self) -> Vec<String> {
+        let Ok(entries) = fs::read_dir(self.instances_dir()) else {
+            return Vec::new();
+        };
+        let mut ids: Vec<String> = entries
+            .flatten()
+            .filter(|entry| entry.file_type().map(|t| t.is_dir()).unwrap_or(false))
+            .filter_map(|entry| {
+                let name = entry.file_name().to_string_lossy().to_string();
+                (validate_instance_id(&name).is_ok()
+                    && entry.path().join("instance.json").is_file())
+                .then_some(name)
+            })
+            .collect();
+        ids.sort();
+        ids
+    }
+
+    fn paths_for(&self, dir: &Path) -> InstancePaths {
+        InstancePaths {
+            root: dir.to_string_lossy().to_string(),
+            mods: dir.join("mods").to_string_lossy().to_string(),
+            saves: dir.join("saves").to_string_lossy().to_string(),
+            config: dir.join("config").to_string_lossy().to_string(),
+            logs: dir.join("logs").to_string_lossy().to_string(),
+            backups: dir.join("backups").join("saves").to_string_lossy().to_string(),
+        }
+    }
+
+    fn summarize(
+        &self,
+        meta: &InstanceMeta,
+        dir: &Path,
+        base: Option<&BaseInfo>,
+        global_active: Option<&std::collections::HashSet<String>>,
+    ) -> InstanceSummary {
+        let base_plugins = base.map(|b| b.plugins.as_slice()).unwrap_or(&[]);
+        let load = compute_load_order(base_plugins, &meta.mods, global_active);
+        InstanceSummary {
+            id: meta.id.clone(),
+            name: meta.name.clone(),
+            accent: meta.accent.clone(),
+            created_at: meta.created_at,
+            last_played_at: meta.last_played_at,
+            mod_count: meta.mods.len(),
+            enabled_mod_count: meta.mods.iter().filter(|m| m.enabled).count(),
+            save_count: count_saves(dir),
+            active_plugin_count: load.order.len(),
+            missing_master_count: load.missing_masters.len(),
+        }
+    }
+
+    pub fn dashboard(&self) -> AppResult<Dashboard> {
+        let base = self.base_info();
+        let global_active = read_global_active_plugins();
+        let mut instances = Vec::new();
+        for id in self.list_instance_ids() {
+            let Ok(meta) = self.load_meta(&id) else {
+                continue;
+            };
+            let Ok(dir) = self.instance_dir(&id) else {
+                continue;
+            };
+            instances.push(self.summarize(
+                &meta,
+                &dir,
+                base.as_ref(),
+                global_active.as_ref(),
+            ));
+        }
+        instances.sort_by(|a, b| {
+            b.last_played_at
+                .unwrap_or(0)
+                .cmp(&a.last_played_at.unwrap_or(0))
+                .then_with(|| b.created_at.cmp(&a.created_at))
+        });
+        Ok(Dashboard {
+            base,
+            instances,
+            data_root: self.root.to_string_lossy().to_string(),
+            version: env!("CARGO_PKG_VERSION").to_string(),
+        })
+    }
+
+    pub fn instance_detail(&self, id: &str) -> AppResult<InstanceDetail> {
+        let meta = self.load_meta(id)?;
+        let dir = self.instance_dir(id)?;
+        let base = self.base_info();
+        let global_active = read_global_active_plugins();
+        let base_plugins = base.as_ref().map(|b| b.plugins.as_slice()).unwrap_or(&[]);
+        let load = compute_load_order(base_plugins, &meta.mods, global_active.as_ref());
+        let saves = list_saves(&dir);
+        let backups = list_backups(&dir);
+        let summary = InstanceSummary {
+            id: meta.id.clone(),
+            name: meta.name.clone(),
+            accent: meta.accent.clone(),
+            created_at: meta.created_at,
+            last_played_at: meta.last_played_at,
+            mod_count: meta.mods.len(),
+            enabled_mod_count: meta.mods.iter().filter(|m| m.enabled).count(),
+            save_count: saves.len(),
+            active_plugin_count: load.order.len(),
+            missing_master_count: load.missing_masters.len(),
+        };
+        let mut mods = meta.mods.clone();
+        mods.reverse();
+        Ok(InstanceDetail {
+            summary,
+            mods,
+            saves,
+            backups,
+            active_plugins: load.order,
+            missing_masters: load.missing_masters,
+            paths: self.paths_for(&dir),
+            latest_log: latest_log_info(&dir),
+            base,
+        })
+    }
+
+    pub fn create_instance(&self, name: &str, accent: &str) -> AppResult<InstanceDetail> {
+        let name = sanitize_name(name)?;
+        let accent = sanitize_accent(accent)?;
+        let base = self
+            .base_info()
+            .filter(|b| b.valid)
+            .ok_or_else(|| AppError::msg("请先登记有效的游戏本体，再创建实例"))?;
+        let id = new_id("i");
+        let dir = self.instance_dir(&id)?;
+        if dir.exists() {
+            return Err(AppError::msg("生成的实例标识发生冲突，请重试"));
+        }
+        self.create_instance_dirs(&dir)?;
+        seed_config_files(&dir, Path::new(&base.path), &id)?;
+        let meta = InstanceMeta {
+            id: id.clone(),
+            name,
+            accent,
+            created_at: now_ms(),
+            last_played_at: None,
+            mods: Vec::new(),
+        };
+        self.save_meta(&meta)?;
+        self.instance_detail(&id)
+    }
+
+    pub fn clone_instance(&self, id: &str) -> AppResult<InstanceDetail> {
+        let source = self.load_meta(id)?;
+        let source_dir = self.instance_dir(id)?;
+        let new_id = new_id("i");
+        let target_dir = self.instance_dir(&new_id)?;
+        self.create_instance_dirs(&target_dir)?;
+        for sub in ["mods", "config", "localappdata", "saves", "overwrite"] {
+            let from = source_dir.join(sub);
+            if from.is_dir() {
+                copy_dir_all(&from, &target_dir.join(sub))?;
+            }
+        }
+        let suffix = " 副本";
+        let max_base_chars = 48usize.saturating_sub(suffix.chars().count());
+        let mut base_name: String = source.name.chars().take(max_base_chars).collect();
+        base_name.push_str(suffix);
+        let meta = InstanceMeta {
+            id: new_id.clone(),
+            name: base_name,
+            accent: source.accent.clone(),
+            created_at: now_ms(),
+            last_played_at: None,
+            mods: source.mods.clone(),
+        };
+        self.save_meta(&meta)?;
+        self.instance_detail(&new_id)
+    }
+
+    pub fn delete_instance(&self, id: &str) -> AppResult<()> {
+        let dir = self.instance_dir(id)?;
+        if !dir.is_dir() {
+            return Err(AppError::msg("实例不存在，或已被删除"));
+        }
+        fs::remove_dir_all(&dir).with_context(|| format!("无法删除实例目录 {}", dir.display()))
+    }
+
+    pub fn update_instance(
+        &self,
+        id: &str,
+        name: Option<String>,
+        accent: Option<String>,
+    ) -> AppResult<InstanceDetail> {
+        let mut meta = self.load_meta(id)?;
+        if let Some(name) = name {
+            meta.name = sanitize_name(&name)?;
+        }
+        if let Some(accent) = accent {
+            meta.accent = sanitize_accent(&accent)?;
+        }
+        self.save_meta(&meta)?;
+        self.instance_detail(id)
+    }
+
+    pub fn install_mod(&self, id: &str, archive_path: &Path) -> AppResult<InstanceDetail> {
+        let mut meta = self.load_meta(id)?;
+        let dir = self.instance_dir(id)?;
+        let entry = install_archive(archive_path, &dir.join("mods"))?;
+        meta.mods.push(entry);
+        self.save_meta(&meta)?;
+        self.instance_detail(id)
+    }
+
+    pub fn set_mod_enabled(&self, id: &str, mod_id: &str, enabled: bool) -> AppResult<InstanceDetail> {
+        validate_mod_id(mod_id)?;
+        let mut meta = self.load_meta(id)?;
+        let entry = meta
+            .mods
+            .iter_mut()
+            .find(|m| m.id == mod_id)
+            .ok_or_else(|| AppError::msg("找不到这个 Mod"))?;
+        entry.enabled = enabled;
+        self.save_meta(&meta)?;
+        self.instance_detail(id)
+    }
+
+    pub fn move_mod(&self, id: &str, mod_id: &str, direction: i32) -> AppResult<InstanceDetail> {
+        validate_mod_id(mod_id)?;
+        if direction != 1 && direction != -1 {
+            return Err(AppError::msg("无效的排序方向"));
+        }
+        let mut meta = self.load_meta(id)?;
+        let Some(index) = meta.mods.iter().position(|m| m.id == mod_id) else {
+            return Err(AppError::msg("找不到这个 Mod"));
+        };
+        let target = index as i64 + direction as i64;
+        if target >= 0 && (target as usize) < meta.mods.len() {
+            meta.mods.swap(index, target as usize);
+            self.save_meta(&meta)?;
+        }
+        self.instance_detail(id)
+    }
+
+    pub fn remove_mod(&self, id: &str, mod_id: &str) -> AppResult<InstanceDetail> {
+        validate_mod_id(mod_id)?;
+        let mut meta = self.load_meta(id)?;
+        let Some(index) = meta.mods.iter().position(|m| m.id == mod_id) else {
+            return Err(AppError::msg("找不到这个 Mod"));
+        };
+        let dir = self.instance_dir(id)?;
+        let mod_dir = dir.join("mods").join(mod_id);
+        if mod_dir.exists() {
+            fs::remove_dir_all(&mod_dir)
+                .with_context(|| format!("无法删除 Mod 目录 {}", mod_dir.display()))?;
+        }
+        meta.mods.remove(index);
+        self.save_meta(&meta)?;
+        self.instance_detail(id)
+    }
+
+    pub fn backup_saves(&self, id: &str) -> AppResult<InstanceDetail> {
+        let _ = self.load_meta(id)?;
+        let dir = self.instance_dir(id)?;
+        let backup = backup_saves(&dir, "manual")?;
+        if backup.is_none() {
+            return Err(AppError::msg("当前实例还没有可备份的存档"));
+        }
+        self.instance_detail(id)
+    }
+
+    pub fn latest_log(&self, id: &str) -> AppResult<Option<String>> {
+        let _ = self.load_meta(id)?;
+        let dir = self.instance_dir(id)?;
+        Ok(read_latest_log(&dir))
+    }
+
+    pub fn config_base_path(&self) -> Option<PathBuf> {
+        self.load_config()
+            .ok()
+            .and_then(|c| c.base_path)
+            .map(PathBuf::from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::ModEntry;
+
+    fn tes4_bytes() -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"TES4");
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&0u32.to_le_bytes());
+        out.extend_from_slice(&[0u8; 8]);
+        out
+    }
+
+    fn fake_base(root: &Path) {
+        fs::create_dir_all(root.join("Data")).unwrap();
+        fs::write(root.join("SkyrimSE.exe"), b"MZ").unwrap();
+        fs::write(root.join("skse64_loader.exe"), b"MZ").unwrap();
+        fs::write(root.join("Data/Skyrim.esm"), tes4_bytes()).unwrap();
+        fs::write(root.join("Data/Update.esm"), tes4_bytes()).unwrap();
+    }
+
+    fn make_store() -> (tempfile::TempDir, Store, PathBuf) {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().join("base");
+        fake_base(&base);
+        let store = Store::new(temp.path().join("data"));
+        store.ensure_root().unwrap();
+        (temp, store, base)
+    }
+
+    #[test]
+    fn creates_instance_with_isolated_save_path() {
+        let (_temp, store, base) = make_store();
+        store.register_base(&base).unwrap();
+        let detail = store.create_instance("纯净档", "frost").unwrap();
+        assert_eq!(detail.summary.name, "纯净档");
+        assert_eq!(detail.summary.accent, "frost");
+        let ini = fs::read_to_string(detail.paths.config + "/Skyrim.ini").unwrap();
+        assert!(ini.contains(&format!("sLocalSavePath=Saves\\__HUA_{}__\\", detail.summary.id)));
+        assert!(Path::new(&detail.paths.saves).is_dir());
+        assert!(detail.summary.active_plugin_count >= 2);
+        store.delete_instance(&detail.summary.id).unwrap();
+        assert!(!Path::new(&detail.paths.root).exists());
+    }
+
+    #[test]
+    fn moves_mods_with_priority_semantics() {
+        let (_temp, store, base) = make_store();
+        store.register_base(&base).unwrap();
+        let detail = store.create_instance("排序", "gold").unwrap();
+        let id = detail.summary.id;
+        let mut meta = store.load_meta(&id).unwrap();
+        for n in 1..=3 {
+            meta.mods.push(ModEntry {
+                id: format!("m_test{n}"),
+                name: format!("Mod {n}"),
+                enabled: true,
+                plugins: vec![],
+                file_count: 0,
+                size_bytes: 0,
+                root_file_count: 0,
+                source_archive: String::new(),
+                installed_at: 0,
+                plugin_headers: vec![],
+            });
+        }
+        store.save_meta(&meta).unwrap();
+        // Display order is high -> low.
+        let detail = store.instance_detail(&id).unwrap();
+        assert_eq!(detail.mods[0].name, "Mod 3");
+        let moved = store.move_mod(&id, "m_test1", 1).unwrap();
+        assert_eq!(moved.mods.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), vec!["Mod 3", "Mod 1", "Mod 2"]);
+        store.delete_instance(&id).unwrap();
+    }
+}

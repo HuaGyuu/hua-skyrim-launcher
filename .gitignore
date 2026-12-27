@@ -1,0 +1,26 @@
+# Frontend
+node_modules/
+.svelte-kit/
+build/
+dist/
+*.tsbuildinfo
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/
+src-tauri/cargo-test.log
+src-tauri/*.log
+
+# Helper build output (helper/bin is committed as the embedded runtime)
+helper/build/
+helper/build-ninja/
+helper/test-tmp/
+.screenshots/
+*.pdb
+
+# Local tooling
+.vscode/*
+!.vscode/extensions.json
+*.log
+.DS_Store
+Thumbs.db
