@@ -77,6 +77,10 @@ pub struct InstanceMeta {
     pub created_at: i64,
     #[serde(default)]
     pub last_played_at: Option<i64>,
+    /// True when this instance was created from the saves that Steam Cloud
+    /// keeps in Documents\My Games\Skyrim Special Edition\Saves.
+    #[serde(default)]
+    pub steam_saves: bool,
     #[serde(default)]
     pub mods: Vec<ModEntry>,
 }
@@ -151,6 +155,7 @@ pub struct InstanceSummary {
     pub mod_count: usize,
     pub enabled_mod_count: usize,
     pub save_count: usize,
+    pub steam_saves: bool,
     pub active_plugin_count: usize,
     pub missing_master_count: usize,
 }
@@ -167,6 +172,17 @@ pub struct InstanceDetail {
     pub paths: InstancePaths,
     pub latest_log: Option<LaunchLogInfo>,
     pub base: Option<BaseInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveImportResult {
+    /// Number of .ess save files copied from the source instance.
+    pub imported: usize,
+    /// Number of .ess save files skipped because a file with the same name
+    /// already exists in the target instance.
+    pub skipped: usize,
+    pub detail: InstanceDetail,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

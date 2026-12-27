@@ -1,6 +1,6 @@
-# HUA · 天际启动器
+# HSL · 天际启动器
 
-**HUA Skyrim Launcher** 是一个面向《The Elder Scrolls V: Skyrim Special Edition》的轻量实例启动器。
+**HSL**（**Hua Skyrim Launcher**）是一个面向《The Elder Scrolls V: Skyrim Special Edition》的轻量实例启动器。
 
 它不提供游戏下载，而是使用你自己准备好的游戏本体；在这个共享本体之上创建多个互相隔离的实例，
 每个实例拥有独立的 Mod、存档、INI、插件列表和根目录层。启动时通过 SKSE 进入对应的实例，
@@ -16,6 +16,10 @@
 
 ![浅色实例页](docs/screenshots/instance-light.png)
 
+![新建实例时选择存档来源](docs/screenshots/create-instance.png)
+
+![从其他实例导入存档](docs/screenshots/saves-import.png)
+
 ![浅色设置页](docs/screenshots/settings-light.png)
 
 ![深色设置页](docs/screenshots/settings-dark.png)
@@ -23,6 +27,9 @@
 ## 功能
 
 - **共享本体，实例隔离**：一份 Skyrim SE 本体可以挂载多个实例；每个实例单独保存 `mods`、`saves`、`config`、`plugins.txt` 与 `overwrite`。
+- **自动扫描游戏本体**：自动检查 Steam 注册表、Steam 库目录、Bethesda 注册表项与常见安装位置，也可以随时手动指定目录。
+- **新建实例时选择存档来源**：可以选择“新存档”从空存档开始，或选择“沿用 Steam 云存档”，把本机 `文档\My Games\Skyrim Special Edition\Saves` 中已与 Steam 云同步的存档复制进新实例（原存档不会被修改）。
+- **实例间导入存档**：在实例的“存档”页可以把另一个实例的存档导入当前实例；导入前会自动备份当前存档，同名 `.ess` 不会覆盖。
 - **本地 Mod 导入**：支持 `.zip` / `.7z`；自动识别 `Data/` 包装层、`meshes` / `textures` / `SKSE` 等数据目录，以及 ENB / ReShade / DLL 等根目录文件。
 - **启用、停用与优先级**：按列表顺序决定文件覆盖优先级；排在顶部的 Mod 文件优先。
 - **插件列表与前置检查**：读取 TES4 插件头部的 MAST 记录，按 master 依赖排序，发现缺失前置时阻止启动并给出说明。
@@ -39,13 +46,14 @@
 - 暂未提供单独禁用某个插件、恢复历史备份的界面。
 - 根目录里已经存在的 ENB / ReShade / 游戏本体文件属于共享层；要让它们按实例隔离，请把这类文件作为根目录 Mod 导入实例，并保持共享本体干净。
 - 一个实例绑定一个已登记的本体；如果同时管理 1.5.97 和 1.6.x，请分别登记两个本体。
+- “沿用 Steam 云存档”只会在创建实例时把本机已有的云同步存档复制到实例；之后实例存档独立保存在本地，启动器不会把实例存档回写或同步到 Steam 云。
 
 ## 使用
 
 1. 通过 Steam 准备一份干净的 **Skyrim Special Edition** 本体，并安装与游戏版本匹配的 **SKSE**。
-2. 启动 HUA 天际启动器，点击“选择游戏本体”，指向包含 `SkyrimSE.exe` 与 `Data\Skyrim.esm` 的目录。
-3. 新建实例，设置名称与主题色。
-4. 在实例的“Mod”页导入本地 `.zip` / `.7z`，调整启用状态和优先级。
+2. 启动 HSL（Hua Skyrim Launcher），点击“自动扫描游戏本体”；也可以手动选择包含 `SkyrimSE.exe` 与 `Data\Skyrim.esm` 的目录。
+3. 新建实例，设置名称与主题色，并选择使用“新存档”或“沿用 Steam 云存档”。
+4. 在实例的“Mod”页导入本地 `.zip` / `.7z`，调整启用状态和优先级；在“存档”页可从其他实例导入存档。
 5. 点击“启动游戏”，启动器会准备 USVFS 映射并通过 `skse64_loader.exe` 启动。
 
 启动器数据默认位于：
@@ -87,9 +95,15 @@ pnpm install
 # 3. 开发运行
 pnpm tauri dev
 
-# 4. 构建可执行文件
+# 4. 只构建可执行文件
 pnpm tauri build --no-bundle
+
+# 5. 构建 Windows NSIS 安装包（setup.exe）
+pnpm tauri build
 ```
+
+NSIS 安装包输出在 `src-tauri\target\release\bundle\nsis\`，文件名形如
+`Hua Skyrim Launcher_0.1.0_x64-setup.exe`。
 
 如果使用 VS 18 的 CMake 生成器遇到 v143 工具集问题，`scripts/build-helper.ps1` 会自动使用
 Visual Studio 开发环境 + Ninja 构建；这是当前验证过的路径。
@@ -116,7 +130,7 @@ C++ USVFS 助手（只在游戏进程树内可见的虚拟文件系统）
 ```
 
 - 游戏本体本体只读地参与映射；Mod 目录和每实例覆盖目录按优先级叠加到 `Data` 与游戏根目录。
-- 存档通过每实例唯一的 `sLocalSavePath=Saves\__HUA_<id>__\` 重定向，并把该虚拟目录映射到实例 `saves`。
+- 存档通过每实例唯一的 `sLocalSavePath=Saves\__HSL_<id>__\` 重定向，并把该虚拟目录映射到实例 `saves`。
 - `Skyrim.ini`、`SkyrimPrefs.ini`、`plugins.txt`、`loadorder.txt` 使用文件级映射重定向到实例目录。
 - 游戏或工具在 `Data` / 游戏根目录创建的新文件写入实例的 `overwrite`，不会污染共享本体。
 

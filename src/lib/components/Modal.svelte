@@ -14,6 +14,15 @@
   };
   let { open, title, subtitle = "", width = "520px", onClose, children, footer }: Props = $props();
 
+  /**
+   * 把弹窗挂到 body 下，避免被祖先元素的 transform（如页面入场动画）、
+   * filter 或 overflow 影响 position: fixed 的包含块，保证始终相对视口居中。
+   */
+  function portal(node: HTMLElement) {
+    document.body.appendChild(node);
+    return () => node.remove();
+  }
+
   function onKeydown(event: KeyboardEvent) {
     if (open && event.key === "Escape") {
       event.preventDefault();
@@ -25,7 +34,7 @@
 <svelte:window onkeydown={onKeydown} />
 
 {#if open}
-  <div class="modal-layer" role="presentation" transition:fade={{ duration: 160 }}>
+  <div class="modal-layer" role="presentation" {@attach portal} transition:fade={{ duration: 160 }}>
     <button class="modal-backdrop" aria-label="关闭" onclick={onClose}></button>
     <section
       class="modal-panel"

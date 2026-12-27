@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { Dashboard, InstanceDetail } from "./lib/types";
+  import type { BaseInfo, Dashboard, InstanceDetail } from "./lib/types";
   import { api, errorText } from "./lib/api";
   import { toast } from "./lib/toast.svelte";
   import { theme } from "./lib/theme.svelte";
@@ -91,6 +91,16 @@
     }
   }
 
+  function handleBaseRegistered(info: BaseInfo) {
+    if (!info.valid) {
+      toast.error(info.errors[0] ?? "所选目录不是有效的游戏本体目录。", "本体校验未通过");
+      void loadDashboard();
+      return;
+    }
+    toast.success(`已登记游戏本体${info.gameVersion ? `（${info.gameVersion}）` : ""}`);
+    void loadDashboard();
+  }
+
   async function openBase() {
     try {
       await api.openBaseFolder();
@@ -124,10 +134,15 @@
     }
   }
 
-  function handleCreated(created: InstanceDetail) {
+  function handleCreated(created: InstanceDetail, steamSaves: boolean) {
     showCreate = false;
     detail = created;
     view = "instance";
+    if (steamSaves) {
+      const count = created.saves.length;
+      if (count > 0) toast.success(`已沿用 ${count} 个 Steam 云存档`, "实例已创建");
+      else toast.info("本机没有可沿用的 Steam 云存档，已从新存档开始", "实例已创建");
+    }
     void loadDashboard();
   }
 
@@ -181,6 +196,7 @@
       {:else if detail}
         <InstanceView
           {detail}
+          instances={dashboard?.instances ?? []}
           onBack={backHome}
           onUpdate={handleUpdate}
           onDeleted={handleDeleted}
@@ -195,7 +211,11 @@
         </div>
       {/if}
     {:else if view === "settings" && dashboard}
-      <SettingsView {dashboard} onBaseChanged={() => void loadDashboard()} />
+      <SettingsView
+        {dashboard}
+        onBaseChanged={() => void loadDashboard()}
+        onBaseRegistered={handleBaseRegistered}
+      />
     {:else if dashboard}
       <HomeView
         {dashboard}
@@ -206,6 +226,7 @@
         onPickBase={pickBase}
         onOpenBase={openBase}
         onOpenData={openData}
+        onBaseRegistered={handleBaseRegistered}
       />
     {/if}
   </main>

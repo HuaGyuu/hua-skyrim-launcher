@@ -1,6 +1,6 @@
 <script lang="ts">
   import { fade, fly } from "svelte/transition";
-  import type { InstanceDetail } from "../types";
+  import type { InstanceDetail, InstanceSummary } from "../types";
   import { api, errorText } from "../api";
   import { relativeTime } from "../format";
   import { toast } from "../toast.svelte";
@@ -15,11 +15,12 @@
   type Tab = "overview" | "mods" | "saves" | "settings";
   type Props = {
     detail: InstanceDetail;
+    instances: InstanceSummary[];
     onBack: () => void;
     onUpdate: (detail: InstanceDetail) => void;
     onDeleted: () => void;
   };
-  let { detail, onBack, onUpdate, onDeleted }: Props = $props();
+  let { detail, instances, onBack, onUpdate, onDeleted }: Props = $props();
 
   const tabs: { id: Tab; label: string }[] = [
     { id: "overview", label: "概览" },
@@ -102,7 +103,7 @@
         <div class="instance-title">
           <h1>{detail.summary.name}</h1>
           <p>
-            {detail.summary.modCount} 个 Mod · {detail.summary.saveCount} 个存档 · 上次游玩 {relativeTime(detail.summary.lastPlayedAt)}
+            {detail.summary.modCount} 个 Mod · {detail.summary.saveCount} 个存档 · {detail.summary.steamSaves ? "Steam 存档" : "新存档"} · 上次游玩 {relativeTime(detail.summary.lastPlayedAt)}
           </p>
         </div>
       </div>
@@ -150,7 +151,7 @@
       {:else if activeTab === "mods"}
         <ModsTab {detail} {onUpdate} />
       {:else if activeTab === "saves"}
-        <SavesTab {detail} {onUpdate} />
+        <SavesTab {detail} {instances} {onUpdate} />
       {:else}
         <InstanceSettingsTab {detail} {onUpdate} onDeleted={onDeleted} onOpenLog={openLog} />
       {/if}

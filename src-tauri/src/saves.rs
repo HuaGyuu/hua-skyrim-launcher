@@ -176,6 +176,117 @@ pub fn count_saves(instance_dir: &Path) -> usize {
     count_save_files(instance_dir)
 }
 
+pub fn steam_cloud_saves_dir() -> Option<PathBuf> {
+    crate::base::documents_my_games_dir().map(|dir| dir.join("Saves"))
+}
+
+fn save_files_for(dir: &Path) -> AppResult<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    if !dir.is_dir() {
+        return Ok(files);
+    }
+    for entry in fs::read_dir(dir)
+        .with_context(|| format!("无法读取存档目录 {}", dir.display()))?
+    {
+        let path = entry?.path();
+        if !path.is_file() {
+            continue;
+        }
+        let is_ess = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.eq_ignore_ascii_case("ess"))
+            .unwrap_or(false);
+        if is_ess {
+            files.push(path);
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// Copies one .ess save and its optional .skse co-save into the target folder.
+/// Returns false when the save already exists and overwrite is disabled.
+fn copy_ess_with_cosave(ess: &Path, target: &Path, overwrite: bool) -> AppResult<bool> {
+    let name = ess
+        .file_name()
+        .ok_or_else(|| AppError::msg("存档文件名无效"))?;
+    let destination = target.join(name);
+    if destination.exists() && !overwrite {
+        return Ok(false);
+    }
+    fs::copy(ess, &destination)
+        .with_context(|| format!("无法复制存档 {}", ess.display()))?;
+    let co_save = ess.with_extension("skse");
+    if co_save.is_file() {
+        if let Some(co_name) = co_save.file_name() {
+            let co_destination = target.join(co_name);
+            if overwrite || !co_destination.exists() {
+                fs::copy(&co_save, &co_destination)
+                    .with_context(|| format!("无法复制存档 {}", co_save.display()))?;
+            }
+        }
+    }
+    Ok(true)
+}
+
+/// Copies the saves that Steam Cloud keeps in Documents\My Games into a new
+/// instance. The original saves are only read, never modified.
+pub fn import_steam_cloud_saves_from(source: &Path, instance_dir: &Path) -> AppResult<usize> {
+    if !source.is_dir() {
+        return Err(AppError::msg(format!(
+            "未找到 Steam 云同步存档目录：{}。请先在 Steam 中启动一次游戏完成云同步，或选择“新存档”。",
+            source.display()
+        )));
+    }
+    let files = save_files_for(source)?;
+    if files.is_empty() {
+        return Err(AppError::msg(format!(
+            "Steam 云同步存档目录里没有找到 .ess 存档：{}。请选择“新存档”，或先运行游戏完成云同步。",
+            source.display()
+        )));
+    }
+    let target = saves_dir(instance_dir);
+    fs::create_dir_all(&target)
+        .with_context(|| format!("无法创建存档目录 {}", target.display()))?;
+    let mut imported = 0usize;
+    for file in files {
+        if copy_ess_with_cosave(&file, &target, false)? {
+            imported += 1;
+        }
+    }
+    Ok(imported)
+}
+
+pub fn import_steam_cloud_saves(instance_dir: &Path) -> AppResult<usize> {
+    let source = steam_cloud_saves_dir()
+        .ok_or_else(|| AppError::msg("无法定位系统的“文档”目录"))?;
+    import_steam_cloud_saves_from(&source, instance_dir)
+}
+
+/// Merges the saves of one instance into another. Same-named .ess files are
+/// skipped instead of overwritten; returns (imported, skipped).
+pub fn import_saves_between(source_instance_dir: &Path, target_instance_dir: &Path) -> AppResult<(usize, usize)> {
+    let source = saves_dir(source_instance_dir);
+    if !source.is_dir() {
+        return Err(AppError::msg("来源实例没有存档目录，或它还没有任何存档"));
+    }
+    let target = saves_dir(target_instance_dir);
+    fs::create_dir_all(&target)
+        .with_context(|| format!("无法创建存档目录 {}", target.display()))?;
+    let files = save_files_for(&source)?;
+    let mut imported = 0usize;
+    let mut skipped = 0usize;
+    for file in files {
+        if copy_ess_with_cosave(&file, &target, false)? {
+            imported += 1;
+        } else {
+            skipped += 1;
+        }
+    }
+    Ok((imported, skipped))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,5 +315,39 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(saves_dir(dir.path())).unwrap();
         assert!(backup_saves(dir.path(), "manual").unwrap().is_none());
+    }
+
+    #[test]
+    fn imports_saves_between_instances_and_skips_duplicates() {
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let source_saves = saves_dir(source.path());
+        let target_saves = saves_dir(target.path());
+        fs::create_dir_all(&source_saves).unwrap();
+        fs::create_dir_all(&target_saves).unwrap();
+        fs::write(source_saves.join("Save1.ess"), b"source one").unwrap();
+        fs::write(source_saves.join("Save1.skse"), b"source co-save").unwrap();
+        fs::write(source_saves.join("Save2.ess"), b"source two").unwrap();
+        fs::write(target_saves.join("Save1.ess"), b"keep target one").unwrap();
+
+        let (imported, skipped) = import_saves_between(source.path(), target.path()).unwrap();
+        assert_eq!(imported, 1);
+        assert_eq!(skipped, 1);
+        assert_eq!(fs::read(target_saves.join("Save1.ess")).unwrap(), b"keep target one");
+        assert_eq!(fs::read(target_saves.join("Save2.ess")).unwrap(), b"source two");
+    }
+
+    #[test]
+    fn imports_steam_cloud_saves_from_a_directory() {
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        fs::write(source.path().join("AutoSave1.ess"), b"ess").unwrap();
+        fs::write(source.path().join("AutoSave1.skse"), b"skse").unwrap();
+        fs::write(source.path().join("ignored.txt"), b"junk").unwrap();
+        let count = import_steam_cloud_saves_from(source.path(), target.path()).unwrap();
+        assert_eq!(count, 1);
+        assert!(saves_dir(target.path()).join("AutoSave1.ess").is_file());
+        assert!(saves_dir(target.path()).join("AutoSave1.skse").is_file());
+        assert!(!saves_dir(target.path()).join("ignored.txt").exists());
     }
 }

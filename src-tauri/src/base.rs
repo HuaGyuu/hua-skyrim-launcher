@@ -178,6 +178,231 @@ pub fn local_appdata_game_dir() -> Option<PathBuf> {
     dirs::data_local_dir().map(|dir| dir.join("Skyrim Special Edition"))
 }
 
+type Hkey = isize;
+const HKEY_CURRENT_USER: Hkey = 0x8000_0001u32 as i32 as isize;
+const HKEY_LOCAL_MACHINE: Hkey = 0x8000_0002u32 as i32 as isize;
+const RRF_RT_REG_SZ: u32 = 0x0000_0002;
+const RRF_RT_REG_EXPAND_SZ: u32 = 0x0000_0004;
+
+#[link(name = "advapi32")]
+unsafe extern "system" {
+    fn RegGetValueW(
+        hkey: Hkey,
+        sub_key: *const u16,
+        value: *const u16,
+        flags: u32,
+        value_type: *mut u32,
+        data: *mut c_void,
+        data_size: *mut u32,
+    ) -> i32;
+}
+
+fn reg_string(root: Hkey, sub_key: &str, value: &str) -> Option<String> {
+    let sub_key_wide: Vec<u16> = sub_key.encode_utf16().chain(std::iter::once(0)).collect();
+    let value_wide: Vec<u16> = value.encode_utf16().chain(std::iter::once(0)).collect();
+    let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ;
+    let mut size = 0u32;
+    let status = unsafe {
+        RegGetValueW(
+            root,
+            sub_key_wide.as_ptr(),
+            value_wide.as_ptr(),
+            flags,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size,
+        )
+    };
+    if status != 0 || size < 2 {
+        return None;
+    }
+    let mut buffer = vec![0u16; (size as usize + 1) / 2];
+    let status = unsafe {
+        RegGetValueW(
+            root,
+            sub_key_wide.as_ptr(),
+            value_wide.as_ptr(),
+            flags,
+            std::ptr::null_mut(),
+            buffer.as_mut_ptr().cast::<c_void>(),
+            &mut size,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    let length = ((size as usize) / 2).min(buffer.len());
+    let text = String::from_utf16_lossy(&buffer[..length]);
+    let text = text.trim_end_matches('\0').trim();
+    (!text.is_empty()).then(|| text.to_string())
+}
+
+/// Splits a Valve keyvalues file into its quoted tokens, unescaping the usual
+/// `\\` and `\"` sequences. Enough for libraryfolders.vdf and appmanifest files.
+fn vdf_quoted_tokens(text: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '"' {
+            continue;
+        }
+        let mut token = String::new();
+        while let Some(next) = chars.next() {
+            match next {
+                '\\' => {
+                    if let Some(escaped) = chars.next() {
+                        match escaped {
+                            'n' => token.push('\n'),
+                            't' => token.push('\t'),
+                            other => token.push(other),
+                        }
+                    }
+                }
+                '"' => break,
+                other => token.push(other),
+            }
+        }
+        tokens.push(token);
+    }
+    tokens
+}
+
+fn vdf_library_paths(text: &str) -> Vec<PathBuf> {
+    let tokens = vdf_quoted_tokens(text);
+    let mut paths = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        let Some(next) = tokens.get(index + 1) else {
+            continue;
+        };
+        let is_path_key = token.eq_ignore_ascii_case("path");
+        let is_legacy_numeric_key = token.chars().all(|ch| ch.is_ascii_digit());
+        if !(is_path_key || is_legacy_numeric_key) {
+            continue;
+        }
+        let candidate = PathBuf::from(next.replace('/', "\\"));
+        if candidate.is_absolute() {
+            paths.push(candidate);
+        }
+    }
+    paths
+}
+
+fn steam_install_roots() -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    for (root, sub_key, value) in [
+        (HKEY_CURRENT_USER, "Software\\Valve\\Steam", "SteamPath"),
+        (
+            HKEY_LOCAL_MACHINE,
+            "SOFTWARE\\WOW6432Node\\Valve\\Steam",
+            "InstallPath",
+        ),
+        (HKEY_LOCAL_MACHINE, "SOFTWARE\\Valve\\Steam", "InstallPath"),
+    ] {
+        if let Some(path) = reg_string(root, sub_key, value) {
+            roots.push(PathBuf::from(path.replace('/', "\\")));
+        }
+    }
+    let mut seen = HashSet::new();
+    roots.retain(|path| seen.insert(path.to_string_lossy().to_ascii_lowercase()));
+    roots
+}
+
+fn push_skyrim_candidate(out: &mut Vec<PathBuf>, library: &Path) {
+    out.push(
+        library
+            .join("steamapps")
+            .join("common")
+            .join("Skyrim Special Edition"),
+    );
+}
+
+fn steam_candidates(out: &mut Vec<PathBuf>) {
+    for root in steam_install_roots() {
+        push_skyrim_candidate(out, &root);
+        let library_file = root.join("steamapps").join("libraryfolders.vdf");
+        if let Ok(text) = fs::read_to_string(&library_file) {
+            for library in vdf_library_paths(&text) {
+                push_skyrim_candidate(out, &library);
+            }
+        }
+    }
+}
+
+fn registry_candidates(out: &mut Vec<PathBuf>) {
+    for (root, sub_key) in [
+        (
+            HKEY_LOCAL_MACHINE,
+            "SOFTWARE\\WOW6432Node\\Bethesda Softworks\\Skyrim Special Edition",
+        ),
+        (
+            HKEY_LOCAL_MACHINE,
+            "SOFTWARE\\Bethesda Softworks\\Skyrim Special Edition",
+        ),
+        (
+            HKEY_CURRENT_USER,
+            "Software\\Bethesda Softworks\\Skyrim Special Edition",
+        ),
+    ] {
+        for value in ["Installed Path", "Install Path", "Path"] {
+            if let Some(path) = reg_string(root, sub_key, value) {
+                out.push(PathBuf::from(path.replace('/', "\\")));
+            }
+        }
+    }
+}
+
+fn common_path_candidates(out: &mut Vec<PathBuf>) {
+    let relatives = [
+        "Program Files (x86)\\Steam\\steamapps\\common\\Skyrim Special Edition",
+        "Program Files\\Steam\\steamapps\\common\\Skyrim Special Edition",
+        "SteamLibrary\\steamapps\\common\\Skyrim Special Edition",
+        "Steam\\steamapps\\common\\Skyrim Special Edition",
+        "Games\\Steam\\steamapps\\common\\Skyrim Special Edition",
+    ];
+    for letter in b'C'..=b'Z' {
+        let drive = PathBuf::from(format!("{}:\\", letter as char));
+        if !drive.is_dir() {
+            continue;
+        }
+        for relative in relatives {
+            out.push(drive.join(relative));
+        }
+    }
+}
+
+/// Scans Steam libraries, the Bethesda registry entries and the usual install
+/// folders, returning only directories that validate as a Skyrim SE base.
+pub fn scan_base_candidates() -> Vec<BaseInfo> {
+    let mut candidates = Vec::new();
+    steam_candidates(&mut candidates);
+    registry_candidates(&mut candidates);
+    common_path_candidates(&mut candidates);
+
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    for candidate in candidates {
+        if !candidate.is_dir() {
+            continue;
+        }
+        // Normalize trailing separators and casing so the same install found
+        // through Steam and through the Bethesda registry is only listed once.
+        let Ok(canonical) = fs::canonicalize(&candidate) else {
+            continue;
+        };
+        let canonical = strip_verbatim(canonical);
+        let key = canonical.to_string_lossy().to_ascii_lowercase();
+        if !seen.insert(key) {
+            continue;
+        }
+        let info = validate_base(&canonical);
+        if info.valid {
+            found.push(info);
+        }
+    }
+    found.sort_by(|a, b| a.path.to_ascii_lowercase().cmp(&b.path.to_ascii_lowercase()));
+    found
+}
+
 pub fn read_global_active_plugins() -> Option<HashSet<String>> {
     let path = local_appdata_game_dir()?.join("plugins.txt");
     let text = fs::read_to_string(path).ok()?;
@@ -331,5 +556,39 @@ mod tests {
         let info = validate_base(Path::new(r"Z:\definitely-not-a-skyrim-folder"));
         assert!(!info.valid);
         assert!(!info.errors.is_empty());
+    }
+
+    #[test]
+    fn parses_steam_library_folders() {
+        let text = r#"
+"libraryfolders"
+{
+    "0"
+    {
+        "path"        "D:\\game\\Steam"
+    }
+    "1"
+    {
+        "path"        "E:\\SteamLibrary"
+    }
+}
+"#;
+        let paths = vdf_library_paths(text);
+        assert_eq!(
+            paths,
+            vec![
+                PathBuf::from(r"D:\game\Steam"),
+                PathBuf::from(r"E:\SteamLibrary")
+            ]
+        );
+    }
+
+    #[test]
+    fn scanned_candidates_are_valid_bases() {
+        for info in scan_base_candidates() {
+            eprintln!("detected Skyrim SE base: {}", info.path);
+            assert!(info.valid);
+            assert!(Path::new(&info.path).join("SkyrimSE.exe").is_file());
+        }
     }
 }

@@ -1,5 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { BaseInfo, Dashboard, InstanceDetail, LaunchResult } from "./types";
+import type {
+  BaseInfo,
+  Dashboard,
+  ImportSavesResult,
+  InstanceDetail,
+  LaunchResult
+} from "./types";
 
 function cleanError(error: unknown): Error {
   if (typeof error === "string") return new Error(error);
@@ -20,8 +26,8 @@ export const api = {
   pickFolder: () => call<string | null>("pick_folder"),
   pickArchives: () => call<string[]>("pick_archives"),
   registerBase: (path: string) => call<BaseInfo>("register_base", { path }),
-  createInstance: (name: string, accent: string) =>
-    call<InstanceDetail>("create_instance", { name, accent }),
+  createInstance: (name: string, accent: string, steamSaves: boolean) =>
+    call<InstanceDetail>("create_instance", { name, accent, steamSaves }),
   cloneInstance: (id: string) => call<InstanceDetail>("clone_instance", { id }),
   getInstance: (id: string) => call<InstanceDetail>("get_instance", { id }),
   updateInstance: (id: string, name: string | null, accent: string | null) =>
@@ -37,6 +43,9 @@ export const api = {
     call<InstanceDetail>("remove_mod", { instanceId, modId }),
   launchInstance: (id: string) => call<LaunchResult>("launch_instance", { id }),
   backupSaves: (id: string) => call<InstanceDetail>("backup_saves", { id }),
+  scanBases: () => call<BaseInfo[]>("scan_bases"),
+  importSaves: (id: string, sourceId: string) =>
+    call<ImportSavesResult>("import_saves", { id, sourceId }),
   readLatestLog: (id: string) => call<string | null>("read_latest_log", { id }),
   openInstanceFolder: (id: string) => call<void>("open_instance_folder", { id }),
   openSavesFolder: (id: string) => call<void>("open_saves_folder", { id }),

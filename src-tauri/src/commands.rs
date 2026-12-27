@@ -5,7 +5,7 @@ use tauri::State;
 use crate::error::AppResult;
 use crate::launch;
 use crate::model::{
-    BaseInfo, Dashboard, InstanceDetail, LaunchResult,
+    BaseInfo, Dashboard, InstanceDetail, LaunchResult, SaveImportResult,
 };
 use crate::store::Store;
 use crate::util::open_in_explorer;
@@ -53,12 +53,18 @@ pub fn register_base(state: State<'_, AppState>, path: String) -> Result<BaseInf
 }
 
 #[tauri::command(async)]
+pub fn scan_bases() -> Vec<BaseInfo> {
+    crate::base::scan_base_candidates()
+}
+
+#[tauri::command(async)]
 pub fn create_instance(
     state: State<'_, AppState>,
     name: String,
     accent: String,
+    steam_saves: bool,
 ) -> Result<InstanceDetail, String> {
-    cmd(store(&state).create_instance(&name, &accent))
+    cmd(store(&state).create_instance(&name, &accent, steam_saves))
 }
 
 #[tauri::command(async)]
@@ -132,6 +138,15 @@ pub fn launch_instance(state: State<'_, AppState>, id: String) -> Result<LaunchR
 #[tauri::command(async)]
 pub fn backup_saves(state: State<'_, AppState>, id: String) -> Result<InstanceDetail, String> {
     cmd(store(&state).backup_saves(&id))
+}
+
+#[tauri::command(async)]
+pub fn import_saves(
+    state: State<'_, AppState>,
+    id: String,
+    source_id: String,
+) -> Result<SaveImportResult, String> {
+    cmd(store(&state).import_saves(&id, &source_id))
 }
 
 #[tauri::command(async)]

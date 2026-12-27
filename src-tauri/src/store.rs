@@ -8,9 +8,13 @@ use crate::inifile::seed_config_files;
 use crate::launch::{latest_log_info, read_latest_log};
 use crate::model::{
     BaseInfo, Config, Dashboard, InstanceDetail, InstanceMeta, InstancePaths, InstanceSummary,
+    SaveImportResult,
 };
 use crate::plugins::compute_load_order;
-use crate::saves::{backup_saves, count_saves, list_backups, list_saves};
+use crate::saves::{
+    backup_saves, count_saves, import_saves_between, import_steam_cloud_saves, list_backups,
+    list_saves,
+};
 use crate::util::{
     copy_dir_all, new_id, now_ms, read_json, sanitize_accent, sanitize_name, validate_instance_id,
     validate_mod_id, write_json,
@@ -176,6 +180,7 @@ impl Store {
             mod_count: meta.mods.len(),
             enabled_mod_count: meta.mods.iter().filter(|m| m.enabled).count(),
             save_count: count_saves(dir),
+            steam_saves: meta.steam_saves,
             active_plugin_count: load.order.len(),
             missing_master_count: load.missing_masters.len(),
         }
@@ -231,6 +236,7 @@ impl Store {
             mod_count: meta.mods.len(),
             enabled_mod_count: meta.mods.iter().filter(|m| m.enabled).count(),
             save_count: saves.len(),
+            steam_saves: meta.steam_saves,
             active_plugin_count: load.order.len(),
             missing_master_count: load.missing_masters.len(),
         };
@@ -249,7 +255,12 @@ impl Store {
         })
     }
 
-    pub fn create_instance(&self, name: &str, accent: &str) -> AppResult<InstanceDetail> {
+    pub fn create_instance(
+        &self,
+        name: &str,
+        accent: &str,
+        steam_saves: bool,
+    ) -> AppResult<InstanceDetail> {
         let name = sanitize_name(name)?;
         let accent = sanitize_accent(accent)?;
         let base = self
@@ -262,6 +273,14 @@ impl Store {
             return Err(AppError::msg("生成的实例标识发生冲突，请重试"));
         }
         self.create_instance_dirs(&dir)?;
+        if steam_saves {
+            if let Err(error) = import_steam_cloud_saves(&dir) {
+                // Do not leave a half-created instance behind when the user
+                // asked for Steam saves but none could be imported.
+                let _ = fs::remove_dir_all(&dir);
+                return Err(error);
+            }
+        }
         seed_config_files(&dir, Path::new(&base.path), &id)?;
         let meta = InstanceMeta {
             id: id.clone(),
@@ -269,6 +288,7 @@ impl Store {
             accent,
             created_at: now_ms(),
             last_played_at: None,
+            steam_saves,
             mods: Vec::new(),
         };
         self.save_meta(&meta)?;
@@ -297,6 +317,7 @@ impl Store {
             accent: source.accent.clone(),
             created_at: now_ms(),
             last_played_at: None,
+            steam_saves: source.steam_saves,
             mods: source.mods.clone(),
         };
         self.save_meta(&meta)?;
@@ -394,6 +415,32 @@ impl Store {
         self.instance_detail(id)
     }
 
+    /// Merges the saves of another instance into this one. Existing same-named
+    /// saves in the target are kept, and the target is backed up first.
+    pub fn import_saves(&self, id: &str, source_id: &str) -> AppResult<SaveImportResult> {
+        if id == source_id {
+            return Err(AppError::msg("不能从当前实例自身导入存档"));
+        }
+        let _ = self.load_meta(id)?;
+        let source_meta = self.load_meta(source_id)?;
+        let target_dir = self.instance_dir(id)?;
+        let source_dir = self.instance_dir(source_id)?;
+        let _ = backup_saves(&target_dir, "auto")?;
+        let (imported, skipped) = import_saves_between(&source_dir, &target_dir)?;
+        if imported == 0 && skipped == 0 {
+            return Err(AppError::msg(format!(
+                "「{}」还没有存档可以导入",
+                source_meta.name
+            )));
+        }
+        let detail = self.instance_detail(id)?;
+        Ok(SaveImportResult {
+            imported,
+            skipped,
+            detail,
+        })
+    }
+
     pub fn latest_log(&self, id: &str) -> AppResult<Option<String>> {
         let _ = self.load_meta(id)?;
         let dir = self.instance_dir(id)?;
@@ -444,11 +491,11 @@ mod tests {
     fn creates_instance_with_isolated_save_path() {
         let (_temp, store, base) = make_store();
         store.register_base(&base).unwrap();
-        let detail = store.create_instance("纯净档", "frost").unwrap();
+        let detail = store.create_instance("纯净档", "frost", false).unwrap();
         assert_eq!(detail.summary.name, "纯净档");
         assert_eq!(detail.summary.accent, "frost");
         let ini = fs::read_to_string(detail.paths.config + "/Skyrim.ini").unwrap();
-        assert!(ini.contains(&format!("sLocalSavePath=Saves\\__HUA_{}__\\", detail.summary.id)));
+        assert!(ini.contains(&format!("sLocalSavePath=Saves\\__HSL_{}__\\", detail.summary.id)));
         assert!(Path::new(&detail.paths.saves).is_dir());
         assert!(detail.summary.active_plugin_count >= 2);
         store.delete_instance(&detail.summary.id).unwrap();
@@ -459,7 +506,7 @@ mod tests {
     fn moves_mods_with_priority_semantics() {
         let (_temp, store, base) = make_store();
         store.register_base(&base).unwrap();
-        let detail = store.create_instance("排序", "gold").unwrap();
+        let detail = store.create_instance("排序", "gold", false).unwrap();
         let id = detail.summary.id;
         let mut meta = store.load_meta(&id).unwrap();
         for n in 1..=3 {
@@ -483,5 +530,35 @@ mod tests {
         let moved = store.move_mod(&id, "m_test1", 1).unwrap();
         assert_eq!(moved.mods.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), vec!["Mod 3", "Mod 1", "Mod 2"]);
         store.delete_instance(&id).unwrap();
+    }
+
+    #[test]
+    fn imports_saves_from_another_instance() {
+        let (_temp, store, base) = make_store();
+        store.register_base(&base).unwrap();
+        let source = store.create_instance("来源", "frost", false).unwrap();
+        let target = store.create_instance("目标", "moss", false).unwrap();
+        let source_saves = PathBuf::from(&source.paths.saves);
+        let target_saves = PathBuf::from(&target.paths.saves);
+        fs::write(source_saves.join("SaveA.ess"), b"a").unwrap();
+        fs::write(source_saves.join("SaveA.skse"), b"a-co").unwrap();
+        fs::write(source_saves.join("SaveB.ess"), b"b").unwrap();
+        fs::write(target_saves.join("SaveA.ess"), b"keep").unwrap();
+
+        let result = store
+            .import_saves(&target.summary.id, &source.summary.id)
+            .unwrap();
+        assert_eq!(result.imported, 1);
+        assert_eq!(result.skipped, 1);
+        assert_eq!(result.detail.summary.save_count, 2);
+        assert_eq!(fs::read(target_saves.join("SaveA.ess")).unwrap(), b"keep");
+        assert!(target_saves.join("SaveB.ess").is_file());
+        // Importing over an instance that already has saves creates an
+        // automatic backup before touching the target folder.
+        let backups = list_backups(Path::new(&target.paths.root));
+        assert_eq!(backups.len(), 1);
+        assert_eq!(backups[0].kind, "auto");
+        assert!(Path::new(&backups[0].id).is_relative());
+        assert!(store.import_saves(&target.summary.id, &target.summary.id).is_err());
     }
 }

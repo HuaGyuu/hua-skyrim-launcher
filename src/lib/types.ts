@@ -23,6 +23,7 @@ export type InstanceSummary = {
   id: string;
   name: string;
   accent: Accent | string;
+  steamSaves: boolean;
   createdAt: number;
   lastPlayedAt: number | null;
   modCount: number;
@@ -101,4 +102,10 @@ export type Dashboard = {
 export type LaunchResult = {
   logPath: string;
   helperPid: number;
+};
+
+export type ImportSavesResult = {
+  imported: number;
+  skipped: number;
+  detail: InstanceDetail;
 };

@@ -6,7 +6,7 @@ use crate::error::AppResult;
 use crate::util::{read_text, write_bytes, write_text};
 
 pub fn virtual_save_folder(instance_id: &str) -> String {
-    format!("__HUA_{instance_id}__")
+    format!("__HSL_{instance_id}__")
 }
 
 fn key_matches(line: &str, key: &str) -> bool {
@@ -148,9 +148,9 @@ mod tests {
             "[Display]\r\nbFull Screen=1\r\n[General]\r\nsLanguage=ENGLISH\r\nsLocalSavePath=Saves\\\r\nbUseMyGamesDirectory=0\r\n[Audio]\r\nfMusicVolume=0.5\r\n",
         )
         .unwrap();
-        ensure_save_path(&ini, "__HUA_i_test__").unwrap();
+        ensure_save_path(&ini, "__HSL_i_test__").unwrap();
         let text = read_text(&ini).unwrap();
-        assert!(text.contains("sLocalSavePath=Saves\\__HUA_i_test__\\"));
+        assert!(text.contains("sLocalSavePath=Saves\\__HSL_i_test__\\"));
         assert!(text.contains("bUseMyGamesDirectory=1"));
         assert!(!text.contains("bUseMyGamesDirectory=0"));
         assert!(text.contains("[Audio]\r\nfMusicVolume=0.5"));
@@ -162,8 +162,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ini = dir.path().join("Skyrim.ini");
         write_text(&ini, "[Display]\r\nbFull Screen=1\r\n").unwrap();
-        ensure_save_path(&ini, "__HUA_i_test__").unwrap();
+        ensure_save_path(&ini, "__HSL_i_test__").unwrap();
         let text = read_text(&ini).unwrap();
-        assert!(text.contains("[General]\r\nbUseMyGamesDirectory=1\r\nsLocalSavePath=Saves\\__HUA_i_test__\\"));
+        assert!(text.contains("[General]\r\nbUseMyGamesDirectory=1\r\nsLocalSavePath=Saves\\__HSL_i_test__\\"));
     }
 }

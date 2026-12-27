@@ -43,9 +43,9 @@
 <header class="titlebar" data-tauri-drag-region ondblclick={onDoubleClick}>
   <div class="titlebar-brand" data-tauri-drag-region>
     <span class="titlebar-mark"><BrandMark size={21} /></span>
-    <span class="titlebar-word">HUA</span>
+    <span class="titlebar-word">HSL</span>
     <span class="titlebar-divider" data-tauri-drag-region></span>
-    <span class="titlebar-product" data-tauri-drag-region>天际启动器</span>
+    <span class="titlebar-product" data-tauri-drag-region>Hua Skyrim Launcher</span>
   </div>
   <div class="titlebar-window-controls">
     <button class="window-control" onclick={minimize} title="最小化" aria-label="最小化">

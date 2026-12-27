@@ -1,15 +1,17 @@
 <script lang="ts">
-  import type { Dashboard } from "../types";
+  import type { BaseInfo, Dashboard } from "../types";
   import { api, errorText } from "../api";
   import { toast } from "../toast.svelte";
   import { theme, THEME_MODES, THEME_ACCENTS } from "../theme.svelte";
   import Icon from "./Icon.svelte";
+  import BaseScanButton from "./BaseScanButton.svelte";
 
   type Props = {
     dashboard: Dashboard;
     onBaseChanged: () => void;
+    onBaseRegistered: (info: BaseInfo) => void;
   };
-  let { dashboard, onBaseChanged }: Props = $props();
+  let { dashboard, onBaseChanged, onBaseRegistered }: Props = $props();
 
   let busy = $state(false);
   const base = $derived(dashboard.base);
@@ -153,6 +155,12 @@
         {/if}
         <div class="form-actions">
           <button class="btn" onclick={openBase}><Icon name="folder" size={15} />打开本体目录</button>
+          <BaseScanButton
+            label="自动扫描"
+            size="sm"
+            variant="soft"
+            onregistered={onBaseRegistered}
+          />
           <button class="btn btn-primary" onclick={changeBase} disabled={busy}>
             {#if busy}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
             更换本体
@@ -161,8 +169,14 @@
       {:else}
         <p class="modal-copy">还没有登记游戏本体。请选择一份已经准备好的 Skyrim Special Edition 目录。</p>
         <div class="form-actions">
-          <button class="btn btn-primary" onclick={changeBase} disabled={busy}>
-            <Icon name="folder" size={16} />选择游戏本体
+          <BaseScanButton
+            label="自动扫描游戏本体"
+            size="sm"
+            variant="primary"
+            onregistered={onBaseRegistered}
+          />
+          <button class="btn" onclick={changeBase} disabled={busy}>
+            <Icon name="folder" size={16} />手动选择游戏本体
           </button>
         </div>
       {/if}
@@ -178,7 +192,7 @@
       <section class="panel panel-pad">
         <div class="section-title"><h3>关于</h3><span class="tag">v{dashboard.version}</span></div>
         <div class="about-box">
-          <p><strong>HUA Skyrim Launcher</strong> 是一个基于共享本体、按实例隔离 mod 与存档的 Skyrim Special Edition 启动器。</p>
+          <p><strong>Hua Skyrim Launcher</strong> 是一个基于共享本体、按实例隔离 mod 与存档的 Skyrim Special Edition 启动器。</p>
           <p style="margin-top:8px;">本项目以 <strong>GPL-3.0-or-later</strong> 开源。</p>
           <p style="margin-top:8px;">
             <strong>usvfs - User-Space Virtual File System, Copyright (C) Sebastian Herbord</strong><br />

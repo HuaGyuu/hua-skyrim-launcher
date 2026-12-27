@@ -1,9 +1,10 @@
 <script lang="ts">
-  import type { Dashboard, InstanceSummary } from "../types";
+  import type { BaseInfo, Dashboard, InstanceSummary } from "../types";
   import { formatDateTime, relativeTime } from "../format";
   import BrandMark from "./BrandMark.svelte";
   import Icon from "./Icon.svelte";
   import RuneArt from "./RuneArt.svelte";
+  import BaseScanButton from "./BaseScanButton.svelte";
 
   type Props = {
     dashboard: Dashboard;
@@ -14,6 +15,7 @@
     onPickBase: () => void;
     onOpenBase: () => void;
     onOpenData: () => void;
+    onBaseRegistered: (info: BaseInfo) => void;
   };
   let {
     dashboard,
@@ -23,7 +25,8 @@
     onLaunch,
     onPickBase,
     onOpenBase,
-    onOpenData
+    onOpenData,
+    onBaseRegistered
   }: Props = $props();
 
   const base = $derived(dashboard.base);
@@ -36,16 +39,17 @@
     <div class="welcome-mark">
       <BrandMark size={98} />
     </div>
-    <div class="eyebrow">HUA SKYRIM LAUNCHER</div>
+    <div class="eyebrow welcome-eyebrow">Hua Skyrim Launcher</div>
     <h1>把每一段天际，<br />留在自己的世界。</h1>
     <p>
       选择一份已经准备好的《上古卷轴5：天际特别版》本体，启动器会以它为共同底座，
       为你生成互不打扰的实例。每个实例都有独立的 mod、存档、INI 与根目录层。
     </p>
     <div class="welcome-actions">
-      <button class="btn btn-primary btn-lg" onclick={onPickBase}>
-        <Icon name="folder" size={18} />
-        选择游戏本体
+      <BaseScanButton onregistered={onBaseRegistered} />
+      <button class="btn btn-lg" onclick={onPickBase}>
+        <Icon name="folder" size={17} />
+        手动选择目录
       </button>
       <button class="btn btn-lg" onclick={onOpenData}>
         <Icon name="database" size={17} />
@@ -120,6 +124,9 @@
           </div>
           <h2 class="card-name">{instance.name}</h2>
           <div class="card-meta">
+            <span class={`tag${instance.steamSaves ? " gold" : ""}`}>
+              {instance.steamSaves ? "Steam 存档" : "新存档"}
+            </span>
             <span class="tag">{instance.modCount} Mod</span>
             <span class="tag">{instance.saveCount} 存档</span>
             {#if instance.missingMasterCount > 0}
