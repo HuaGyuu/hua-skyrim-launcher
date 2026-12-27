@@ -353,7 +353,11 @@ impl Store {
         let mut meta = self.load_meta(id)?;
         let dir = self.instance_dir(id)?;
         let entry = install_archive(archive_path, &dir.join("mods"))?;
-        meta.mods.push(entry);
+        // `meta.mods` is stored from lowest to highest priority and shown in
+        // reverse in the UI. Inserting at the front therefore places a newly
+        // imported mod at the bottom of the list (largest number, lowest
+        // priority) instead of silently overriding existing mods.
+        meta.mods.insert(0, entry);
         self.save_meta(&meta)?;
         self.instance_detail(id)
     }
@@ -459,6 +463,7 @@ impl Store {
 mod tests {
     use super::*;
     use crate::model::ModEntry;
+    use std::io::Write;
 
     fn tes4_bytes() -> Vec<u8> {
         let mut out = Vec::new();
@@ -560,5 +565,49 @@ mod tests {
         assert_eq!(backups[0].kind, "auto");
         assert!(Path::new(&backups[0].id).is_relative());
         assert!(store.import_saves(&target.summary.id, &target.summary.id).is_err());
+    }
+
+    #[test]
+    fn newly_installed_mods_start_at_lowest_priority() {
+        let (temp, store, base) = make_store();
+        store.register_base(&base).unwrap();
+        let detail = store.create_instance("排序测试", "frost", false).unwrap();
+        let id = detail.summary.id;
+        let archives = temp.path().join("archives");
+        fs::create_dir_all(&archives).unwrap();
+
+        let make_archive = |name: &str| {
+            let path = archives.join(format!("{name}.zip"));
+            let file = fs::File::create(&path).unwrap();
+            let mut writer = zip::ZipWriter::new(file);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            writer.start_file(format!("Data/{name}.esp"), options).unwrap();
+            writer.write_all(&tes4_bytes()).unwrap();
+            writer.finish().unwrap();
+            path
+        };
+
+        let first = make_archive("FirstMod");
+        let second = make_archive("SecondMod");
+        let after_first = store.install_mod(&id, &first).unwrap();
+        assert_eq!(after_first.mods.len(), 1);
+        assert_eq!(after_first.mods[0].name, "FirstMod");
+
+        let after_second = store.install_mod(&id, &second).unwrap();
+        let names: Vec<&str> = after_second.mods.iter().map(|m| m.name.as_str()).collect();
+        // The newest import sits at the bottom of the displayed list, so its
+        // displayed priority number is the largest (2) and priority is lowest.
+        assert_eq!(names, vec!["FirstMod", "SecondMod"]);
+        assert_eq!(
+            after_second.mods.iter().position(|m| m.name == "SecondMod").unwrap() + 1,
+            2
+        );
+
+        // Moving the bottom mod up still raises its priority as before.
+        let second_id = after_second.mods[1].id.clone();
+        let moved = store.move_mod(&id, &second_id, 1).unwrap();
+        let moved_names: Vec<&str> = moved.mods.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(moved_names, vec!["SecondMod", "FirstMod"]);
     }
 }

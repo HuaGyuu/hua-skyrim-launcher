@@ -90,7 +90,7 @@
 <div class="mods-toolbar">
   <div class="toolbar-copy">
     <h3>Mod</h3>
-    <p>支持 .zip / .7z 本地导入；FOMOD 安装向导暂未支持。排在列表顶部的 Mod 文件优先级更高。</p>
+    <p>支持 .zip / .7z 本地导入；FOMOD 安装向导暂未支持。排在列表顶部的 Mod 文件优先级更高；新导入的 Mod 默认排在底部（最低优先级）。</p>
   </div>
   <div class="toolbar-actions">
     <button class="btn btn-primary" onclick={importMods} disabled={isBusy}>

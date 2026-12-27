@@ -6,7 +6,7 @@
 每个实例拥有独立的 Mod、存档、INI、插件列表和根目录层。启动时通过 SKSE 进入对应的实例，
 不会把当前实例的 Mod 文件写回共享本体，也不会与其他实例共用存档。
 
-> 当前版本：`0.1.0` · 许可证：GPL-3.0-or-later · 平台：Windows 10/11 x64
+> 当前版本：`0.1.1` · 许可证：GPL-3.0-or-later · 平台：Windows 10/11 x64
 
 ## 界面预览
 
@@ -31,7 +31,7 @@
 - **新建实例时选择存档来源**：可以选择“新存档”从空存档开始，或选择“沿用 Steam 云存档”，把本机 `文档\My Games\Skyrim Special Edition\Saves` 中已与 Steam 云同步的存档复制进新实例（原存档不会被修改）。
 - **实例间导入存档**：在实例的“存档”页可以把另一个实例的存档导入当前实例；导入前会自动备份当前存档，同名 `.ess` 不会覆盖。
 - **本地 Mod 导入**：支持 `.zip` / `.7z`；自动识别 `Data/` 包装层、`meshes` / `textures` / `SKSE` 等数据目录，以及 ENB / ReShade / DLL 等根目录文件。
-- **启用、停用与优先级**：按列表顺序决定文件覆盖优先级；排在顶部的 Mod 文件优先。
+- **启用、停用与优先级**：按列表顺序决定文件覆盖优先级；排在顶部的 Mod 文件优先。新导入的 Mod 默认排在列表底部（优先级数字最大、优先级最低），不会默认覆盖已有 Mod。
 - **插件列表与前置检查**：读取 TES4 插件头部的 MAST 记录，按 master 依赖排序，发现缺失前置时阻止启动并给出说明。
 - **独立存档与自动备份**：使用每实例唯一的虚拟存档目录；启动前自动备份已有存档（保留最近 12 份自动备份），也支持手动备份。
 - **独立 INI**：每个实例一份 `Skyrim.ini` / `SkyrimPrefs.ini`，不会更改真实“文档”目录里的配置。
@@ -47,6 +47,7 @@
 - 根目录里已经存在的 ENB / ReShade / 游戏本体文件属于共享层；要让它们按实例隔离，请把这类文件作为根目录 Mod 导入实例，并保持共享本体干净。
 - 一个实例绑定一个已登记的本体；如果同时管理 1.5.97 和 1.6.x，请分别登记两个本体。
 - “沿用 Steam 云存档”只会在创建实例时把本机已有的云同步存档复制到实例；之后实例存档独立保存在本地，启动器不会把实例存档回写或同步到 Steam 云。
+- **Mod 与 SKSE 插件必须匹配本体版本**：例如 1.5.97 本体应使用 SE 版 SKSE 2.0.20、SE 版 RaceMenu 和对应的 Address Library；RaceMenu Anniversary Edition 0.5.x、OpenRaceMenu 的 AE 构建和 SKSE64 2.3.1（`skse64_1_7_104.dll`）等 AE 构建不能用于 1.5.97，否则会出现 `skee64.dll ... failed to open address library file` 之类的插件错误。
 
 ## 使用
 
@@ -103,7 +104,7 @@ pnpm tauri build
 ```
 
 NSIS 安装包输出在 `src-tauri\target\release\bundle\nsis\`，文件名形如
-`Hua Skyrim Launcher_0.1.0_x64-setup.exe`。
+`Hua Skyrim Launcher_0.1.1_x64-setup.exe`。
 
 如果使用 VS 18 的 CMake 生成器遇到 v143 工具集问题，`scripts/build-helper.ps1` 会自动使用
 Visual Studio 开发环境 + Ninja 构建；这是当前验证过的路径。
