@@ -1,6 +1,7 @@
 mod archive;
 mod base;
 mod commands;
+mod conflicts;
 mod datadir;
 mod diagnostics;
 mod error;
@@ -67,6 +68,8 @@ pub fn run() {
             commands::install_mod_with,
             commands::install_mod_fomod,
             commands::set_mod_enabled,
+            commands::get_mod_conflicts,
+            commands::get_plugin_order,
             commands::move_mod,
             commands::reorder_mods,
             commands::remove_mod,

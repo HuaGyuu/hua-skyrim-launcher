@@ -68,6 +68,87 @@ impl ModEntry {
     }
 }
 
+/// One Mod that provides a conflicting file, ordered by priority.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModConflictProvider {
+    pub mod_id: String,
+    pub mod_name: String,
+    /// 1-based position in the Mod list (1 = highest priority).
+    pub priority: usize,
+    pub size_bytes: u64,
+}
+
+/// A relative path that is provided by two or more enabled Mods.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModConflict {
+    /// `data` for `Data\...`, `root` for the game root.
+    pub layer: String,
+    /// Display path, e.g. `Data\textures\...`.
+    pub path: String,
+    pub winner_mod_id: String,
+    pub winner_mod_name: String,
+    pub winner_priority: usize,
+    /// True when the providers' file sizes differ (content likely differs).
+    pub different_size: bool,
+    /// Providers from highest to lowest priority; the first one wins.
+    pub providers: Vec<ModConflictProvider>,
+}
+
+/// Per-Mod conflict counts shown next to a Mod in the Mod list.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModConflictSummary {
+    pub mod_id: String,
+    pub mod_name: String,
+    pub priority: usize,
+    pub conflict_count: usize,
+    pub won_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModConflictReport {
+    pub enabled_mod_count: usize,
+    /// Total files walked across the enabled Mods' data/root layers.
+    pub scanned_files: usize,
+    /// Distinct relative paths seen across the enabled Mods.
+    pub unique_paths: usize,
+    /// Number of paths provided by two or more enabled Mods.
+    pub conflict_count: usize,
+    /// Conflicts whose providers have different file sizes.
+    pub different_size_count: usize,
+    pub truncated: bool,
+    pub mods: Vec<ModConflictSummary>,
+    pub conflicts: Vec<ModConflict>,
+}
+
+/// One entry of the computed ESP / ESL load order.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginOrderEntry {
+    /// 1-based position in the load order.
+    pub index: usize,
+    pub name: String,
+    pub source_mod_id: Option<String>,
+    pub source_mod_name: Option<String>,
+    pub is_light: bool,
+    pub master_count: usize,
+    /// Enabled Mods that provide this plugin name, highest priority first.
+    pub provider_mod_names: Vec<String>,
+    /// True when more than one enabled Mod provides the same plugin name.
+    pub duplicate: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginOrderReport {
+    pub total: usize,
+    pub duplicated_count: usize,
+    pub entries: Vec<PluginOrderEntry>,
+}
+
 fn default_true() -> bool {
     true
 }

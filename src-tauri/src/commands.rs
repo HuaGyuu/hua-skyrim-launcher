@@ -8,8 +8,8 @@ use crate::error::AppResult;
 use crate::launch;
 use crate::model::{
     ArchiveGroupChoice, BaseInfo, Dashboard, DataDirChangeResult, DataDirInfo, DownloadedUpdate,
-    ErrorCenterReport, InstanceDetail, LaunchResult, PreflightReport, RepairResult,
-    SaveBackupSettings, SaveImportResult, RuntimeStatus, UpdateInfo,
+    ErrorCenterReport, InstanceDetail, LaunchResult, ModConflictReport, PluginOrderReport,
+    PreflightReport, RepairResult, SaveBackupSettings, SaveImportResult, RuntimeStatus, UpdateInfo,
 };
 use crate::report;
 use crate::store::Store;
@@ -222,6 +222,22 @@ pub fn move_mod(
     direction: i32,
 ) -> Result<InstanceDetail, String> {
     cmd(store(&state).move_mod(&instance_id, &mod_id, direction))
+}
+
+#[tauri::command(async)]
+pub fn get_mod_conflicts(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<ModConflictReport, String> {
+    cmd(crate::conflicts::scan_mod_conflicts(&store(&state), &id))
+}
+
+#[tauri::command(async)]
+pub fn get_plugin_order(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<PluginOrderReport, String> {
+    cmd(crate::conflicts::scan_plugin_order(&store(&state), &id))
 }
 
 #[tauri::command(async)]

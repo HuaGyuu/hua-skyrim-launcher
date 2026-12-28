@@ -14,7 +14,7 @@ multiple instances that are isolated from one another. Each instance has its own
 At launch, SKSE enters the selected instance. The current instance's Mod files are never written back to the shared base, and saves
 are never shared with other instances.
 
-> Current version: `0.1.18` · License: GPL-3.0-or-later · Platform: Windows 10/11 x64
+> Current version: `0.1.19` · License: GPL-3.0-or-later · Platform: Windows 10/11 x64
 >
 > Releases and installers: [github.com/HuaGyuu/hua-skyrim-launcher/releases](https://github.com/HuaGyuu/hua-skyrim-launcher/releases)
 
@@ -53,6 +53,7 @@ The default look is a white base with a Skyrim blue accent. In Settings you can 
 - **Error details and export**: Errors such as launch failures show full details that you can copy or export as a diagnostic report. The report includes the instance's Mod/plugin lists, missing masters, the latest launch log, SKSE logs, and crash logs. The instance page also has an "Export diagnostics" button, so you can export troubleshooting material after an in-game plugin error as well.
 - **Universal Mod import wizard**: Supports `.zip` and `.7z`. Before importing, the archive is pre-scanned and its entries are automatically classified by top-level folder into game `Data`, game root, instance configuration INI (written to that instance's `config/`), or skip. The wizard shows file counts and sample paths for each group, and you can change each group's category manually before installing. Archives with `fomod/ModuleConfig.xml` open the FOMOD wizard: pick options step by step (option images are shown when present) and only the files mapped by the selected options are installed into `Data`. Files under `<requiredInstallFiles>` are always installed too. A FOMOD with only an info page and no file mappings falls back to regular folder classification. The import shows a real byte-based progress bar, and changing steps scrolls back to the top. With USVFS, an imported modpack or requirement bundle takes effect only as a single Mod in that instance; other instances and the shared base are unaffected. `.rar` is still not supported.
 - **Enable, disable, and priority**: Override priority follows list order; Mods near the top of the list win. Newly imported Mods are placed at the bottom of the list by default (largest priority number, lowest priority), so they do not override existing Mods right away. Drag rows to reorder them (the up/down buttons still move one step at a time); the full order is saved once you drop the row.
+- **Mod conflict inspector**: The "Conflict check" panel on the right of the Mods page counts same-path file conflicts among enabled Mods in real time: for each conflicting path it lists the provider chain in priority order, marks the winner and the overridden copies, and whether file sizes differ. Search by path or Mod name, or click a Mod's "Conflicts N" badge to filter to that Mod. The panel's "Plugin order" tab lists every ESP / ESL in load order (source Mod, ESM/ESP/ESL type, master count) and flags plugin names provided by multiple Mods (only the highest-priority copy takes effect).
 - **Plugin list and master checks**: Reads MAST records from TES4 plugin headers, sorts plugins by master dependencies, and blocks launch with an explanation when a missing master is found.
 - **Isolated saves**: Each instance uses its own virtual save directory. Nothing is backed up automatically by default; enable automatic backups on the Saves page and choose the triggers, interval, and retention. The save list shows the first two rows by default and can be expanded or collapsed.
 - **Isolated INI files**: Each instance has its own `Skyrim.ini` and `SkyrimPrefs.ini`; the configuration in the real Documents folder is never changed. Before each launch the launcher writes `bInvalidateOlderFiles=1` into the `[Archive]` section of the instance's `Skyrim.ini`, so loose files shipped by Mods (translation `Strings`, `Interface`, etc.) override the same-named files packed in the base BSAs.
@@ -66,7 +67,7 @@ The default look is a white base with a Skyrim blue accent. In Settings you can 
 
 - The FOMOD wizard supports installStep, optional file groups and each option's file/folder mappings; it does not evaluate conditionalFileInstalls or flag dependencies — those entries are shown with their default state and can be ticked manually.
 - `.rar` is not supported yet; convert it to `.zip` / `.7z`.
-- Load order uses a deterministic sort of official masters first, then plugin master dependencies, then Mod priority. LOOT rule databases are not integrated yet, and conflict patches are not generated.
+- Load order uses a deterministic sort of official masters first, then plugin master dependencies, then Mod priority. LOOT rule databases are not integrated yet, and conflict patches are not generated. The conflict check compares same-named files and plugin names / load order only; it does not parse record-level ESP conflicts and individual plugins cannot be reordered manually.
 - There is no UI yet for disabling an individual plugin. A deleted save cannot be undone and can only be restored from the "Backups" list; restoring replaces all current saves with that backup, so back up manually first when in doubt.
 - ENB / ReShade / game base files already present in the game root belong to the shared layer. To isolate them per instance, import them as root Mods into the instance and keep the shared base clean.
 - Playtime only counts game sessions **started by the launcher**, and is settled when the game exits or is stopped. If the launcher is closed while the game is running, the time is credited on the next launcher start using the last heartbeat timestamp. Time from games started directly in Steam is not counted.
@@ -134,7 +135,7 @@ pnpm tauri build
 ```
 
 The NSIS installer is written to `src-tauri\target\release\bundle\nsis\` with a filename like
-`Hua Skyrim Launcher_0.1.18_x64-setup.exe`.
+`Hua Skyrim Launcher_0.1.19_x64-setup.exe`.
 
 > In-app update checks rely on the `curl.exe` bundled with Windows to access the GitHub API and Release assets; `/UPDATE` install mode preserves the Data Directory, shortcuts, and the remembered installation location.
 

@@ -48,6 +48,59 @@ export type ModEntry = {
   installedAt: number;
 };
 
+export type ModConflictProvider = {
+  modId: string;
+  modName: string;
+  priority: number;
+  sizeBytes: number;
+};
+
+export type ModConflict = {
+  layer: "data" | "root";
+  path: string;
+  winnerModId: string;
+  winnerModName: string;
+  winnerPriority: number;
+  differentSize: boolean;
+  providers: ModConflictProvider[];
+};
+
+export type ModConflictSummary = {
+  modId: string;
+  modName: string;
+  priority: number;
+  conflictCount: number;
+  wonCount: number;
+};
+
+export type ModConflictReport = {
+  enabledModCount: number;
+  scannedFiles: number;
+  uniquePaths: number;
+  conflictCount: number;
+  differentSizeCount: number;
+  truncated: boolean;
+  mods: ModConflictSummary[];
+  conflicts: ModConflict[];
+};
+
+export type PluginOrderEntry = {
+  index: number;
+  name: string;
+  sourceModId: string | null;
+  sourceModName: string | null;
+  isLight: boolean;
+  masterCount: number;
+  providerModNames: string[];
+  duplicate: boolean;
+};
+
+export type PluginOrderReport = {
+  total: number;
+  duplicatedCount: number;
+  entries: PluginOrderEntry[];
+};
+
 export type SaveEntry = {
   fileName: string;
   modifiedAt: number;

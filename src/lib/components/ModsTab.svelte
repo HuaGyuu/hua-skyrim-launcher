@@ -10,7 +10,9 @@
     FomodPlugin,
     InstanceDetail,
     ModEntry,
-    ModInstallProgress
+    ModConflictReport,
+    ModInstallProgress,
+    PluginOrderReport
   } from "../types";
   import { api, errorText } from "../api";
   import { fileName, formatBytes } from "../format";
@@ -59,6 +61,24 @@
   let dropIndex = $state<number | null>(null);
   let reordering = $state(false);
 
+  // 右侧「冲突检查」面板：文件冲突与插件顺序都按当前 Mod 列表实时重算。
+  let conflictPanelOpen = $state(true);
+  let conflictTab = $state<"files" | "plugins">("files");
+  let conflictReport = $state<ModConflictReport | null>(null);
+  let conflictLoading = $state(false);
+  let conflictError = $state("");
+  let conflictQuery = $state("");
+  let conflictScope = $state<string | null>(null);
+  let conflictLimit = $state(80);
+  let pluginReport = $state<PluginOrderReport | null>(null);
+  let pluginLoading = $state(false);
+  let pluginError = $state("");
+  let pluginQuery = $state("");
+  let pluginDuplicateOnly = $state(false);
+  let pluginLimit = $state(200);
+  let conflictTicket = 0;
+  let pluginTicket = 0;
+
   let queue: string[] = [];
   let resolveWizard: ((result: WizardResult | null) => void) | null = null;
 
@@ -72,6 +92,45 @@
   const fomodNeedsPick = $derived(
     (wizard?.preview.fomod?.steps.length ?? 0) > 0 && (wizard?.fomodSelected.length ?? 0) === 0
   );
+  // 只要 Mod 集合、启用状态或顺序变了，就重新扫描冲突和插件顺序。
+  const conflictSignature = $derived(
+    [detail.summary.id, ...detail.mods.map((mod) => `${mod.id}:${mod.enabled ? 1 : 0}`)].join("|")
+  );
+  const conflictStats = $derived(
+    new Map((conflictReport?.mods ?? []).map((summary) => [summary.modId, summary] as const))
+  );
+  const conflictFiltered = $derived.by(() => {
+    const all = conflictReport?.conflicts ?? [];
+    const query = conflictQuery.trim().toLowerCase();
+    return all.filter((conflict) => {
+      if (conflictScope && !conflict.providers.some((provider) => provider.modId === conflictScope)) {
+        return false;
+      }
+      if (!query) return true;
+      return (
+        conflict.path.toLowerCase().includes(query) ||
+        conflict.providers.some((provider) => provider.modName.toLowerCase().includes(query))
+      );
+    });
+  });
+  const conflictVisible = $derived(conflictFiltered.slice(0, conflictLimit));
+  const conflictScopeName = $derived(
+    conflictScope ? (detail.mods.find((mod) => mod.id === conflictScope)?.name ?? "") : ""
+  );
+  const pluginFiltered = $derived.by(() => {
+    const all = pluginReport?.entries ?? [];
+    const query = pluginQuery.trim().toLowerCase();
+    return all.filter((entry) => {
+      if (pluginDuplicateOnly && !entry.duplicate) return false;
+      if (!query) return true;
+      return (
+        entry.name.toLowerCase().includes(query) ||
+        (entry.sourceModName ?? "").toLowerCase().includes(query) ||
+        entry.providerModNames.some((name) => name.toLowerCase().includes(query))
+      );
+    });
+  });
+  const pluginVisible = $derived(pluginFiltered.slice(0, pluginLimit));
 
   function loadFomodImage(archivePath: string, imagePath: string | null): Promise<string | null> {
     if (!imagePath) return Promise.resolve(null);
@@ -98,6 +157,55 @@
       unlisten?.();
     };
   });
+
+  async function refreshConflicts(showError = false) {
+    const ticket = ++conflictTicket;
+    conflictLoading = true;
+    try {
+      const report = await api.getModConflicts(detail.summary.id);
+      if (ticket !== conflictTicket) return;
+      conflictReport = report;
+      conflictError = "";
+    } catch (error) {
+      if (ticket === conflictTicket) {
+        conflictError = errorText(error);
+        if (showError) toast.error(errorText(error), t("无法读取 Mod 冲突"));
+      }
+    } finally {
+      if (ticket === conflictTicket) conflictLoading = false;
+    }
+  }
+
+  async function refreshPluginOrder(showError = false) {
+    const ticket = ++pluginTicket;
+    pluginLoading = true;
+    try {
+      const report = await api.getPluginOrder(detail.summary.id);
+      if (ticket !== pluginTicket) return;
+      pluginReport = report;
+      pluginError = "";
+    } catch (error) {
+      if (ticket === pluginTicket) {
+        pluginError = errorText(error);
+        if (showError) toast.error(errorText(error), t("无法读取插件顺序"));
+      }
+    } finally {
+      if (ticket === pluginTicket) pluginLoading = false;
+    }
+  }
+
+  $effect(() => {
+    conflictSignature;
+    void refreshConflicts();
+    void refreshPluginOrder();
+  });
+
+  function focusConflictMod(modId: string) {
+    conflictScope = conflictScope === modId ? null : modId;
+    conflictTab = "files";
+    conflictPanelOpen = true;
+    conflictLimit = 80;
+  }
 
   async function importMods() {
     if (isBusy) return;
@@ -328,12 +436,26 @@
   }
 </script>
 
-<div class="mods-toolbar">
+<div class={`mods-layout${conflictPanelOpen ? " conflict-open" : ""}`}>
+  <div class="mods-main">
+  <div class="mods-toolbar">
   <div class="toolbar-copy">
     <h3>Mod</h3>
     <p>{t("支持 .zip / .7z 本地导入；导入前会预扫描压缩包并按文件类型归类，确认后再安装，只影响当前实例。排在列表顶部的 Mod 文件优先级更高；新导入的 Mod 默认排在底部（最低优先级）。")}</p>
   </div>
   <div class="toolbar-actions">
+    <button
+      class="btn"
+      onclick={() => (conflictPanelOpen = !conflictPanelOpen)}
+      aria-pressed={conflictPanelOpen}
+      title={t("显示或收起右侧的冲突检查面板")}
+    >
+      <Icon name="alert" size={15} />
+      {t("冲突检查")}
+      {#if conflictReport}
+        <span class="conflict-toolbar-count">{conflictReport.conflictCount}</span>
+      {/if}
+    </button>
     <button class="btn btn-primary" onclick={importMods} disabled={isBusy}>
       {#if isBusy}
         <span class="spinner" style="width: 14px; height: 14px;"></span>
@@ -395,6 +517,15 @@
             {/if}
             <span class="tag">{t("{0} 文件", [mod.fileCount])}</span>
             <span class="tag">{formatBytes(mod.sizeBytes)}</span>
+            {#if conflictStats.has(mod.id)}
+              <button
+                class="tag conflict-badge"
+                title={t("这个 Mod 参与了 {0} 个冲突，其中 {1} 个由它生效", [conflictStats.get(mod.id)?.conflictCount ?? 0, conflictStats.get(mod.id)?.wonCount ?? 0])}
+                onclick={() => focusConflictMod(mod.id)}
+              >
+                {t("冲突 {0}", [conflictStats.get(mod.id)?.conflictCount ?? 0])}
+              </button>
+            {/if}
           </div>
         </div>
         <div class="mod-actions">
@@ -437,6 +568,179 @@
     {/each}
   </div>
 {/if}
+  </div>
+
+  {#if conflictPanelOpen}
+    <aside class="conflict-panel" aria-label={t("Mod 冲突面板")}>
+      <div class="conflict-panel-head">
+        <div class="conflict-panel-title">
+          <strong>{t("冲突检查")}</strong>
+          <p>{t("只比较已启用的 Mod，列表越靠上优先级越高。")}</p>
+        </div>
+        <button
+          class="btn-icon"
+          onclick={() => (conflictPanelOpen = false)}
+          title={t("收起冲突面板")}
+          aria-label={t("收起冲突面板")}
+        >
+          <Icon name="x" size={15} />
+        </button>
+      </div>
+
+      <div class="conflict-tabs">
+        <button class={`conflict-tab${conflictTab === "files" ? " active" : ""}`} onclick={() => (conflictTab = "files")}>
+          {t("文件冲突")}
+          {#if conflictReport}<span class="conflict-tab-count">{conflictReport.conflictCount}</span>{/if}
+        </button>
+        <button class={`conflict-tab${conflictTab === "plugins" ? " active" : ""}`} onclick={() => (conflictTab = "plugins")}>
+          {t("插件顺序")}
+          {#if pluginReport}<span class="conflict-tab-count">{pluginReport.total}</span>{/if}
+        </button>
+      </div>
+
+      {#if conflictTab === "files"}
+        {#if conflictLoading && !conflictReport}
+          <div class="conflict-status">
+            <span class="spinner" style="width:14px;height:14px;"></span>
+            {t("正在扫描冲突…")}
+          </div>
+        {:else if conflictError && !conflictReport}
+          <div class="conflict-status conflict-error">
+            <span>{t("无法读取冲突：{0}", [conflictError])}</span>
+            <button class="btn btn-sm" onclick={() => void refreshConflicts(true)}>{t("重试")}</button>
+          </div>
+        {:else if conflictReport}
+          <div class="conflict-summary">
+            <span class="tag gold">{t("{0} 个冲突", [conflictReport.conflictCount])}</span>
+            <span class="muted">
+              {t("{0} 个大小不同 · 已启用 {1} 个 Mod · 扫描 {2} 个文件", [conflictReport.differentSizeCount, conflictReport.enabledModCount, conflictReport.scannedFiles])}
+            </span>
+          </div>
+          <input
+            class="conflict-search"
+            type="search"
+            placeholder={t("搜索路径或 Mod 名…")}
+            aria-label={t("搜索冲突路径或 Mod 名")}
+            bind:value={conflictQuery}
+          />
+          {#if conflictScope}
+            <div class="conflict-scope">
+              <span title={conflictScopeName}>{t("只看「{0}」的冲突", [conflictScopeName])}</span>
+              <button class="link-btn" onclick={() => (conflictScope = null)}>{t("清除筛选")}</button>
+            </div>
+          {/if}
+          {#if conflictFiltered.length === 0}
+            <p class="conflict-empty">{t("没有匹配的冲突文件")}</p>
+          {:else}
+            <div class="conflict-list">
+              {#each conflictVisible as conflict (conflict.layer + "|" + conflict.path)}
+                <div class="conflict-item">
+                  <div class="conflict-path" title={conflict.path}>{conflict.path}</div>
+                  <div class="conflict-meta">
+                    <span>{t("{0} 个 Mod 提供", [conflict.providers.length])}</span>
+                    {#if conflict.differentSize}
+                      <span class="tag gold">{t("大小不同")}</span>
+                    {:else}
+                      <span class="tag">{t("大小相同")}</span>
+                    {/if}
+                  </div>
+                  <div class="conflict-chain">
+                    {#each conflict.providers as provider, position (provider.modId)}
+                      <div class={`conflict-provider${position === 0 ? " winner" : ""}`}>
+                        <span class="conflict-rank">{provider.priority}</span>
+                        <span class="conflict-provider-name" title={provider.modName}>{provider.modName}</span>
+                        <span class="conflict-provider-size">{formatBytes(provider.sizeBytes)}</span>
+                        <span class="conflict-role">{position === 0 ? t("生效") : t("被覆盖")}</span>
+                      </div>
+                    {/each}
+                  </div>
+                </div>
+              {/each}
+            </div>
+            {#if conflictFiltered.length > conflictVisible.length}
+              <button class="btn btn-sm conflict-more" onclick={() => (conflictLimit += 80)}>
+                {t("显示更多（还有 {0} 条）", [conflictFiltered.length - conflictVisible.length])}
+              </button>
+            {/if}
+            {#if conflictReport.truncated}
+              <p class="conflict-note">{t("冲突太多，只显示前 {0} 条。", [conflictReport.conflicts.length])}</p>
+            {/if}
+          {/if}
+        {:else}
+          <p class="conflict-empty">{t("暂无冲突数据")}</p>
+        {/if}
+      {:else}
+        {#if pluginLoading && !pluginReport}
+          <div class="conflict-status">
+            <span class="spinner" style="width:14px;height:14px;"></span>
+            {t("正在读取插件顺序…")}
+          </div>
+        {:else if pluginError && !pluginReport}
+          <div class="conflict-status conflict-error">
+            <span>{t("无法读取插件顺序：{0}", [pluginError])}</span>
+            <button class="btn btn-sm" onclick={() => void refreshPluginOrder(true)}>{t("重试")}</button>
+          </div>
+        {:else if pluginReport}
+          <div class="conflict-summary">
+            <span class="tag">{t("{0} 个激活插件", [pluginReport.total])}</span>
+            {#if pluginReport.duplicatedCount > 0}
+              <span class="tag gold">{t("{0} 个同名插件重复提供", [pluginReport.duplicatedCount])}</span>
+            {/if}
+          </div>
+          <p class="conflict-note">
+            {t("加载顺序由启动器自动计算：官方 master → 本体插件 → 其余按 Mod 优先级和 master 依赖排序。同名插件只加载最高优先级的那一份。")}
+          </p>
+          <input
+            class="conflict-search"
+            type="search"
+            placeholder={t("搜索插件或 Mod 名…")}
+            aria-label={t("搜索插件或 Mod 名")}
+            bind:value={pluginQuery}
+          />
+          <label class="conflict-check">
+            <input type="checkbox" bind:checked={pluginDuplicateOnly} />
+            {t("只看同名重复")}
+          </label>
+          {#if pluginFiltered.length === 0}
+            <p class="conflict-empty">{t("没有匹配的插件")}</p>
+          {:else}
+            <div class="conflict-list">
+              {#each pluginVisible as entry (entry.index)}
+                <div class={`plugin-row${entry.duplicate ? " duplicate" : ""}`}>
+                  <span class="plugin-index">{entry.index}</span>
+                  <div class="plugin-main">
+                    <div class="plugin-name-line">
+                      <span class="plugin-name" title={entry.name}>{entry.name}</span>
+                      <span class="tag">{entry.isLight ? "ESL" : entry.name.toLowerCase().endsWith(".esm") ? "ESM" : "ESP"}</span>
+                    </div>
+                    <div class="plugin-meta">
+                      <span>{entry.sourceModName ?? t("游戏本体")}</span>
+                      {#if entry.masterCount > 0}
+                        <span class="muted"> · {t("{0} 个 master", [entry.masterCount])}</span>
+                      {/if}
+                    </div>
+                    {#if entry.duplicate}
+                      <div class="plugin-dup">
+                        {t("同名 {0} 份：{1}（仅最高优先级生效）", [entry.providerModNames.length, entry.providerModNames.join(" → ")])}
+                      </div>
+                    {/if}
+                  </div>
+                </div>
+              {/each}
+            </div>
+            {#if pluginFiltered.length > pluginVisible.length}
+              <button class="btn btn-sm conflict-more" onclick={() => (pluginLimit += 200)}>
+                {t("显示更多（还有 {0} 条）", [pluginFiltered.length - pluginVisible.length])}
+              </button>
+            {/if}
+          {/if}
+        {:else}
+          <p class="conflict-empty">{t("暂无插件数据")}</p>
+        {/if}
+      {/if}
+    </aside>
+  {/if}
+</div>
 
 <Modal
   open={wizard !== null}
@@ -747,5 +1051,374 @@
     margin-top: 10px;
     font-size: 11px;
     line-height: 1.6;
+  }
+
+  .mods-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 360px;
+    gap: 14px;
+    align-items: start;
+  }
+
+  .mods-layout:not(.conflict-open) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mods-main {
+    min-width: 0;
+  }
+
+  .conflict-toolbar-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 99px;
+    background: rgba(var(--gold-rgb), 0.15);
+    color: var(--gold-strong);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .conflict-badge {
+    cursor: pointer;
+    font-family: inherit;
+    color: var(--gold-strong) !important;
+    border-color: rgba(var(--gold-rgb), 0.28) !important;
+    background: rgba(var(--gold-rgb), 0.09) !important;
+  }
+
+  .conflict-badge:hover {
+    border-color: rgba(var(--gold-rgb), 0.5) !important;
+  }
+
+  .conflict-panel {
+    position: sticky;
+    top: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    min-width: 0;
+    max-height: calc(100vh - 40px);
+    padding: 14px 13px 12px;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: rgba(255, 255, 255, 0.028);
+  }
+
+  .conflict-panel-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .conflict-panel-title strong {
+    font-size: 13px;
+  }
+
+  .conflict-panel-title p {
+    margin-top: 2px;
+    color: var(--muted-2);
+    font-size: 10.5px;
+    line-height: 1.5;
+  }
+
+  .conflict-tabs {
+    display: flex;
+    gap: 4px;
+    padding: 3px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.02);
+  }
+
+  .conflict-tab {
+    display: inline-flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 30px;
+    border-radius: 8px;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 550;
+  }
+
+  .conflict-tab.active {
+    background: rgba(var(--accent-rgb), 0.14);
+    color: var(--accent-strong);
+  }
+
+  .conflict-tab-count {
+    color: var(--muted-2);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .conflict-summary {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 10.5px;
+    line-height: 1.5;
+  }
+
+  .conflict-note {
+    color: var(--muted-2);
+    font-size: 10.5px;
+    line-height: 1.55;
+  }
+
+  .conflict-search {
+    width: 100%;
+    min-height: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface-soft);
+    color: var(--text);
+    font-size: 12px;
+    outline: none;
+  }
+
+  .conflict-search:focus-visible {
+    border-color: rgba(var(--gold-rgb), 0.5);
+    box-shadow: 0 0 0 3px rgba(var(--gold-rgb), 0.12);
+  }
+
+  .conflict-check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--muted);
+    font-size: 11px;
+    cursor: pointer;
+  }
+
+  .conflict-scope {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 8px;
+    border: 1px solid rgba(var(--gold-rgb), 0.24);
+    border-radius: 8px;
+    background: rgba(var(--gold-rgb), 0.07);
+    color: var(--gold-strong);
+    font-size: 10.5px;
+  }
+
+  .conflict-scope span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .link-btn {
+    flex: 0 0 auto;
+    color: var(--accent-strong);
+    font-size: 10.5px;
+    text-decoration: underline;
+  }
+
+  .conflict-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 14px 2px;
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+
+  .conflict-error {
+    flex-wrap: wrap;
+  }
+
+  .conflict-empty {
+    padding: 22px 0;
+    color: var(--muted);
+    font-size: 11.5px;
+    text-align: center;
+  }
+
+  .conflict-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-height: 0;
+    max-height: 55vh;
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+
+  .conflict-item {
+    padding: 8px 9px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.022);
+  }
+
+  .conflict-path {
+    color: var(--text);
+    font-size: 11.5px;
+    font-weight: 550;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  .conflict-meta {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 3px;
+    color: var(--muted);
+    font-size: 10px;
+  }
+
+  .conflict-chain {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-top: 6px;
+  }
+
+  .conflict-provider {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 4px;
+    border-radius: 6px;
+    color: var(--muted);
+    font-size: 10.5px;
+  }
+
+  .conflict-provider.winner {
+    background: rgba(var(--gold-rgb), 0.08);
+    color: var(--text);
+  }
+
+  .conflict-rank {
+    width: 17px;
+    flex: 0 0 auto;
+    color: var(--muted-2);
+    font-size: 10px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .conflict-provider-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .conflict-provider-size {
+    flex: 0 0 auto;
+    color: var(--muted-2);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .conflict-role {
+    width: 42px;
+    flex: 0 0 auto;
+    color: var(--muted-2);
+    font-size: 9.5px;
+    text-align: right;
+  }
+
+  .conflict-provider.winner .conflict-role {
+    color: var(--gold-strong);
+    font-weight: 600;
+  }
+
+  .conflict-more {
+    width: 100%;
+    justify-content: center;
+    margin-top: 2px;
+  }
+
+  .plugin-row {
+    display: flex;
+    gap: 8px;
+    padding: 7px 8px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.022);
+  }
+
+  .plugin-row.duplicate {
+    border-color: rgba(var(--gold-rgb), 0.3);
+    background: rgba(var(--gold-rgb), 0.05);
+  }
+
+  .plugin-index {
+    width: 22px;
+    flex: 0 0 auto;
+    padding-top: 1px;
+    color: var(--muted-2);
+    font-size: 10px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .plugin-main {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .plugin-name-line {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .plugin-name {
+    font-size: 11px;
+    font-weight: 550;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  .plugin-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 10px;
+  }
+
+  .plugin-dup {
+    margin-top: 4px;
+    color: var(--gold-strong);
+    font-size: 10px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 1050px) {
+    .mods-layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    .conflict-panel {
+      position: static;
+      max-height: none;
+    }
+
+    .conflict-list {
+      max-height: 420px;
+    }
   }
 </style>

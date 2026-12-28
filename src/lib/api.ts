@@ -12,6 +12,8 @@ import type {
   ImportSavesResult,
   InstanceDetail,
   LaunchResult,
+  ModConflictReport,
+  PluginOrderReport,
   PreflightReport,
   RepairResult,
   RuntimeStatus,
@@ -56,6 +58,8 @@ export const api = {
     call<InstanceDetail>("install_mod_fomod", { instanceId, archivePath, selected }),
   setModEnabled: (instanceId: string, modId: string, enabled: boolean) =>
     call<InstanceDetail>("set_mod_enabled", { instanceId, modId, enabled }),
+  getModConflicts: (id: string) => call<ModConflictReport>("get_mod_conflicts", { id }),
+  getPluginOrder: (id: string) => call<PluginOrderReport>("get_plugin_order", { id }),
   moveMod: (instanceId: string, modId: string, direction: 1 | -1) =>
     call<InstanceDetail>("move_mod", { instanceId, modId, direction }),
   reorderMods: (instanceId: string, orderedIds: string[]) =>
