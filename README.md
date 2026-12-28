@@ -13,7 +13,7 @@
 每个实例拥有独立的 Mod、存档、INI、插件列表和根目录层。启动时通过 SKSE 进入对应的实例，
 不会把当前实例的 Mod 文件写回共享本体，也不会与其他实例共用存档。
 
-> 当前版本：`0.1.21` · 许可证：GPL-3.0-or-later · 平台：Windows 10/11 x64
+> 当前版本：`0.1.22` · 许可证：GPL-3.0-or-later · 平台：Windows 10/11 x64
 >
 > 发布页与安装包：[github.com/HuaGyuu/hua-skyrim-launcher/releases](https://github.com/HuaGyuu/hua-skyrim-launcher/releases)
 
@@ -38,7 +38,7 @@
 - **共享本体，实例隔离**：一份 Skyrim SE 本体可以挂载多个实例；每个实例单独保存 `mods`、`saves`、`config`、`plugins.txt` 与 `overwrite`。
 - **自动扫描游戏本体**：自动检查 Steam 注册表、Steam 库目录、Bethesda 注册表项与常见安装位置，也可以随时手动指定目录。
 - **新建实例时选择存档来源**：有三种方式：**新存档** 从空存档开始；**沿用 Steam 云存档** 在创建时把本机 `文档\My Games\Skyrim Special Edition\Saves` 中已与 Steam 云同步的存档复制进新实例（原存档不会被修改）；**使用 Steam 云同步** 让实例存档与这个 Steam 云存档目录双向镜像——启动前拉取 Steam 已下载的存档，退出后把新存档写回，交给 Steam 上传（较新文件优先，不删除）。这会改写 Steam 云存档（较新的实例存档会覆盖云端同名存档）；在实例中删除存档不会删除云存档，下次启动会重新拉回。
-- **运行状态与停止游戏**：启动器通过 USVFS 助手的进程存活状态监视游戏会话。游戏运行期间，主页卡片与实例页的“启动游戏”按钮会变为“停止游戏”并显示已运行时长；停止时会结束该实例的游戏进程树，不影响其他实例。关闭启动器后重新打开，也会尽量重新接管仍在运行的游戏会话（记录保存在数据目录的 `runtime/sessions/`）。
+- **运行状态与停止游戏**：启动器通过 USVFS 助手和游戏进程 `SkyrimSE.exe` 的存活状态共同监视游戏会话（`SkyrimSE.exe` 一退出就视为游戏结束，即使 USVFS 里还有 NVIDIA `nvngx_update.exe` 之类的残留子进程）。游戏运行期间，主页卡片与实例页的“启动游戏”按钮会变为“停止游戏”并显示已运行时长；停止时会结束该实例的游戏进程树，不影响其他实例。关闭启动器后重新打开，也会尽量重新接管仍在运行的游戏会话（记录保存在数据目录的 `runtime/sessions/`）。
 - **游戏内错误弹窗捕获**：监视游戏进程弹出的错误对话框（例如 `skee64.dll` 插件报错、版本不匹配、缺少 Address Library），在启动器内即时弹出错误提示，同时把弹窗内容写入实例 `logs/game-error-*.log`，并纳入“导出诊断信息”报告，不再“静默无日志”。如果游戏没有弹窗而是直接崩溃，CrashLogger 写出的 `crash-*.log` 也会在会话结束时被识别并弹出崩溃提示，同样可导出诊断报告。
 - **启动前兼容性预检**：启动游戏前自动检查已启用的 Mod：SKSE 运行时 DLL 与本体版本是否匹配（例如 1.5.97 本体启用了 AE 版 SKSE 2.3.1）、是否有 SKSE 脚本包覆盖 `Data\Scripts`、RaceMenu SE / AE 是否混用、Address Library 是否提供与本体匹配的数据库等；发现问题时弹窗说明原因与建议，可选择处理后启动或“仍然启动”。预检会先看实例里是否有 Mod 在 `root` 提供 `SkyrimSE.exe`（例如 1.5.97 降级前置包），有则按这份实际运行的版本检查；多个 Mod 提供同名 `EngineFixes.dll` 时也会提醒按优先级确认生效版本。实例概览也会显示预检结果，可随时重新检查。
 - **实例错误中心**：实例概览的“错误中心”汇总兼容性预检、系统弹窗记录、SKSE / RaceMenu（skee64）/ CrashLogger / Papyrus 日志中的错误摘要，并可展开查看日志原文。每次游戏会话结束时会把共享文档目录中的 SKSE / Papyrus / 崩溃日志按实例快照保存到 `logs/skse-*/`；还可在错误中心一键开启或关闭该实例的 Papyrus 脚本日志（写入实例 `config\Skyrim.ini` 的 `[Papyrus] bEnableLogging`）。
@@ -138,7 +138,7 @@ pnpm tauri build
 ```
 
 NSIS 安装包输出在 `src-tauri\target\release\bundle\nsis\`，文件名形如
-`Hua Skyrim Launcher_0.1.21_x64-setup.exe`。
+`Hua Skyrim Launcher_0.1.22_x64-setup.exe`。
 
 > 应用内更新检查依赖 Windows 自带的 `curl.exe` 访问 GitHub API 与 Release 资源；`/UPDATE` 安装模式会保留数据目录、快捷方式与已记住的安装位置。
 

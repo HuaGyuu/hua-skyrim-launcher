@@ -382,6 +382,8 @@ p {
   min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  /* Keep the content width stable whether or not the current tab scrolls. */
+  scrollbar-gutter: stable;
 }
 
 .page {

@@ -141,11 +141,23 @@ fn spawn_monitor(
         let mut last_marker_write = now_ms();
         let mut last_periodic_backup = now_ms();
         let mut ticks: u32 = 0;
+        // The USVFS helper outlives the game while other injected processes
+        // (for example NVIDIA's nvngx_update.exe) are still alive. Once the
+        // real SkyrimSE.exe has been seen, its exit means the session is over
+        // even if the helper is still waiting for those leftovers.
+        let mut saw_game = false;
         loop {
             if !process_alive(helper_pid) {
                 break;
             }
             ticks = ticks.wrapping_add(1);
+            if ticks % 3 == 0 {
+                if game_process_alive(helper_pid, &log_path) {
+                    saw_game = true;
+                } else if saw_game {
+                    break;
+                }
+            }
             // Periodic save backup while the game is running.
             if ticks % 20 == 0 {
                 let now = now_ms();
@@ -561,6 +573,45 @@ mod platform {
         result
     }
 
+    /// Whether the actual game process (`SkyrimSE.exe`) of this session is
+    /// still alive. The helper stays alive until *every* injected process
+    /// exits, so it is not a reliable signal: NVIDIA's `nvngx_update.exe`
+    /// helpers can linger for minutes after the game window has closed.
+    pub fn game_process_alive(helper_pid: u32, log_path: &Path) -> bool {
+        let mut roots = vec![helper_pid];
+        roots.extend(pid_list_from_log(log_path));
+        let pids = descendant_pids(&roots);
+        if pids.is_empty() {
+            return false;
+        }
+        let mut alive = false;
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            if snapshot.is_null() || snapshot == INVALID_HANDLE_VALUE {
+                // Cannot enumerate processes; keep trusting the helper.
+                return true;
+            }
+            let mut entry: PROCESSENTRY32W = zeroed();
+            entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+            if Process32FirstW(snapshot, &mut entry) != 0 {
+                loop {
+                    if pids.contains(&entry.th32ProcessID) {
+                        let name = String::from_utf16_lossy(&entry.szExeFile);
+                        if name.trim_matches('\0').eq_ignore_ascii_case("SkyrimSE.exe") {
+                            alive = true;
+                            break;
+                        }
+                    }
+                    if Process32NextW(snapshot, &mut entry) == 0 {
+                        break;
+                    }
+                }
+            }
+            CloseHandle(snapshot);
+        }
+        alive
+    }
+
     unsafe fn window_text(hwnd: HWND) -> String {
         let len = GetWindowTextLengthW(hwnd);
         if len <= 0 {
@@ -657,7 +708,7 @@ mod platform {
 }
 
 #[cfg(windows)]
-use platform::{descendant_pids, detect_game_dialog, process_alive, terminate_pid};
+use platform::{descendant_pids, detect_game_dialog, game_process_alive, process_alive, terminate_pid};
 
 #[cfg(not(windows))]
 fn process_alive(_pid: u32) -> bool {
@@ -666,6 +717,11 @@ fn process_alive(_pid: u32) -> bool {
 
 #[cfg(not(windows))]
 fn terminate_pid(_pid: u32) {}
+
+#[cfg(not(windows))]
+fn game_process_alive(_helper_pid: u32, _log_path: &Path) -> bool {
+    false
+}
 
 #[cfg(not(windows))]
 fn descendant_pids(roots: &[u32]) -> HashSet<u32> {
@@ -788,6 +844,34 @@ mod tests {
             assert_eq!(found_title, "skee64.dll");
             assert!(found_message.contains("failed to open address library file"));
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn game_process_alive_follows_a_skyrim_named_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("SkyrimSE.exe");
+        let source = Path::new(&std::env::var("SystemRoot").unwrap())
+            .join("System32")
+            .join("ping.exe");
+        fs::copy(&source, &fake).unwrap();
+        assert!(!game_process_alive(std::process::id(), Path::new("missing.log")));
+        let mut child = std::process::Command::new(&fake)
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !game_process_alive(std::process::id(), Path::new("missing.log"))
+            && std::time::Instant::now() < deadline
+        {
+            thread::sleep(Duration::from_millis(50));
+        }
+        assert!(game_process_alive(std::process::id(), Path::new("missing.log")));
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(!game_process_alive(std::process::id(), Path::new("missing.log")));
     }
 
     #[cfg(windows)]
