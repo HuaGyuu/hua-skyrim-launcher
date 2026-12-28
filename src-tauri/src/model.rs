@@ -338,3 +338,59 @@ pub struct DataDirChangeResult {
     pub copied_bytes: u64,
     pub copied: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompatibilityIssue {
+    pub id: String,
+    /// One of: error, warning, info.
+    pub severity: String,
+    pub title: String,
+    pub detail: String,
+    pub suggestion: String,
+    pub mod_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreflightReport {
+    pub instance_id: String,
+    pub game_version: Option<String>,
+    pub checked_at: i64,
+    pub issues: Vec<CompatibilityIssue>,
+    pub error_count: usize,
+    pub warning_count: usize,
+    pub ok: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosticFinding {
+    pub source: String,
+    pub severity: String,
+    pub message: String,
+    pub line: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiagnosticLogFile {
+    pub key: String,
+    pub label: String,
+    pub path: String,
+    pub modified_at: i64,
+    pub size_bytes: u64,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ErrorCenterReport {
+    pub instance_id: String,
+    pub generated_at: i64,
+    pub preflight: PreflightReport,
+    pub findings: Vec<DiagnosticFinding>,
+    pub logs: Vec<DiagnosticLogFile>,
+    pub papyrus_enabled: bool,
+    pub notes: Vec<String>,
+}

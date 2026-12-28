@@ -7,7 +7,8 @@ use crate::error::AppResult;
 use crate::launch;
 use crate::model::{
     ArchiveGroupChoice, BaseInfo, Dashboard, DataDirChangeResult, DataDirInfo, DownloadedUpdate,
-    InstanceDetail, LaunchResult, RepairResult, SaveImportResult, RuntimeStatus, UpdateInfo,
+    ErrorCenterReport, InstanceDetail, LaunchResult, PreflightReport, RepairResult,
+    SaveImportResult, RuntimeStatus, UpdateInfo,
 };
 use crate::report;
 use crate::store::Store;
@@ -312,4 +313,33 @@ pub fn change_data_dir(
     let result = cmd(crate::datadir::change(&current, &path))?;
     state.set_root(PathBuf::from(&result.dashboard.data_root));
     Ok(result)
+}
+
+#[tauri::command(async)]
+pub fn preflight_instance(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<PreflightReport, String> {
+    cmd(crate::diagnostics::preflight(&store(&state), &id))
+}
+
+#[tauri::command(async)]
+pub fn get_error_center(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<ErrorCenterReport, String> {
+    cmd(crate::diagnostics::error_center(&store(&state), &id))
+}
+
+#[tauri::command(async)]
+pub fn set_papyrus_logging(
+    state: State<'_, AppState>,
+    instance_id: String,
+    enabled: bool,
+) -> Result<(), String> {
+    let dir = cmd(store(&state).instance_dir(&instance_id))?;
+    cmd(crate::inifile::set_papyrus_logging(
+        &dir.join("config").join("Skyrim.ini"),
+        enabled,
+    ))
 }

@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::base::documents_my_games_dir;
-use crate::error::AppResult;
+use crate::error::{AppError, AppResult};
 use crate::util::{read_text, write_bytes, write_text};
 
 pub fn virtual_save_folder(instance_id: &str) -> String {
@@ -135,6 +135,87 @@ pub fn seed_config_files(instance_dir: &Path, base_root: &Path, instance_id: &st
     Ok(())
 }
 
+/// Returns whether `[Papyrus] bEnableLogging=1` is set in an INI file.
+pub fn papyrus_logging_enabled(ini_path: &Path) -> bool {
+    let Ok(text) = read_text(ini_path) else {
+        return false;
+    };
+    let mut in_section = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_section = trimmed.eq_ignore_ascii_case("[Papyrus]");
+            continue;
+        }
+        if in_section && key_matches(trimmed, "bEnableLogging") {
+            return trimmed
+                .split_once('=')
+                .map(|(_, value)| {
+                    let value = value.trim();
+                    value == "1" || value.eq_ignore_ascii_case("true")
+                })
+                .unwrap_or(false);
+        }
+    }
+    false
+}
+
+/// Turns Papyrus script logging on or off in an instance's Skyrim.ini while
+/// keeping every other setting (including the isolated save path) intact.
+pub fn set_papyrus_logging(ini_path: &Path, enabled: bool) -> AppResult<()> {
+    if !ini_path.is_file() {
+        return Err(AppError::msg(
+            "找不到实例的 Skyrim.ini，请先启动一次游戏或重新打开实例",
+        ));
+    }
+    let mut lines: Vec<String> = read_text(ini_path)?
+        .lines()
+        .map(|line| line.trim_end_matches('\r').to_string())
+        .collect();
+    let new_line = format!("bEnableLogging={}", if enabled { 1 } else { 0 });
+    let mut section_start = None;
+    for (index, line) in lines.iter().enumerate() {
+        if line.trim().eq_ignore_ascii_case("[Papyrus]") {
+            section_start = Some(index);
+            break;
+        }
+    }
+    match section_start {
+        Some(start) => {
+            let mut end = lines.len();
+            for (index, line) in lines.iter().enumerate().skip(start + 1) {
+                let trimmed = line.trim();
+                if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                    end = index;
+                    break;
+                }
+            }
+            let mut key_index = None;
+            for index in (start + 1)..end {
+                if key_matches(&lines[index], "bEnableLogging") {
+                    key_index = Some(index);
+                    break;
+                }
+            }
+            if let Some(index) = key_index {
+                lines[index] = new_line;
+            } else {
+                lines.insert(end, new_line);
+            }
+        }
+        None => {
+            if !lines.is_empty() && !lines.last().is_some_and(|line| line.trim().is_empty()) {
+                lines.push(String::new());
+            }
+            lines.push("[Papyrus]".to_string());
+            lines.push(new_line);
+        }
+    }
+    let mut text = lines.join("\r\n");
+    text.push_str("\r\n");
+    write_text(ini_path, &text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,5 +246,37 @@ mod tests {
         ensure_save_path(&ini, "__HSL_i_test__").unwrap();
         let text = read_text(&ini).unwrap();
         assert!(text.contains("[General]\r\nbUseMyGamesDirectory=1\r\nsLocalSavePath=Saves\\__HSL_i_test__\\"));
+    }
+
+    #[test]
+    fn toggles_papyrus_logging_and_keeps_other_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let ini = dir.path().join("Skyrim.ini");
+        write_text(
+            &ini,
+            "[General]\r\nsLocalSavePath=Saves\\__HSL_i_test__\\\r\n[Papyrus]\r\nbEnableLogging=0\r\nbEnableTrace=0\r\nfPostLoadUpdateTimeMS=500.0\r\n[Audio]\r\nfMusicVolume=0.5\r\n",
+        )
+        .unwrap();
+        assert!(!papyrus_logging_enabled(&ini));
+        set_papyrus_logging(&ini, true).unwrap();
+        assert!(papyrus_logging_enabled(&ini));
+        let text = read_text(&ini).unwrap();
+        assert!(text.contains("bEnableLogging=1"));
+        assert!(text.contains("sLocalSavePath=Saves\\__HSL_i_test__\\"));
+        assert!(text.contains("fMusicVolume=0.5"));
+        assert_eq!(text.matches("bEnableLogging").count(), 1);
+        set_papyrus_logging(&ini, false).unwrap();
+        assert!(!papyrus_logging_enabled(&ini));
+    }
+
+    #[test]
+    fn adds_papyrus_section_when_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ini = dir.path().join("Skyrim.ini");
+        write_text(&ini, "[Display]\r\nbFull Screen=1\r\n").unwrap();
+        set_papyrus_logging(&ini, true).unwrap();
+        let text = read_text(&ini).unwrap();
+        assert!(text.contains("[Papyrus]\r\nbEnableLogging=1"));
+        assert!(papyrus_logging_enabled(&ini));
     }
 }

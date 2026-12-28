@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { InstanceDetail } from "../types";
+  import type { InstanceDetail, PreflightReport } from "../types";
   import { formatDateTime, formatDuration, relativeTime } from "../format";
   import Icon from "./Icon.svelte";
 
@@ -15,6 +15,10 @@
     diagnosticsBusy: boolean;
     diagnosticsPath: string;
     onOpenReportFolder: () => void;
+    preflight: PreflightReport | null;
+    preflightLoading: boolean;
+    onRecheckPreflight: () => void;
+    onOpenErrorCenter: () => void;
   };
   let {
     detail,
@@ -27,12 +31,28 @@
     onExportDiagnostics,
     diagnosticsBusy,
     diagnosticsPath,
-    onOpenReportFolder
+    onOpenReportFolder,
+    preflight,
+    preflightLoading,
+    onRecheckPreflight,
+    onOpenErrorCenter
   }: Props = $props();
 
   const base = $derived(detail.base);
   const latestBackup = $derived(detail.backups[0]);
   const missingPreview = $derived(detail.missingMasters.slice(0, 3));
+
+  function severityTag(severity: string): string {
+    if (severity === "error") return " danger";
+    if (severity === "warning") return " gold";
+    return "";
+  }
+
+  function severityLabel(severity: string): string {
+    if (severity === "error") return "错误";
+    if (severity === "warning") return "警告";
+    return "提示";
+  }
 </script>
 
 {#if !base?.valid}
@@ -170,6 +190,9 @@
         {/if}
         导出诊断信息
       </button>
+      <button class="quick-action" onclick={onOpenErrorCenter}>
+        <Icon name="alert" size={17} />错误中心
+      </button>
     </div>
     <div class="section-title" style="margin-top:18px;"><h3>最近记录</h3></div>
     <div class="recent-list">
@@ -202,6 +225,60 @@
   </section>
 </div>
 
+<section class="panel panel-pad preflight-panel">
+  <div class="section-title">
+    <div class="preflight-title">
+      <h3>兼容性预检</h3>
+      {#if preflightLoading}
+        <span class="tag">检查中…</span>
+      {:else if preflight && preflight.errorCount > 0}
+        <span class="tag danger">{preflight.errorCount} 个错误</span>
+      {:else if preflight && preflight.warningCount > 0}
+        <span class="tag gold">{preflight.warningCount} 个警告</span>
+      {:else if preflight?.ok}
+        <span class="tag success">通过</span>
+      {/if}
+    </div>
+    <div class="preflight-actions">
+      <button class="btn btn-sm" onclick={onRecheckPreflight} disabled={preflightLoading}>
+        {#if preflightLoading}
+          <span class="spinner" style="width:13px;height:13px;"></span>
+          检查中…
+        {:else}
+          <Icon name="refresh" size={13} />重新检查
+        {/if}
+      </button>
+      <button class="btn btn-sm" onclick={onOpenErrorCenter}>
+        <Icon name="alert" size={13} />错误中心
+      </button>
+    </div>
+  </div>
+
+  {#if preflightLoading && !preflight}
+    <p class="preflight-hint">正在检查 SKSE / 脚本 / 插件兼容性…</p>
+  {:else if preflight && preflight.issues.length > 0}
+    <ul class="preflight-issues">
+      {#each preflight.issues as issue}
+        <li class="preflight-issue">
+          <span class={`tag${severityTag(issue.severity)}`}>{severityLabel(issue.severity)}</span>
+          <div class="preflight-issue-copy">
+            <strong>{issue.title}</strong>
+            {#if issue.suggestion}
+              <span class="preflight-suggestion">建议：{issue.suggestion}</span>
+            {/if}
+          </div>
+        </li>
+      {/each}
+    </ul>
+  {:else if preflight}
+    <p class="preflight-hint">
+      未发现已知的 SKSE 运行时/脚本版本、RaceMenu 或 Address Library 兼容问题。
+    </p>
+  {:else}
+    <p class="preflight-hint">暂时无法完成预检，可点击重新检查。</p>
+  {/if}
+</section>
+
 <style>
   .notice-text {
     flex: 1;
@@ -233,5 +310,76 @@
     font-size: 17px;
     letter-spacing: -0.02em;
     line-height: 1.5;
+  }
+
+  .preflight-panel {
+    margin-top: 16px;
+  }
+
+  .preflight-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .preflight-actions {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .preflight-hint {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.65;
+  }
+
+  .preflight-issues {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .preflight-issue {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 9px 11px;
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    background: var(--surface-soft);
+  }
+
+  .preflight-issue > .tag {
+    flex: 0 0 auto;
+  }
+
+  .preflight-issue-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+
+  .preflight-issue-copy strong {
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 600;
+    line-height: 1.5;
+    word-break: break-word;
+  }
+
+  .preflight-suggestion {
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.55;
+    word-break: break-word;
   }
 </style>

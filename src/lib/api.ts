@@ -7,9 +7,11 @@ import type {
   DataDirInfo,
   Dashboard,
   DownloadedUpdate,
+  ErrorCenterReport,
   ImportSavesResult,
   InstanceDetail,
   LaunchResult,
+  PreflightReport,
   RepairResult,
   RuntimeStatus,
   UpdateInfo
@@ -75,7 +77,11 @@ export const api = {
   checkUpdate: () => call<UpdateInfo>("check_update"),
   downloadUpdate: (version: string) => call<DownloadedUpdate>("download_update", { version }),
   installUpdate: (path: string) => call<void>("install_update", { path }),
-  openReleasePage: () => call<void>("open_release_page")
+  openReleasePage: () => call<void>("open_release_page"),
+  preflightInstance: (id: string) => call<PreflightReport>("preflight_instance", { id }),
+  getErrorCenter: (id: string) => call<ErrorCenterReport>("get_error_center", { id }),
+  setPapyrusLogging: (instanceId: string, enabled: boolean) =>
+    call<void>("set_papyrus_logging", { instanceId, enabled })
 };
 
 export function errorText(error: unknown): string {

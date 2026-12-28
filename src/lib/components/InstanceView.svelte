@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { InstanceDetail, InstanceSummary } from "../types";
+  import type { InstanceDetail, InstanceSummary, PreflightReport } from "../types";
   import { api, errorText } from "../api";
   import { formatDuration, formatDurationShort, relativeTime } from "../format";
   import { gameFor, refreshRuntime } from "../runtime.svelte";
@@ -12,6 +12,8 @@
   import ModsTab from "./ModsTab.svelte";
   import SavesTab from "./SavesTab.svelte";
   import InstanceSettingsTab from "./InstanceSettingsTab.svelte";
+  import PreflightModal from "./PreflightModal.svelte";
+  import ErrorCenterModal from "./ErrorCenterModal.svelte";
 
   type Tab = "overview" | "mods" | "saves" | "settings";
   type Props = {
@@ -39,12 +41,59 @@
   let logText = $state("");
   let logLoading = $state(false);
   let logTitle = $state("最近启动日志");
+  let preflight = $state<PreflightReport | null>(null);
+  let preflightLoading = $state(true);
+  let preflightReport = $state<PreflightReport | null>(null);
+  let showErrorCenter = $state(false);
+  let preflightToken = 0;
+  let lastPreflightId = "";
 
   const tabIndex = $derived(tabs.findIndex((tab) => tab.id === activeTab));
   const accentClass = $derived(`accent-${detail.summary.accent || "frost"}`);
   const runningGame = $derived(gameFor(detail.summary.id));
 
+  async function loadPreflight() {
+    const id = detail.summary.id;
+    const token = ++preflightToken;
+    preflightLoading = true;
+    try {
+      const report = await api.preflightInstance(id);
+      if (token === preflightToken) preflight = report;
+    } catch {
+      if (token === preflightToken) preflight = null;
+    } finally {
+      if (token === preflightToken) preflightLoading = false;
+    }
+  }
+
+  $effect(() => {
+    const id = detail.summary.id;
+    if (id === lastPreflightId) return;
+    lastPreflightId = id;
+    preflight = null;
+    void loadPreflight();
+  });
+
   async function launch() {
+    if (launching) return;
+    launching = true;
+    let report: PreflightReport | null = null;
+    try {
+      report = await api.preflightInstance(detail.summary.id);
+    } catch (error) {
+      toast.error(errorText(error), "兼容性预检失败");
+    } finally {
+      launching = false;
+    }
+    if (report && report.errorCount + report.warningCount > 0) {
+      preflightReport = report;
+      return;
+    }
+    await doLaunch();
+  }
+
+  async function doLaunch() {
+    if (launching) return;
     launching = true;
     try {
       const result = await api.launchInstance(detail.summary.id);
@@ -61,6 +110,17 @@
     } finally {
       launching = false;
     }
+  }
+
+  async function confirmPreflight() {
+    await doLaunch();
+    preflightReport = null;
+    void loadPreflight();
+  }
+
+  function cancelPreflight() {
+    if (launching) return;
+    preflightReport = null;
   }
 
   async function stop() {
@@ -263,6 +323,10 @@
           {diagnosticsBusy}
           {diagnosticsPath}
           onOpenReportFolder={openReportFolder}
+          {preflight}
+          {preflightLoading}
+          onRecheckPreflight={() => void loadPreflight()}
+          onOpenErrorCenter={() => (showErrorCenter = true)}
         />
       {:else if activeTab === "mods"}
         <ModsTab {detail} {onUpdate} />
@@ -294,6 +358,21 @@
     <button class="btn" onclick={() => (showLog = false)}>关闭</button>
   </div>
 </Modal>
+
+<PreflightModal
+  open={preflightReport !== null}
+  report={preflightReport}
+  busy={launching}
+  onCancel={cancelPreflight}
+  onConfirm={confirmPreflight}
+/>
+
+<ErrorCenterModal
+  open={showErrorCenter}
+  instanceId={detail.summary.id}
+  instanceName={detail.summary.name}
+  onClose={() => (showErrorCenter = false)}
+/>
 
 <style>
   .running-pill {

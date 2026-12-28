@@ -224,6 +224,9 @@ fn finalize_session(root: &Path, instance_id: &str, started_at: i64) {
             state.notices.drain(0..overflow);
         }
     }
+    // Keep a per-instance copy of the shared SKSE / Papyrus / crash logs so the
+    // error center can show what happened in this instance's session.
+    crate::diagnostics::snapshot_game_logs(root, instance_id, ended_at);
 }
 
 /// Stops the whole process tree belonging to an instance (game, loader and the

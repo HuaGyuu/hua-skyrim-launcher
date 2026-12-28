@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import type { BaseInfo, Dashboard, InstanceDetail } from "./lib/types";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
+  import type { BaseInfo, Dashboard, InstanceDetail, PreflightReport } from "./lib/types";
   import { api, errorText } from "./lib/api";
   import { toast } from "./lib/toast.svelte";
   import { errorDialog } from "./lib/errorDialog.svelte";
@@ -16,6 +17,7 @@
   import StatsView from "./lib/components/StatsView.svelte";
   import CreateInstanceModal from "./lib/components/CreateInstanceModal.svelte";
   import ErrorDialog from "./lib/components/ErrorDialog.svelte";
+  import PreflightModal from "./lib/components/PreflightModal.svelte";
 
   type View = "home" | "settings" | "instance" | "stats";
 
@@ -29,11 +31,35 @@
   let showCreate = $state(false);
   let busyId = $state<string | null>(null);
   let stoppingId = $state<string | null>(null);
+  let preflightReport = $state<PreflightReport | null>(null);
+  let pendingLaunchId = $state<string | null>(null);
   let lastFinishedTick = 0;
+  let windowShown = false;
+
+  function showMainWindow() {
+    if (windowShown) return;
+    windowShown = true;
+    void getCurrentWindow()
+      .show()
+      .catch(() => {
+        // 权限缺失或窗口尚未就绪时允许兜底定时器重试。
+        windowShown = false;
+      });
+  }
 
   onMount(() => {
     void loadDashboard();
     startRuntimePolling();
+
+    // 等首帧（两次 requestAnimationFrame）绘制完成后再显示窗口，避免 WebView
+    // 首帧尚未绘制时先露出深色底造成“启动黑屏一下”；不等待 dashboard 加载完成。
+    // 同时用定时器兜底，防止帧回调被挂起时窗口一直隐藏。
+    const reveal = () => showMainWindow();
+    requestAnimationFrame(() => {
+      requestAnimationFrame(reveal);
+    });
+    const revealTimer = setTimeout(reveal, 1200);
+    return () => clearTimeout(revealTimer);
   });
 
   $effect(() => {
@@ -155,6 +181,23 @@
 
   async function launch(id: string) {
     busyId = id;
+    let report: PreflightReport | null = null;
+    try {
+      report = await api.preflightInstance(id);
+    } catch (error) {
+      toast.error(errorText(error), "兼容性预检失败");
+    }
+    if (report && report.errorCount + report.warningCount > 0) {
+      preflightReport = report;
+      pendingLaunchId = id;
+      busyId = null;
+      return;
+    }
+    await doLaunch(id);
+  }
+
+  async function doLaunch(id: string) {
+    busyId = id;
     try {
       const result = await api.launchInstance(id);
       toast.success(`游戏已通过 SKSE 启动。日志：${result.logPath.split(/[\\/]/).pop()}`);
@@ -169,6 +212,21 @@
     } finally {
       busyId = null;
     }
+  }
+
+  function cancelPreflight() {
+    if (pendingLaunchId !== null && busyId === pendingLaunchId) return;
+    preflightReport = null;
+    pendingLaunchId = null;
+  }
+
+  async function confirmPreflight() {
+    const id = pendingLaunchId;
+    if (!id) return;
+    if (busyId === id) return;
+    await doLaunch(id);
+    preflightReport = null;
+    pendingLaunchId = null;
   }
 
   async function stop(id: string) {
@@ -313,4 +371,12 @@
   open={showCreate}
   onClose={() => (showCreate = false)}
   onCreated={handleCreated}
+/>
+
+<PreflightModal
+  open={preflightReport !== null}
+  report={preflightReport}
+  busy={pendingLaunchId !== null && busyId === pendingLaunchId}
+  onCancel={cancelPreflight}
+  onConfirm={confirmPreflight}
 />

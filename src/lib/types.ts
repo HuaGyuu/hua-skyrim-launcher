@@ -212,3 +212,48 @@ export type DataDirChangeResult = {
   copiedBytes: number;
   copied: boolean;
 };
+
+export type CompatibilityIssue = {
+  id: string;
+  severity: "error" | "warning" | "info";
+  title: string;
+  detail: string;
+  suggestion: string;
+  modName: string | null;
+};
+
+export type PreflightReport = {
+  instanceId: string;
+  gameVersion: string | null;
+  checkedAt: number;
+  issues: CompatibilityIssue[];
+  errorCount: number;
+  warningCount: number;
+  ok: boolean;
+};
+
+export type DiagnosticFinding = {
+  source: string;
+  severity: string;
+  message: string;
+  line: number | null;
+};
+
+export type DiagnosticLogFile = {
+  key: string;
+  label: string;
+  path: string;
+  modifiedAt: number;
+  sizeBytes: number;
+  content: string;
+};
+
+export type ErrorCenterReport = {
+  instanceId: string;
+  generatedAt: number;
+  preflight: PreflightReport;
+  findings: DiagnosticFinding[];
+  logs: DiagnosticLogFile[];
+  papyrusEnabled: boolean;
+  notes: string[];
+};
