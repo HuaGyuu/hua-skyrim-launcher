@@ -22,7 +22,8 @@ function notifyGameError(
   instanceId: string,
   dialog: GameDialog,
   durationMs: number,
-  fallbackLogPath: string | null
+  fallbackLogPath: string | null,
+  kind: "dialog" | "crash" = "dialog"
 ) {
   const key = `${instanceId}:${dialog.detectedAt}`;
   if (shownErrors.has(key)) return;
@@ -30,7 +31,9 @@ function notifyGameError(
 
   const logPath = dialog.logPath ?? fallbackLogPath;
   const lines = [
-    t("游戏运行期间检测到游戏进程弹出的错误对话框："),
+    kind === "crash"
+      ? t("游戏在本次运行中崩溃（CrashLogger 已记录崩溃日志）：")
+      : t("游戏运行期间检测到游戏进程弹出的错误对话框："),
     "",
     `【${dialog.title}】`,
     dialog.message,
@@ -42,13 +45,20 @@ function notifyGameError(
     );
   }
   if (logPath) lines.push(t("错误记录：{0}", [logPath]));
-  lines.push(
-    "",
-    t("这通常由 Mod / SKSE 插件与游戏版本不匹配或缺少前置引起（例如 1.5.97 本体使用了 AE 版插件）。"),
-    t("可点击“导出错误信息”生成包含该弹窗内容和相关日志的诊断报告。")
-  );
+  lines.push("");
+  if (kind === "crash") {
+    lines.push(t("可点击“导出错误信息”生成包含崩溃日志的诊断报告。"));
+  } else {
+    lines.push(
+      t("这通常由 Mod / SKSE 插件与游戏版本不匹配或缺少前置引起（例如 1.5.97 本体使用了 AE 版插件）。"),
+      t("可点击“导出错误信息”生成包含该弹窗内容和相关日志的诊断报告。")
+    );
+  }
   errorDialog.show({
-    title: t("游戏内错误提示：{0}", [dialog.title]),
+    title:
+      kind === "crash"
+        ? t("游戏崩溃：{0}", [dialog.title])
+        : t("游戏内错误提示：{0}", [dialog.title]),
     message: lines.join("\n"),
     instanceId
   });
@@ -84,7 +94,8 @@ function applyStatus(next: RuntimeStatus) {
         logPath: notice.logPath
       },
       notice.durationMs,
-      notice.logPath
+      notice.logPath,
+      notice.kind === "crash" ? "crash" : "dialog"
     );
   }
 }

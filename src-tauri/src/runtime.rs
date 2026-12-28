@@ -245,6 +245,7 @@ fn finalize_session(root: &Path, instance_id: &str, started_at: i64) {
         let notice = GameNotice {
             id: format!("{instance_id}-{started_at}"),
             instance_id: instance_id.to_string(),
+            kind: "dialog".to_string(),
             title: dialog.title,
             message: dialog.message,
             detected_at: dialog.detected_at,
@@ -262,6 +263,32 @@ fn finalize_session(root: &Path, instance_id: &str, started_at: i64) {
     // Keep a per-instance copy of the shared SKSE / Papyrus / crash logs so the
     // error center can show what happened in this instance's session.
     crate::diagnostics::snapshot_game_logs(root, instance_id, ended_at);
+
+    // CrashLogger leaves a crash-*.log for a crash without any dialog capturing
+    // it. Surface that report as a notice too, so the user sees what happened
+    // and can export the diagnostic report.
+    if let Some((crash_path, summary)) = crate::diagnostics::crash_log_since(started_at) {
+        let mut message = summary;
+        message.push_str("\n\n");
+        message.push_str(&crate::tr!("完整崩溃日志：{}", crash_path));
+        let notice = GameNotice {
+            id: format!("{instance_id}-{started_at}-crash"),
+            instance_id: instance_id.to_string(),
+            kind: "crash".to_string(),
+            title: crate::tr!("游戏崩溃（CrashLogger）"),
+            message,
+            detected_at: ended_at,
+            ended_at,
+            duration_ms,
+            log_path: Some(crash_path),
+        };
+        let mut state = lock();
+        state.notices.push(notice);
+        if state.notices.len() > MAX_NOTICES {
+            let overflow = state.notices.len() - MAX_NOTICES;
+            state.notices.drain(0..overflow);
+        }
+    }
 }
 
 /// Stops the whole process tree belonging to an instance (game, loader and the

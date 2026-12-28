@@ -376,6 +376,10 @@ pub struct FomodStep {
 #[serde(rename_all = "camelCase")]
 pub struct FomodConfig {
     pub module_name: String,
+    /// Files the FOMOD declares under `<requiredInstallFiles>`: they are
+    /// installed unconditionally, regardless of the optional selections.
+    #[serde(default)]
+    pub required_files: Vec<FomodFileMapping>,
     pub steps: Vec<FomodStep>,
 }
 
@@ -439,6 +443,9 @@ pub struct RunningGame {
 pub struct GameNotice {
     pub id: String,
     pub instance_id: String,
+    /// `dialog` for a captured in-game error dialog, `crash` for a CrashLogger report.
+    #[serde(default)]
+    pub kind: String,
     pub title: String,
     pub message: String,
     pub detected_at: i64,

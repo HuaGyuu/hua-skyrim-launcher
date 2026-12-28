@@ -583,6 +583,51 @@ fn newest_crash_log(dir: &Path) -> Option<PathBuf> {
     logs.into_iter().next().map(|(_, path)| path)
 }
 
+fn crash_log_summary(text: &str) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.starts_with("CRASH TIME:")
+            || line.starts_with("Unhandled exception")
+            || line.starts_with("Access Violation:")
+        {
+            lines.push(line.to_string());
+        }
+    }
+    if let Some(position) = text.find("PROBABLE CALL STACK:") {
+        for frame in text[position..]
+            .lines()
+            .skip(1)
+            .map(str::trim)
+            .filter(|line| line.starts_with('['))
+            .take(4)
+        {
+            lines.push(frame.to_string());
+        }
+    }
+    lines.join("\n")
+}
+
+/// CrashLogger writes a `crash-*.log` next to `skse64.log` when the game
+/// crashes. Only a report modified during the just-ended session counts: a
+/// stale crash file from an earlier run must never produce a new warning.
+pub fn crash_log_since(started_at: i64) -> Option<(String, String)> {
+    let skse_dir = documents_my_games_dir()?.join("SKSE");
+    crash_log_since_in(&skse_dir, started_at)
+}
+
+fn crash_log_since_in(skse_dir: &Path, started_at: i64) -> Option<(String, String)> {
+    let path = newest_crash_log(&skse_dir)?;
+    if modified_ms(&path) < started_at {
+        return None;
+    }
+    let bytes = fs::read(&path).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    Some((
+        path.to_string_lossy().to_string(),
+        crash_log_summary(&text),
+    ))
+}
+
 fn newest_launch_log(instance_dir: &Path) -> Option<PathBuf> {
     let entries = fs::read_dir(instance_dir.join("logs")).ok()?;
     let mut logs: Vec<(i64, PathBuf)> = entries
@@ -1103,6 +1148,27 @@ mod tests {
         let (title, message) = parse_game_error(content);
         assert_eq!(title, "skee64.dll");
         assert_eq!(message, "REL/IDDB.h(157): failed to open address library file");
+    }
+
+    #[test]
+    fn crash_log_summary_reads_the_core_lines_and_first_frames() {
+        let text = "CRASH TIME: 2026-12-28 20:26:19\nSkyrim SSE v1.5.97\nCrashLoggerSSE v1-16-0-0\n\nUnhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x7FF6BB538FE8 SkyrimSE.exe+0C28FE8\tmov eax, [rax-0x08]\nException Flags: 0x00000000\nAccess Violation: Tried to read memory at 0xFFFFFFFFFFFFFFFF\n\nPROBABLE CALL STACK:\n\t[ 0] 0x7FF6BB538FE8 SkyrimSE.exe+0C28FE8\n\t[ 1] 0x7FF6BACE88F5 SkyrimSE.exe+03D88F5\n\t[ 2] 0x7FF6BACEC2CD SkyrimSE.exe+03DC2CD\n\t[ 3] 0x7FF6BACEC419 SkyrimSE.exe+03DC419\n\t[ 4] 0x7FF6BB1C1D92 SkyrimSE.exe+08B1D92\n";
+        let summary = crash_log_summary(text);
+        assert!(summary.contains("CRASH TIME: 2026-12-28 20:26:19"));
+        assert!(summary.contains("EXCEPTION_ACCESS_VIOLATION"));
+        assert!(summary.contains("Access Violation:"));
+        assert!(summary.contains("[ 0] 0x7FF6BB538FE8"));
+        assert!(summary.contains("[ 3]"));
+        assert!(!summary.contains("[ 4]"));
+    }
+
+    #[test]
+    fn crash_log_since_ignores_a_stale_crash_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let crash = dir.path().join("crash-2026-12-28-12-26-19.log");
+        fs::write(&crash, "CRASH TIME: 2026-12-28 20:26:19\nUnhandled exception \"EXCEPTION_ACCESS_VIOLATION\"\n").unwrap();
+        assert!(crash_log_since_in(dir.path(), 0).is_some());
+        assert!(crash_log_since_in(dir.path(), now_ms() + 60_000).is_none());
     }
 
     #[test]

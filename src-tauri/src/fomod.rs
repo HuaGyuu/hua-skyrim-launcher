@@ -92,6 +92,8 @@ fn parse_text(text: &str) -> Option<FomodConfig> {
 #[derive(Default)]
 struct Builder {
     module_name: String,
+    required_files: Vec<FomodFileMapping>,
+    in_required_files: bool,
     steps: Vec<FomodStep>,
     step: Option<FomodStep>,
     group: Option<FomodGroup>,
@@ -110,6 +112,7 @@ impl Builder {
     fn open(&mut self, name: &str, attrs: &[(String, String)], empty: bool) {
         match name {
             "modulename" => self.start_capture(Capture::ModuleName, empty),
+            "requiredinstallfiles" => self.in_required_files = true,
             "installstep" => {
                 if let Some(step) = self.step.take() {
                     self.steps.push(step);
@@ -156,12 +159,15 @@ impl Builder {
                 if source.is_empty() {
                     return;
                 }
-                if let Some(plugin) = self.plugin.as_mut() {
-                    plugin.files.push(FomodFileMapping {
-                        source,
-                        destination: attr(attrs, "destination"),
-                        is_folder: name == "folder",
-                    });
+                let mapping = FomodFileMapping {
+                    source,
+                    destination: attr(attrs, "destination"),
+                    is_folder: name == "folder",
+                };
+                if self.in_required_files {
+                    self.required_files.push(mapping);
+                } else if let Some(plugin) = self.plugin.as_mut() {
+                    plugin.files.push(mapping);
                 }
             }
             "type" => {
@@ -189,6 +195,7 @@ impl Builder {
         match name {
             "modulename" => self.flush_capture(Capture::ModuleName),
             "description" => self.flush_capture(Capture::Description),
+            "requiredinstallfiles" => self.in_required_files = false,
             "plugin" => {
                 if let Some(plugin) = self.plugin.take() {
                     self.push_plugin(plugin);
@@ -291,6 +298,7 @@ impl Builder {
             } else {
                 self.module_name
             },
+            required_files: self.required_files,
             steps: self.steps,
         };
         for (step_index, step) in config.steps.iter_mut().enumerate() {
@@ -615,6 +623,62 @@ mod tests {
         }
         let config = parse(&bytes).expect("UTF-16BE config must parse");
         assert_eq!(config.steps.len(), 2);
+    }
+
+    #[test]
+    fn reads_required_install_files_outside_the_optional_groups() {
+        let xml = r#"<config>
+  <moduleName>Required Pack</moduleName>
+  <requiredInstallFiles>
+    <folder source="0-SMP物理前置AIO" destination="" />
+    <file source="note.txt" destination="docs/note.txt" />
+  </requiredInstallFiles>
+  <installSteps><installStep name="Step"><optionalFileGroups>
+    <group name="Group" type="SelectAny"><plugins>
+      <plugin name="Optional"><files><folder source="Option" destination="" /></files></plugin>
+    </plugins></group>
+  </optionalFileGroups></installStep></installSteps>
+</config>"#;
+        let config = parse(xml.as_bytes()).unwrap();
+        assert_eq!(config.required_files.len(), 2);
+        assert!(config.required_files[0].is_folder);
+        assert_eq!(config.required_files[0].source, "0-SMP物理前置AIO");
+        assert_eq!(config.required_files[1].destination, "docs/note.txt");
+        assert!(!config.required_files[1].is_folder);
+        // Required entries must not leak into the neighbouring optional plugin.
+        assert_eq!(config.steps[0].groups[0].plugins[0].files.len(), 1);
+    }
+
+    #[test]
+    fn parses_real_down_pack_required_install_files_when_requested() {
+        let Ok(path) = std::env::var("HSL_TEST_DOWN_ZIP") else {
+            return;
+        };
+        use std::io::Read as _;
+        let file = std::fs::File::open(path).unwrap();
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        let index = (0..archive.len())
+            .find(|index| {
+                archive
+                    .by_index(*index)
+                    .ok()
+                    .and_then(|entry| {
+                        entry
+                            .name()
+                            .ok()
+                            .map(|name| name.to_ascii_lowercase().ends_with("fomod/moduleconfig.xml"))
+                    })
+                    .unwrap_or(false)
+            })
+            .expect("ModuleConfig.xml entry");
+        let mut bytes = Vec::new();
+        archive.by_index(index).unwrap().read_to_end(&mut bytes).unwrap();
+        let config = parse(&bytes).expect("real 下篇 ModuleConfig.xml must parse");
+        assert_eq!(config.required_files.len(), 7);
+        assert!(config
+            .required_files
+            .iter()
+            .any(|mapping| mapping.source == "0-SMP物理前置AIO" && mapping.is_folder));
     }
 
 }

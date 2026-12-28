@@ -503,5 +503,8 @@
   "实例存档与 Steam 云存档双向镜像，会改写 Steam 云存档：启动前拉取，退出后写回。": "Instance saves and Steam Cloud saves mirror each other, and this changes Steam Cloud saves: pulled before launch, written back after exit.",
   "“使用 Steam 云同步”会实际改写 Steam 云存档：启动前用云端较新的存档覆盖实例同名存档，退出后用实例较新的存档覆盖云端同名存档。在实例中删除存档不会删除云存档，下次启动会重新拉回。": "“Use Steam Cloud sync” really changes your Steam Cloud saves: before launch a newer cloud save overwrites the same-named instance save, and after exit a newer instance save overwrites the same-named cloud save. Deleting a save in the instance does not delete it from Steam Cloud; it will be pulled back on the next launch.",
   "这是 Steam 云同步实例：启动前从 Steam 云存档拉取，退出后把新存档写回；在实例中删除存档不会删除云存档，下次启动会重新拉回。": "This is a Steam Cloud sync instance: cloud saves are pulled before launch and new saves are written back after exit; deleting a save in the instance does not delete it from Steam Cloud and it will be pulled back on the next launch.",
-  "这是 Steam 云同步实例：此操作只删除本实例的存档，不会删除 Steam 云存档；下次启动会从 Steam 云存档重新拉回。要彻底删除，请在 Steam 云端删除。": "This is a Steam Cloud sync instance: this only deletes the instance save and does not delete the Steam Cloud save; the next launch will pull it back from Steam Cloud. To delete it permanently, delete it in Steam Cloud."
+  "这是 Steam 云同步实例：此操作只删除本实例的存档，不会删除 Steam 云存档；下次启动会从 Steam 云存档重新拉回。要彻底删除，请在 Steam 云端删除。": "This is a Steam Cloud sync instance: this only deletes the instance save and does not delete the Steam Cloud save; the next launch will pull it back from Steam Cloud. To delete it permanently, delete it in Steam Cloud.",
+  "游戏在本次运行中崩溃（CrashLogger 已记录崩溃日志）：": "The game crashed during this run (CrashLogger recorded a crash log):",
+  "可点击“导出错误信息”生成包含崩溃日志的诊断报告。": "Choose “Export error info” to generate a report that contains the crash log.",
+  "游戏崩溃：{0}": "Game crash: {0}"
 }

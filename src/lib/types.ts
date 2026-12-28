@@ -186,6 +186,7 @@ export type FomodStep = {
 
 export type FomodConfig = {
   moduleName: string;
+  requiredFiles: FomodFileMapping[];
   steps: FomodStep[];
 };
 
@@ -220,6 +221,7 @@ export type RunningGame = {
 export type GameNotice = {
   id: string;
   instanceId: string;
+  kind: "dialog" | "crash";
   title: string;
   message: string;
   detectedAt: number;

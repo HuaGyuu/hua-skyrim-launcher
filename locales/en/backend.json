@@ -252,5 +252,7 @@
   "无法读取 FOMOD 图片：{}": "Cannot read FOMOD image: {}",
   "多个 Mod 提供 EngineFixes.dll，只有最高优先级的版本会生效": "Several Mods provide EngineFixes.dll; only the highest-priority copy takes effect",
   "检测到 {} 个启用的 Mod 都提供 Data\\SKSE\\Plugins\\EngineFixes.dll；按当前 Mod 优先级，生效的是「{}」。旧版 EngineFixes 可能与当前游戏版本不匹配，并在启动时弹出 \"SKSE/Trampoline.h(187): Failed to handle allocation request\"。": "{} enabled Mods provide Data\\SKSE\\Plugins\\EngineFixes.dll; with the current Mod priority, the active one is \"{}\". An older EngineFixes may not match the game version and can fail at startup with \"SKSE/Trampoline.h(187): Failed to handle allocation request\".",
-  "把提供与当前游戏版本匹配的 EngineFixes 的 Mod 调到更高优先级；如果是整合包，通常应让后面的整合包覆盖前置包。": "Move the Mod that provides an EngineFixes matching the game version to a higher priority; for modpacks, later packs usually need to override the prerequisite pack."
+  "把提供与当前游戏版本匹配的 EngineFixes 的 Mod 调到更高优先级；如果是整合包，通常应让后面的整合包覆盖前置包。": "Move the Mod that provides an EngineFixes matching the game version to a higher priority; for modpacks, later packs usually need to override the prerequisite pack.",
+  "完整崩溃日志：{}": "Full crash log: {}",
+  "游戏崩溃（CrashLogger）": "Game crash (CrashLogger)"
 }

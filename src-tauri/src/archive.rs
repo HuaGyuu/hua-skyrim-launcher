@@ -566,6 +566,10 @@ pub fn read_fomod_image(
 /// so locked/NotUsable entries are not accidentally installed by a fallback.
 fn fomod_has_file_mappings(config: &crate::model::FomodConfig) -> bool {
     config
+        .required_files
+        .iter()
+        .any(|mapping| !mapping.source.trim().is_empty())
+        || config
         .steps
         .iter()
         .flat_map(|step| step.groups.iter())
@@ -957,51 +961,62 @@ fn build_fomod_plan(
             }
         }
     }
-    if plugins.is_empty() {
+    if plugins.is_empty() && config.required_files.is_empty() {
         return Err(AppError::msg(crate::tr!("还没有在 FOMOD 向导里选择要安装的选项")));
     }
     let mut targets: HashMap<String, (Layer, String)> = HashMap::new();
+    for mapping in &config.required_files {
+        apply_fomod_mapping(&mut targets, entries, mapping);
+    }
     for plugin in plugins {
         for mapping in &plugin.files {
-            let source = mapping.source.replace('\\', "/");
-            let source = source.trim_matches('/').to_ascii_lowercase();
-            if source.is_empty() {
-                continue;
-            }
-            let destination = mapping.destination.replace('\\', "/");
-            let destination = destination.trim_matches('/').to_string();
-            if mapping.is_folder {
-                let prefix = format!("{source}/");
-                for (raw, rel) in entries {
-                    let lower = rel.to_ascii_lowercase();
-                    if lower.starts_with(&prefix) {
-                        let rest = &rel[prefix.len()..];
-                        let target = if destination.is_empty() {
-                            rest.to_string()
-                        } else {
-                            format!("{destination}/{rest}")
-                        };
-                        targets.insert(raw.clone(), (Layer::Data, target));
-                    }
-                }
-            } else {
-                for (raw, rel) in entries {
-                    if rel.eq_ignore_ascii_case(&source) {
-                        let target = if destination.is_empty() {
-                            rel.clone()
-                        } else {
-                            destination.clone()
-                        };
-                        targets.insert(raw.clone(), (Layer::Data, target));
-                    }
-                }
-            }
+            apply_fomod_mapping(&mut targets, entries, mapping);
         }
     }
     if targets.is_empty() {
         return Err(AppError::msg(crate::tr!("选中的 FOMOD 选项里没有可安装的文件")));
     }
     Ok(Plan { targets })
+}
+
+fn apply_fomod_mapping(
+    targets: &mut HashMap<String, (Layer, String)>,
+    entries: &[(String, String)],
+    mapping: &crate::model::FomodFileMapping,
+) {
+    let source = mapping.source.replace('\\', "/");
+    let source = source.trim_matches('/').to_ascii_lowercase();
+    if source.is_empty() {
+        return;
+    }
+    let destination = mapping.destination.replace('\\', "/");
+    let destination = destination.trim_matches('/').to_string();
+    if mapping.is_folder {
+        let prefix = format!("{source}/");
+        for (raw, rel) in entries {
+            let lower = rel.to_ascii_lowercase();
+            if lower.starts_with(&prefix) {
+                let rest = &rel[prefix.len()..];
+                let target = if destination.is_empty() {
+                    rest.to_string()
+                } else {
+                    format!("{destination}/{rest}")
+                };
+                targets.insert(raw.clone(), (Layer::Data, target));
+            }
+        }
+    } else {
+        for (raw, rel) in entries {
+            if rel.eq_ignore_ascii_case(&source) {
+                let target = if destination.is_empty() {
+                    rel.clone()
+                } else {
+                    destination.clone()
+                };
+                targets.insert(raw.clone(), (Layer::Data, target));
+            }
+        }
+    }
 }
 
 fn extract_into_mod(
@@ -1381,5 +1396,56 @@ mod tests {
         )
         .unwrap();
         assert!(!fomod_has_file_mappings(&info_only));
+    }
+
+    #[test]
+    fn fomod_required_install_files_are_installed_without_being_selected() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive_path = dir.path().join("Required Pack.zip");
+        let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<config>
+  <moduleName>Required Pack</moduleName>
+  <requiredInstallFiles>
+    <folder source="0-SMP物理前置AIO" destination="" />
+    <file source="note.txt" destination="docs/note.txt" />
+  </requiredInstallFiles>
+  <installSteps><installStep name="Step"><optionalFileGroups>
+    <group name="Group" type="SelectAny"><plugins>
+      <plugin name="Optional"><files><folder source="Option" destination="" /></files>
+        <typeDescriptor><type name="Optional" /></typeDescriptor>
+      </plugin>
+    </plugins></group>
+  </optionalFileGroups></installStep></installSteps>
+</config>"#;
+        {
+            let file = File::create(&archive_path).unwrap();
+            let mut writer = zip::ZipWriter::new(file);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            writer.start_file("fomod/ModuleConfig.xml", options).unwrap();
+            writer.write_all(xml.as_bytes()).unwrap();
+            writer.start_file("0-SMP物理前置AIO/SKSE/Plugins/hdtSMP64.dll", options).unwrap();
+            writer.write_all(b"hdt").unwrap();
+            writer.start_file("0-SMP物理前置AIO/meshes/x.hkx", options).unwrap();
+            writer.write_all(b"hkx").unwrap();
+            writer.start_file("note.txt", options).unwrap();
+            writer.write_all(b"note").unwrap();
+            writer.start_file("Option/a.txt", options).unwrap();
+            writer.write_all(b"a").unwrap();
+            writer.finish().unwrap();
+        }
+        let preview = scan_archive(&archive_path).unwrap();
+        let fomod = preview.fomod.expect("FOMOD with required files opens the wizard");
+        assert_eq!(fomod.required_files.len(), 2);
+        let selected = vec![fomod.steps[0].groups[0].plugins[0].id.clone()];
+        let mods_dir = dir.path().join("mods");
+        let config_dir = dir.path().join("config");
+        let installed = install_archive_fomod(&archive_path, &mods_dir, &config_dir, &selected, None).unwrap();
+        let data = mods_dir.join(&installed.id).join("data");
+        assert!(data.join("SKSE/Plugins/hdtSMP64.dll").is_file(), "required folder must be installed: {data:?}");
+        assert!(data.join("meshes/x.hkx").is_file());
+        assert!(data.join("docs/note.txt").is_file());
+        assert!(data.join("a.txt").is_file());
+        assert_eq!(installed.file_count, 4);
     }
 }
