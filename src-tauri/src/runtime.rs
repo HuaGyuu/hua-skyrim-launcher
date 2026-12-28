@@ -107,10 +107,7 @@ pub fn register_session(
     {
         let mut state = lock();
         if state.active.contains_key(instance_id) {
-            return Err(AppError::msg(crate::i18n::tr(
-                "这个实例的游戏已经在运行中",
-                "The game for this instance is already running",
-            )));
+            return Err(AppError::msg(crate::tr!("这个实例的游戏已经在运行中")));
         }
         let session = ActiveSession {
             instance_id: instance_id.to_string(),
@@ -142,12 +139,32 @@ fn spawn_monitor(
     thread::spawn(move || {
         let marker = marker_path(&root, &instance_id);
         let mut last_marker_write = now_ms();
+        let mut last_periodic_backup = now_ms();
         let mut ticks: u32 = 0;
         loop {
             if !process_alive(helper_pid) {
                 break;
             }
             ticks = ticks.wrapping_add(1);
+            // Periodic save backup while the game is running.
+            if ticks % 20 == 0 {
+                let now = now_ms();
+                let store = Store::new(root.clone());
+                if let Ok(meta) = store.load_meta(&instance_id) {
+                    let policy = &meta.save_backup;
+                    let interval = (policy.interval_minutes.clamp(5, 720) as i64) * 60_000;
+                    if policy.auto_enabled
+                        && policy.during_game
+                        && now - last_periodic_backup >= interval
+                    {
+                        if let Ok(dir) = store.instance_dir(&instance_id) {
+                            let keep = policy.keep_auto.clamp(1, 100) as usize;
+                            let _ = crate::saves::backup_saves(&dir, "auto", keep);
+                        }
+                        last_periodic_backup = now;
+                    }
+                }
+            }
             let needs_dialog = lock()
                 .active
                 .get(&instance_id)
@@ -207,7 +224,22 @@ fn finalize_session(root: &Path, instance_id: &str, started_at: i64) {
     let store = Store::new(root.to_path_buf());
     if let Ok(mut meta) = store.load_meta(instance_id) {
         meta.play_time_ms = meta.play_time_ms.saturating_add(duration_ms);
+        let policy = meta.save_backup.clone();
         let _ = store.save_meta(&meta);
+        // Final save snapshot after the game exits, when enabled.
+        if policy.auto_enabled && policy.on_exit {
+            if let Ok(dir) = store.instance_dir(instance_id) {
+                let keep = policy.keep_auto.clamp(1, 100) as usize;
+                let _ = crate::saves::backup_saves(&dir, "auto", keep);
+            }
+        }
+        // Mirror save mode pushes the saves made in this session to the folder
+        // Steam Cloud uploads from.
+        if meta.effective_save_mode() == "mirror" {
+            if let Ok(dir) = store.instance_dir(instance_id) {
+                let _ = crate::saves::mirror_with_steam(&dir);
+            }
+        }
     }
     if let Some(dialog) = dialog {
         let notice = GameNotice {
@@ -240,10 +272,7 @@ pub fn stop_game(instance_id: &str) -> AppResult<()> {
         match state.active.get(instance_id) {
             Some(session) => (session.helper_pid, session.log_path.clone()),
             None => {
-                return Err(AppError::msg(crate::i18n::tr(
-                    "这个实例的游戏当前没有运行",
-                    "The game for this instance is not running",
-                )));
+                return Err(AppError::msg(crate::tr!("这个实例的游戏当前没有运行")));
             }
         }
     };
@@ -754,8 +783,10 @@ mod tests {
             created_at: now_ms(),
             last_played_at: None,
             steam_saves: false,
+            save_mode: "new".to_string(),
             mods: Vec::new(),
             play_time_ms: 1000,
+            save_backup: Default::default(),
         };
         write_json(&instance_dir.join("instance.json"), &meta).unwrap();
         let mut child = Command::new("ping.exe")

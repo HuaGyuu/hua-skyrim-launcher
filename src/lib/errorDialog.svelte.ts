@@ -15,7 +15,7 @@ class ErrorDialogStore {
   version = $state(0);
 
   show(options: ErrorDialogOptions) {
-    this.title = options.title || t("错误", "Error");
+    this.title = options.title || t("错误");
     this.message = options.message;
     this.instanceId = options.instanceId ?? null;
     this.version += 1;

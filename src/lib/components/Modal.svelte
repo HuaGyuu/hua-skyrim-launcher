@@ -36,7 +36,7 @@
 
 {#if open}
   <div class="modal-layer" role="presentation" {@attach portal} transition:fade={{ duration: 160 }}>
-    <button class="modal-backdrop" aria-label={t("关闭", "Close")} onclick={onClose}></button>
+    <button class="modal-backdrop" aria-label={t("关闭")} onclick={onClose}></button>
     <section
       class="modal-panel"
       style={`width: ${width};`}
@@ -53,8 +53,8 @@
         <button
           class="btn-icon modal-close"
           onclick={onClose}
-          title={t("关闭", "Close")}
-          aria-label={t("关闭", "Close")}
+          title={t("关闭")}
+          aria-label={t("关闭")}
         >
           <Icon name="x" size={18} />
         </button>

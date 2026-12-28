@@ -46,30 +46,30 @@
     <span class="titlebar-mark"><BrandMark size={21} /></span>
     <span class="titlebar-word">HSL</span>
     <span class="titlebar-divider" data-tauri-drag-region></span>
-    <span class="titlebar-product" data-tauri-drag-region>{t("花际启动器", "Hua Skyrim Launcher")}</span>
+    <span class="titlebar-product" data-tauri-drag-region>{t("花际启动器")}</span>
   </div>
   <div class="titlebar-window-controls">
     <button
       class="window-control"
       onclick={minimize}
-      title={t("最小化", "Minimize")}
-      aria-label={t("最小化", "Minimize")}
+      title={t("最小化")}
+      aria-label={t("最小化")}
     >
       <Icon name="minimize" size={14} />
     </button>
     <button
       class="window-control"
       onclick={toggleMaximize}
-      title={maximized ? t("还原", "Restore") : t("最大化", "Maximize")}
-      aria-label={maximized ? t("还原", "Restore") : t("最大化", "Maximize")}
+      title={maximized ? t("还原") : t("最大化")}
+      aria-label={maximized ? t("还原") : t("最大化")}
     >
       <Icon name={maximized ? "restore" : "maximize"} size={13} />
     </button>
     <button
       class="window-control window-control-close"
       onclick={close}
-      title={t("关闭", "Close")}
-      aria-label={t("关闭", "Close")}
+      title={t("关闭")}
+      aria-label={t("关闭")}
     >
       <Icon name="x" size={15} />
     </button>

@@ -15,13 +15,14 @@ import type {
   PreflightReport,
   RepairResult,
   RuntimeStatus,
+  SaveBackupSettings,
   UpdateInfo
 } from "./types";
 
 function cleanError(error: unknown): Error {
   if (typeof error === "string") return new Error(error);
   if (error instanceof Error) return error;
-  return new Error(String(error ?? t("未知错误", "Unknown error")));
+  return new Error(String(error ?? t("未知错误")));
 }
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -37,8 +38,8 @@ export const api = {
   pickFolder: () => call<string | null>("pick_folder"),
   pickArchives: () => call<string[]>("pick_archives"),
   registerBase: (path: string) => call<BaseInfo>("register_base", { path }),
-  createInstance: (name: string, accent: string, steamSaves: boolean) =>
-    call<InstanceDetail>("create_instance", { name, accent, steamSaves }),
+  createInstance: (name: string, accent: string, saveMode: string) =>
+    call<InstanceDetail>("create_instance", { name, accent, saveMode }),
   cloneInstance: (id: string) => call<InstanceDetail>("clone_instance", { id }),
   getInstance: (id: string) => call<InstanceDetail>("get_instance", { id }),
   updateInstance: (id: string, name: string | null, accent: string | null) =>
@@ -47,18 +48,33 @@ export const api = {
   installMod: (instanceId: string, archivePath: string) =>
     call<InstanceDetail>("install_mod", { instanceId, archivePath }),
   scanArchive: (archivePath: string) => call<ArchivePreview>("scan_archive", { archivePath }),
+  getFomodImage: (archivePath: string, imagePath: string) =>
+    call<string>("read_fomod_image", { archivePath, imagePath }),
   installModWith: (instanceId: string, archivePath: string, choices: ArchiveGroupChoice[]) =>
     call<InstanceDetail>("install_mod_with", { instanceId, archivePath, choices }),
+  installModFomod: (instanceId: string, archivePath: string, selected: string[]) =>
+    call<InstanceDetail>("install_mod_fomod", { instanceId, archivePath, selected }),
   setModEnabled: (instanceId: string, modId: string, enabled: boolean) =>
     call<InstanceDetail>("set_mod_enabled", { instanceId, modId, enabled }),
   moveMod: (instanceId: string, modId: string, direction: 1 | -1) =>
     call<InstanceDetail>("move_mod", { instanceId, modId, direction }),
+  reorderMods: (instanceId: string, orderedIds: string[]) =>
+    call<InstanceDetail>("reorder_mods", { instanceId, orderedIds }),
   removeMod: (instanceId: string, modId: string) =>
     call<InstanceDetail>("remove_mod", { instanceId, modId }),
   launchInstance: (id: string) => call<LaunchResult>("launch_instance", { id }),
   backupSaves: (id: string) => call<InstanceDetail>("backup_saves", { id }),
   deleteSave: (id: string, fileName: string) =>
     call<InstanceDetail>("delete_save", { id, fileName }),
+  deleteAllSaves: (id: string) => call<InstanceDetail>("delete_all_saves", { id }),
+  updateSaveBackupSettings: (id: string, settings: SaveBackupSettings) =>
+    call<InstanceDetail>("update_save_backup_settings", { id, settings }),
+  renameBackup: (id: string, backupId: string, name: string) =>
+    call<InstanceDetail>("rename_backup", { id, backupId, name }),
+  deleteBackup: (id: string, backupId: string) =>
+    call<InstanceDetail>("delete_backup", { id, backupId }),
+  restoreBackup: (id: string, backupId: string) =>
+    call<InstanceDetail>("restore_backup", { id, backupId }),
   scanBases: () => call<BaseInfo[]>("scan_bases"),
   importSaves: (id: string, sourceId: string) =>
     call<ImportSavesResult>("import_saves", { id, sourceId }),

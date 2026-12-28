@@ -38,22 +38,14 @@ fn ensure_embedded_file(path: &Path, bytes: &[u8], label: &str) -> AppResult<()>
         }
     }
     write_bytes(path, bytes).map_err(|error| {
-        AppError::msg(crate::i18n::tr(
-            format!("无法释放{label}：{error}。如果游戏正在运行，请先退出后再试"),
-            format!(
-                "Failed to unpack {label}: {error}. If the game is running, exit it and try again"
-            ),
-        ))
+        AppError::msg(crate::tr!("无法释放{}：{}。如果游戏正在运行，请先退出后再试", label, error))
     })
 }
 
 fn ensure_runtime(store: &Store) -> AppResult<RuntimePaths> {
     let dir = store.root().join("runtime");
     fs::create_dir_all(&dir).with_context(|| {
-        crate::i18n::tr(
-            format!("无法创建运行目录 {}", dir.display()),
-            format!("Failed to create the runtime directory {}", dir.display()),
-        )
+        crate::tr!("无法创建运行目录 {}", dir.display())
     })?;
     let helper = dir.join("hua_launch_helper.exe");
     let dll = dir.join("usvfs_x64.dll");
@@ -80,15 +72,15 @@ fn ensure_runtime(store: &Store) -> AppResult<RuntimePaths> {
             .unwrap_or(false)
     });
     if !(stamp_ok && sizes_ok) {
-        ensure_embedded_file(&helper, HELPER_EXE, &crate::i18n::tr("启动助手", "launch helper"))?;
-        ensure_embedded_file(&dll, USVFS_DLL, &crate::i18n::tr("USVFS 运行库", "USVFS runtime"))?;
-        ensure_embedded_file(&proxy, USVFS_PROXY, &crate::i18n::tr("USVFS 代理", "USVFS proxy"))?;
-        ensure_embedded_file(&msvcp, MSVCP140, &crate::i18n::tr("VC++ 运行库", "VC++ runtime"))?;
-        ensure_embedded_file(&vcruntime, VCRUNTIME140, &crate::i18n::tr("VC++ 运行库", "VC++ runtime"))?;
+        ensure_embedded_file(&helper, HELPER_EXE, &crate::tr!("启动助手"))?;
+        ensure_embedded_file(&dll, USVFS_DLL, &crate::tr!("USVFS 运行库"))?;
+        ensure_embedded_file(&proxy, USVFS_PROXY, &crate::tr!("USVFS 代理"))?;
+        ensure_embedded_file(&msvcp, MSVCP140, &crate::tr!("VC++ 运行库"))?;
+        ensure_embedded_file(&vcruntime, VCRUNTIME140, &crate::tr!("VC++ 运行库"))?;
         ensure_embedded_file(
             &vcruntime_1,
             VCRUNTIME140_1,
-            &crate::i18n::tr("VC++ 运行库", "VC++ runtime"),
+            &crate::tr!("VC++ 运行库"),
         )?;
         write_text(&stamp, RUNTIME_TAG)?;
     }
@@ -161,52 +153,149 @@ fn read_log_tail(path: &Path) -> String {
                 let skip = text.chars().count() - 6000;
                 text.chars().skip(skip).collect()
             } else if text.trim().is_empty() {
-                crate::i18n::tr("（日志为空）", "(log is empty)")
+                crate::tr!("（日志为空）")
             } else {
                 text
             }
         }
-        Err(_) => crate::i18n::tr("（未能读取启动日志）", "(could not read the launch log)"),
+        Err(_) => crate::tr!("（未能读取启动日志）"),
     }
+}
+
+/// USVFS redirects `NtCreateFile` to the mapping source verbatim and fails with
+/// `STATUS_OBJECT_NAME_INVALID` when that source carries the `\\?\` verbatim
+/// prefix (`std::fs::canonicalize` adds it, and a migrated data root stores
+/// it). Every path written into the launch plan must therefore be a plain
+/// Win32 path, or the game silently reads nothing from the mapped Mods.
+fn usvfs_path(path: &Path) -> String {
+    crate::util::strip_verbatim(path.to_path_buf())
+        .display()
+        .to_string()
+}
+
+/// Adds the mapping lines that expose one Mod's `root` layer at the game root.
+///
+/// `skse64_loader.exe` is deliberately never exposed there: when the SKSE
+/// loader is also visible inside the mapped game folder, USVFS rewrites the
+/// loader's own module path to the game folder, the loader then resolves a
+/// different SKSE DLL location, and SkyrimSE.exe dies right after launch with
+/// an access violation at address 0. The loader is started from its real
+/// instance path anyway, so the remaining files in that root are mapped one by
+/// one (the loader excluded) while every other root Mod keeps a single
+/// directory mapping.
+fn add_root_mappings(lines: &mut Vec<String>, base_root: &Path, source: &Path) {
+    if !source.is_dir() {
+        return;
+    }
+    let has_loader = source.join("skse64_loader.exe").is_file();
+    if !has_loader {
+        lines.push(format!(
+            "mapd\t{}\t{}",
+            usvfs_path(base_root),
+            usvfs_path(source)
+        ));
+        return;
+    }
+    let Ok(items) = fs::read_dir(source) else {
+        return;
+    };
+    let mut entries: Vec<_> = items.flatten().collect();
+    entries.sort_by_key(|item| item.file_name());
+    for item in entries {
+        let name = item.file_name();
+        if name
+            .to_string_lossy()
+            .eq_ignore_ascii_case("skse64_loader.exe")
+        {
+            continue;
+        }
+        let path = item.path();
+        let destination = base_root.join(&name);
+        let kind = if path.is_dir() { "mapd" } else { "mapf" };
+        lines.push(format!(
+            "{}\t{}\t{}",
+            kind,
+            usvfs_path(&destination),
+            usvfs_path(&path)
+        ));
+    }
+}
+
+/// When an enabled Mod provides `root\SkyrimSE.exe`, USVFS's GetModuleFileName
+/// hook reports that Mod's root as the process image path. Engine Fixes 7's
+/// preloader builds `<exe dir>\Data\SKSE\Plugins` from that path to find its
+/// `EngineFixes_preload.txt`; pointing into the Mod makes it report
+/// "failed to search skse plugin directory" and Engine Fixes aborts with
+/// "plugin did not preload". Mirror the same Data mapping stack at that
+/// directory so the preloader sees the regular virtual Data folder.
+fn add_preloader_data_mappings(
+    lines: &mut Vec<String>,
+    meta: &crate::model::InstanceMeta,
+    dir: &Path,
+    overwrite_data: &Path,
+) {
+    // meta.mods is lowest to highest priority: later entries override earlier.
+    let Some(exe_dir) = meta
+        .mods
+        .iter()
+        .filter(|entry| entry.enabled)
+        .map(|entry| dir.join("mods").join(&entry.id).join("root"))
+        .filter(|root| root.join("SkyrimSE.exe").is_file())
+        .last()
+    else {
+        return;
+    };
+    let shadow_data = exe_dir.join("Data");
+    for entry in meta.mods.iter().filter(|entry| entry.enabled) {
+        let source = dir.join("mods").join(&entry.id).join("data");
+        if source.is_dir() {
+            lines.push(format!(
+                "mapd\t{}\t{}",
+                usvfs_path(&shadow_data),
+                usvfs_path(&source)
+            ));
+        }
+    }
+    lines.push(format!(
+        "mapd\t{}\t{}\tct",
+        usvfs_path(&shadow_data),
+        usvfs_path(overwrite_data)
+    ));
 }
 
 pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
     if crate::runtime::is_instance_running(id) {
-        return Err(AppError::msg(crate::i18n::tr(
-            "这个实例的游戏已经在运行中，请先停止它",
-            "The game for this instance is already running; stop it first",
-        )));
+        return Err(AppError::msg(crate::tr!("这个实例的游戏已经在运行中，请先停止它")));
     }
     // If an installed (possibly disabled) mod provides a missing master, enable
     // it and put it before its dependents instead of blocking the launch.
     let _ = store.repair_missing_masters(id)?;
     let meta = store.load_meta(id)?;
     let dir = store.instance_dir(id)?;
+    // Mirror save mode keeps the instance saves and the Steam Cloud folder in
+    // step: pull the saves Steam downloaded, then push what is already newer.
+    if meta.effective_save_mode() == "mirror" {
+        let _ = crate::saves::mirror_with_steam(&dir);
+    }
     let base_path = store
         .config_base_path()
         .ok_or_else(|| {
-            AppError::msg(crate::i18n::tr(
-                "请先登记游戏本体",
-                "Register the shared game base first",
-            ))
+            AppError::msg(crate::tr!("请先登记游戏本体"))
         })?;
     let base = validate_base(&base_path);
     if !base.valid {
-        return Err(AppError::msg(crate::i18n::tr(
-            format!("游戏本体不可用：{}", base.errors.join("；")),
-            format!(
-                "The shared game base is unavailable: {}",
-                base.errors.join("; ")
-            ),
-        )));
-    }
-    if !base.skse_present {
-        return Err(AppError::msg(crate::i18n::tr(
-            "未找到 skse64_loader.exe，无法通过 SKSE 启动。请先为游戏安装 SKSE。",
-            "skse64_loader.exe was not found; install SKSE for the game before launching through SKSE.",
-        )));
+        return Err(AppError::msg(crate::tr!("游戏本体不可用：{}", base.errors.join("；"))));
     }
     let base_root = PathBuf::from(&base.path);
+    // A SKSE shipped by an enabled instance Mod (MO2-style root Mod) wins over
+    // the shared game root; the base is only a fallback.
+    let (skse_loader, skse_in_instance) = match crate::store::skse_from_mods(&meta, &dir) {
+        Some((_, loader)) => (loader, true),
+        None if base.skse_present => (base_root.join("skse64_loader.exe"), false),
+        None => {
+            return Err(AppError::msg(crate::tr!("未找到 skse64_loader.exe，无法通过 SKSE 启动。请先为游戏安装 SKSE。")));
+        }
+    };
 
     let global_active = read_global_active_plugins();
     let load = compute_load_order(&base.plugins, &meta.mods, global_active.as_ref());
@@ -233,18 +322,7 @@ pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
         } else {
             String::new()
         };
-        return Err(AppError::msg(crate::i18n::tr(
-            format!(
-                "存在缺失的前置插件，无法启动：{}{}。请停用相关 Mod 或补齐前置。",
-                preview.join("；"),
-                extra
-            ),
-            format!(
-                "Missing master plugins; the game cannot launch: {}{}. Disable the affected mods or install the missing masters.",
-                preview.join("; "),
-                extra
-            ),
-        )));
+        return Err(AppError::msg(crate::tr!("存在缺失的前置插件，无法启动：{}{}。请停用相关 Mod 或补齐前置。", preview.join("；"), extra)));
     }
 
     for sub in [
@@ -257,10 +335,7 @@ pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
     ] {
         fs::create_dir_all(dir.join(sub))
             .with_context(|| {
-                crate::i18n::tr(
-                    format!("无法准备实例目录 {}", dir.join(sub).display()),
-                    format!("Failed to prepare the instance directory {}", dir.join(sub).display()),
-                )
+                crate::tr!("无法准备实例目录 {}", dir.join(sub).display())
             })?;
     }
     seed_config_files(&dir, &base_root, id)?;
@@ -270,55 +345,35 @@ pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
     )?;
     write_plugin_lists(&dir.join("localappdata"), &load)?;
 
-    // Automatic backup before every launch that has saves.
-    let _ = backup_saves(&dir, "auto")?;
+    // Automatic backup before launch, following the instance backup policy.
+    let backup_policy = meta.save_backup.clone();
+    if backup_policy.auto_enabled && backup_policy.before_launch {
+        let keep = backup_policy.keep_auto.clamp(1, 100) as usize;
+        let _ = backup_saves(&dir, "auto", keep)?;
+    }
 
     let docs = documents_my_games_dir()
         .ok_or_else(|| {
-            AppError::msg(crate::i18n::tr(
-                "无法定位系统的“文档”目录",
-                "Failed to locate the system Documents folder",
-            ))
+            AppError::msg(crate::tr!("无法定位系统的“文档”目录"))
         })?;
     let local = local_appdata_game_dir()
         .ok_or_else(|| {
-            AppError::msg(crate::i18n::tr(
-                "无法定位 LocalAppData 目录",
-                "Failed to locate the LocalAppData directory",
-            ))
+            AppError::msg(crate::tr!("无法定位 LocalAppData 目录"))
         })?;
     fs::create_dir_all(&docs).with_context(|| {
-        crate::i18n::tr(
-            format!("无法准备目录 {}", docs.display()),
-            format!("Failed to prepare the directory {}", docs.display()),
-        )
+        crate::tr!("无法准备目录 {}", docs.display())
     })?;
     fs::create_dir_all(&local).with_context(|| {
-        crate::i18n::tr(
-            format!("无法准备目录 {}", local.display()),
-            format!("Failed to prepare the directory {}", local.display()),
-        )
+        crate::tr!("无法准备目录 {}", local.display())
     })?;
     let physical_saves = docs.join("Saves");
     fs::create_dir_all(&physical_saves).with_context(|| {
-        crate::i18n::tr(
-            format!("无法准备目录 {}", physical_saves.display()),
-            format!("Failed to prepare the directory {}", physical_saves.display()),
-        )
+        crate::tr!("无法准备目录 {}", physical_saves.display())
     })?;
     let virtual_save_folder_name = virtual_save_folder(id);
     let save_virtual = physical_saves.join(&virtual_save_folder_name);
     if save_virtual.exists() {
-        return Err(AppError::msg(crate::i18n::tr(
-            format!(
-                "检测到与虚拟存档目录冲突的真实目录：{}。请先重命名或移走它。",
-                save_virtual.display()
-            ),
-            format!(
-                "A real directory conflicts with the virtual save folder: {}. Rename or move it first.",
-                save_virtual.display()
-            ),
-        )));
+        return Err(AppError::msg(crate::tr!("检测到与虚拟存档目录冲突的真实目录：{}。请先重命名或移走它。", save_virtual.display())));
     }
 
     let runtime = ensure_runtime(store)?;
@@ -338,10 +393,7 @@ pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
     for field in path_fields {
         let text = field.to_string_lossy();
         if text.contains('\t') || text.contains('\n') || text.contains('\r') {
-            return Err(AppError::msg(crate::i18n::tr(
-                "相关路径中包含制表符或换行，无法生成启动映射",
-                "A related path contains a tab or newline; the launch mapping cannot be generated",
-            )));
+            return Err(AppError::msg(crate::tr!("相关路径中包含制表符或换行，无法生成启动映射")));
         }
     }
 
@@ -349,63 +401,65 @@ pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
     let overwrite_data = dir.join("overwrite").join("data");
     let overwrite_root = dir.join("overwrite").join("root");
     let mut lines: Vec<String> = Vec::new();
-    lines.push(format!(
-        "exe\t{}",
-        base_root.join("skse64_loader.exe").display()
-    ));
-    lines.push(format!("cwd\t{}", base_root.display()));
-    lines.push(format!("log\t{}", log_path.display()));
+    lines.push(format!("exe\t{}", usvfs_path(&skse_loader)));
+    if skse_in_instance {
+        // The loader lives inside the instance, so it cannot infer the game
+        // folder from its own location; point it at the real runtime.
+        lines.push("arg\t-altexe".to_string());
+        lines.push(format!("arg\t{}", usvfs_path(&base_root.join("SkyrimSE.exe"))));
+    }
+    lines.push(format!("cwd\t{}", usvfs_path(&base_root)));
+    lines.push(format!("log\t{}", usvfs_path(&log_path)));
     lines.push("loglevel\tinfo".to_string());
 
     let enabled_mods: Vec<_> = meta.mods.iter().filter(|m| m.enabled).collect();
     for entry in &enabled_mods {
         let source = dir.join("mods").join(&entry.id).join("data");
         if source.is_dir() {
-            lines.push(format!("mapd\t{}\t{}", data_dest.display(), source.display()));
+            lines.push(format!("mapd\t{}\t{}", usvfs_path(&data_dest), usvfs_path(&source)));
         }
     }
     lines.push(format!(
         "mapd\t{}\t{}\tct",
-        data_dest.display(),
-        overwrite_data.display()
+        usvfs_path(&data_dest),
+        usvfs_path(&overwrite_data)
     ));
+    add_preloader_data_mappings(&mut lines, &meta, &dir, &overwrite_data);
 
     for entry in &enabled_mods {
         let source = dir.join("mods").join(&entry.id).join("root");
-        if source.is_dir() {
-            lines.push(format!("mapd\t{}\t{}", base_root.display(), source.display()));
-        }
+        add_root_mappings(&mut lines, &base_root, &source);
     }
     lines.push(format!(
         "mapd\t{}\t{}\tct",
-        base_root.display(),
-        overwrite_root.display()
+        usvfs_path(&base_root),
+        usvfs_path(&overwrite_root)
     ));
 
     let skyrim_ini = dir.join("config").join("Skyrim.ini");
     lines.push(format!(
         "mapf\t{}\t{}",
-        docs.join("Skyrim.ini").display(),
-        skyrim_ini.display()
+        usvfs_path(&docs.join("Skyrim.ini")),
+        usvfs_path(&skyrim_ini)
     ));
     let prefs_ini = dir.join("config").join("SkyrimPrefs.ini");
     if prefs_ini.is_file() {
         lines.push(format!(
             "mapf\t{}\t{}",
-            docs.join("SkyrimPrefs.ini").display(),
-            prefs_ini.display()
+            usvfs_path(&docs.join("SkyrimPrefs.ini")),
+            usvfs_path(&prefs_ini)
         ));
     }
     lines.push(format!(
         "mapd\t{}\t{}\tct",
-        save_virtual.display(),
-        saves_dir(&dir).display()
+        usvfs_path(&save_virtual),
+        usvfs_path(&saves_dir(&dir))
     ));
     for file in ["plugins.txt", "loadorder.txt"] {
         lines.push(format!(
             "mapf\t{}\t{}",
-            local.join(file).display(),
-            dir.join("localappdata").join(file).display()
+            usvfs_path(&local.join(file)),
+            usvfs_path(&dir.join("localappdata").join(file))
         ));
     }
     write_text(&plan_path, &(lines.join("\n") + "\n"))?;
@@ -426,10 +480,7 @@ pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
     let mut child = command
         .spawn()
         .with_context(|| {
-            crate::i18n::tr(
-                format!("无法启动隔离助手 {}", runtime.helper.display()),
-                format!("Failed to start the isolation helper {}", runtime.helper.display()),
-            )
+            crate::tr!("无法启动隔离助手 {}", runtime.helper.display())
         })?;
     let helper_pid = child.id();
 
@@ -450,16 +501,10 @@ pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
                 if spawned && status.success() {
                     break;
                 }
-                return Err(AppError::msg(crate::i18n::tr(
-                    format!("启动助手提前退出（{status}）。\n{}", tail),
-                    format!("The launch helper exited early ({status}).\n{tail}"),
-                )));
+                return Err(AppError::msg(crate::tr!("启动助手提前退出（{}）。\n{}", status, tail)));
             }
             Err(error) => {
-                return Err(AppError::msg(crate::i18n::tr(
-                    format!("无法检查启动助手状态：{error}"),
-                    format!("Failed to check the launch helper status: {error}"),
-                )));
+                return Err(AppError::msg(crate::tr!("无法检查启动助手状态：{}", error)));
             }
             Ok(None) => {}
         }
@@ -510,5 +555,135 @@ mod tests {
         let info = latest_log_info(temp.path()).unwrap();
         assert_eq!(info.file_name, "launch-20260101-000001.log");
         assert_eq!(read_latest_log(temp.path()).as_deref(), Some("new"));
+    }
+
+    #[test]
+    fn plan_paths_drop_the_verbatim_prefix() {
+        assert_eq!(
+            usvfs_path(Path::new(r"\\?\D:\data\SkyrimSpecialEditionMods\instances\i_test\mods\m_1\data")),
+            r"D:\data\SkyrimSpecialEditionMods\instances\i_test\mods\m_1\data"
+        );
+        assert_eq!(usvfs_path(Path::new(r"D:\game\Data")), r"D:\game\Data");
+        assert_eq!(
+            usvfs_path(Path::new(r"\\?\UNC\server\share\mods")),
+            r"\\server\share\mods"
+        );
+    }
+
+    #[test]
+    fn root_mapping_hides_the_skse_loader_but_keeps_other_files() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().join("game");
+        let root = temp.path().join("mods").join("m_skse").join("root");
+        fs::create_dir_all(root.join("enbseries")).unwrap();
+        fs::write(root.join("skse64_loader.exe"), b"loader").unwrap();
+        fs::write(root.join("skse64_1_7_104.dll"), b"dll").unwrap();
+        fs::write(root.join("d3d11.dll"), b"proxy").unwrap();
+
+        let mut lines = Vec::new();
+        add_root_mappings(&mut lines, &base, &root);
+        assert_eq!(lines.len(), 3);
+        assert!(lines
+            .iter()
+            .all(|line| !line.to_ascii_lowercase().contains("skse64_loader.exe")));
+        assert!(lines
+            .iter()
+            .any(|line| line.starts_with("mapf\t") && line.ends_with("skse64_1_7_104.dll")));
+        assert!(lines
+            .iter()
+            .any(|line| line.starts_with("mapd\t") && line.ends_with("enbseries")));
+
+        // A root folder without the SKSE loader keeps the single directory mapping.
+        let plain = temp.path().join("mods").join("m_enb").join("root");
+        fs::create_dir_all(&plain).unwrap();
+        let mut plain_lines = Vec::new();
+        add_root_mappings(&mut plain_lines, &base, &plain);
+        assert_eq!(plain_lines.len(), 1);
+        assert!(plain_lines[0].starts_with("mapd\t"));
+    }
+
+    fn launch_mod(id: &str, enabled: bool) -> crate::model::ModEntry {
+        crate::model::ModEntry {
+            id: id.into(),
+            name: id.into(),
+            enabled,
+            plugins: vec![],
+            file_count: 0,
+            size_bytes: 0,
+            root_file_count: 0,
+            source_archive: String::new(),
+            installed_at: 0,
+            plugin_headers: vec![],
+        }
+    }
+
+    #[test]
+    fn preloader_data_mapping_mirrors_data_when_a_mod_supplies_skyrimse_exe() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let lower = dir.join("mods").join("m_low");
+        let exe_mod = dir.join("mods").join("m_exe");
+        fs::create_dir_all(lower.join("data")).unwrap();
+        fs::create_dir_all(exe_mod.join("data")).unwrap();
+        fs::create_dir_all(exe_mod.join("root")).unwrap();
+        fs::write(exe_mod.join("root").join("SkyrimSE.exe"), b"exe").unwrap();
+
+        let meta = crate::model::InstanceMeta {
+            id: "i_test".into(),
+            name: "test".into(),
+            accent: "frost".into(),
+            created_at: 0,
+            last_played_at: None,
+            steam_saves: false,
+            save_mode: "new".into(),
+            mods: vec![launch_mod("m_low", true), launch_mod("m_exe", true)],
+            play_time_ms: 0,
+            save_backup: Default::default(),
+        };
+        let overwrite_data = dir.join("overwrite").join("data");
+        let mut lines = Vec::new();
+        add_preloader_data_mappings(&mut lines, &meta, dir, &overwrite_data);
+
+        let shadow = exe_mod.join("root").join("Data");
+        assert_eq!(lines.len(), 3, "{lines:?}");
+        assert!(lines.iter().any(|line| line
+            .starts_with(&format!("mapd\t{}\t", usvfs_path(&shadow)))
+            && line.ends_with(&usvfs_path(&lower.join("data")))));
+        assert!(lines.iter().any(|line| line
+            .starts_with(&format!("mapd\t{}\t", usvfs_path(&shadow)))
+            && line.ends_with(&usvfs_path(&exe_mod.join("data")))));
+        assert!(lines.iter().any(|line| line
+            == &format!(
+                "mapd\t{}\t{}\tct",
+                usvfs_path(&shadow),
+                usvfs_path(&overwrite_data)
+            )));
+    }
+
+    #[test]
+    fn preloader_data_mapping_is_skipped_without_instance_skyrimse_exe() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        fs::create_dir_all(dir.join("mods").join("m_plain").join("data")).unwrap();
+        let meta = crate::model::InstanceMeta {
+            id: "i_test".into(),
+            name: "test".into(),
+            accent: "frost".into(),
+            created_at: 0,
+            last_played_at: None,
+            steam_saves: false,
+            save_mode: "new".into(),
+            mods: vec![launch_mod("m_plain", true)],
+            play_time_ms: 0,
+            save_backup: Default::default(),
+        };
+        let mut lines = Vec::new();
+        add_preloader_data_mappings(
+            &mut lines,
+            &meta,
+            dir,
+            &dir.join("overwrite").join("data"),
+        );
+        assert!(lines.is_empty());
     }
 }

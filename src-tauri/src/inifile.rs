@@ -89,6 +89,65 @@ pub fn ensure_save_path(ini_path: &Path, folder_name: &str) -> AppResult<()> {
     write_text(ini_path, &text)
 }
 
+/// Makes sure `[Archive] bInvalidateOlderFiles=1` is set in the instance INI.
+///
+/// Without archive invalidation the game may keep serving files packed in the
+/// base BSAs instead of the loose files that USVFS maps into `Data` (translation
+/// strings, `Interface\fontconfig.txt`, scripts, ...). The flag can be missing
+/// or `0` when the INI was seeded from a user profile that never ran a mod
+/// manager, so every launch enforces it while keeping every other setting.
+pub fn ensure_loose_file_overrides(ini_path: &Path) -> AppResult<()> {
+    if !ini_path.is_file() {
+        return Ok(());
+    }
+    let mut lines: Vec<String> = read_text(ini_path)?
+        .lines()
+        .map(|line| line.trim_end_matches('\r').to_string())
+        .collect();
+    let mut section_start = None;
+    for (index, line) in lines.iter().enumerate() {
+        if line.trim().eq_ignore_ascii_case("[Archive]") {
+            section_start = Some(index);
+            break;
+        }
+    }
+    let new_line = "bInvalidateOlderFiles=1".to_string();
+    match section_start {
+        Some(start) => {
+            let mut end = lines.len();
+            for (index, line) in lines.iter().enumerate().skip(start + 1) {
+                let trimmed = line.trim();
+                if trimmed.starts_with('[') && trimmed.ends_with(']') {
+                    end = index;
+                    break;
+                }
+            }
+            let mut key_index = None;
+            for index in (start + 1)..end {
+                if key_matches(&lines[index], "bInvalidateOlderFiles") {
+                    key_index = Some(index);
+                    break;
+                }
+            }
+            if let Some(index) = key_index {
+                lines[index] = new_line;
+            } else {
+                lines.insert(end, new_line);
+            }
+        }
+        None => {
+            if !lines.is_empty() && !lines.last().is_some_and(|line| line.trim().is_empty()) {
+                lines.push(String::new());
+            }
+            lines.push("[Archive]".to_string());
+            lines.push(new_line);
+        }
+    }
+    let mut text = lines.join("\r\n");
+    text.push_str("\r\n");
+    write_text(ini_path, &text)
+}
+
 /// Seeds per-instance Skyrim.ini / SkyrimPrefs.ini from the user's current
 /// configuration (or the base game defaults) and forces the isolated save path.
 pub fn seed_config_files(instance_dir: &Path, base_root: &Path, instance_id: &str) -> AppResult<()> {
@@ -114,6 +173,7 @@ pub fn seed_config_files(instance_dir: &Path, base_root: &Path, instance_id: &st
         write_bytes(&ini_path, content.as_deref().unwrap_or_default())?;
     }
     ensure_save_path(&ini_path, &virtual_save_folder(instance_id))?;
+    ensure_loose_file_overrides(&ini_path)?;
 
     let prefs_path = config_dir.join("SkyrimPrefs.ini");
     if !prefs_path.is_file() {
@@ -164,10 +224,7 @@ pub fn papyrus_logging_enabled(ini_path: &Path) -> bool {
 /// keeping every other setting (including the isolated save path) intact.
 pub fn set_papyrus_logging(ini_path: &Path, enabled: bool) -> AppResult<()> {
     if !ini_path.is_file() {
-        return Err(AppError::msg(crate::i18n::tr(
-            "找不到实例的 Skyrim.ini，请先启动一次游戏或重新打开实例",
-            "The instance Skyrim.ini was not found; launch the game once or reopen the instance first",
-        )));
+        return Err(AppError::msg(crate::tr!("找不到实例的 Skyrim.ini，请先启动一次游戏或重新打开实例")));
     }
     let mut lines: Vec<String> = read_text(ini_path)?
         .lines()
@@ -279,5 +336,49 @@ mod tests {
         let text = read_text(&ini).unwrap();
         assert!(text.contains("[Papyrus]\r\nbEnableLogging=1"));
         assert!(papyrus_logging_enabled(&ini));
+    }
+
+    #[test]
+    fn enables_loose_file_overrides_inside_existing_archive_section() {
+        let dir = tempfile::tempdir().unwrap();
+        let ini = dir.path().join("Skyrim.ini");
+        write_text(
+            &ini,
+            "[General]\r\nsLanguage=ENGLISH\r\n[Archive]\r\nsResourceArchiveList=Skyrim - Interface.bsa\r\nbInvalidateOlderFiles=0\r\n[Audio]\r\nfMusicVolume=0.5\r\n",
+        )
+        .unwrap();
+        ensure_loose_file_overrides(&ini).unwrap();
+        let text = read_text(&ini).unwrap();
+        assert!(text.contains("[Archive]\r\nsResourceArchiveList=Skyrim - Interface.bsa\r\nbInvalidateOlderFiles=1\r\n[Audio]"));
+        assert_eq!(text.matches("bInvalidateOlderFiles").count(), 1);
+        assert!(!text.contains("bInvalidateOlderFiles=0"));
+        assert!(text.contains("fMusicVolume=0.5"));
+    }
+
+    #[test]
+    fn appends_loose_file_override_to_archive_section_and_is_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let ini = dir.path().join("Skyrim.ini");
+        write_text(
+            &ini,
+            "[Archive]\r\nsResourceArchiveList=Skyrim - Interface.bsa\r\n[Audio]\r\nfMusicVolume=0.5\r\n",
+        )
+        .unwrap();
+        ensure_loose_file_overrides(&ini).unwrap();
+        ensure_loose_file_overrides(&ini).unwrap();
+        let text = read_text(&ini).unwrap();
+        assert!(text.contains("sResourceArchiveList=Skyrim - Interface.bsa\r\nbInvalidateOlderFiles=1\r\n[Audio]"));
+        assert_eq!(text.matches("bInvalidateOlderFiles").count(), 1);
+    }
+
+    #[test]
+    fn adds_archive_section_when_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ini = dir.path().join("Skyrim.ini");
+        write_text(&ini, "[General]\r\nsLocalSavePath=Saves\\__HSL_i_test__\\\r\n").unwrap();
+        ensure_loose_file_overrides(&ini).unwrap();
+        let text = read_text(&ini).unwrap();
+        assert!(text.contains("[Archive]\r\nbInvalidateOlderFiles=1"));
+        assert!(text.contains("sLocalSavePath=Saves\\__HSL_i_test__\\"));
     }
 }

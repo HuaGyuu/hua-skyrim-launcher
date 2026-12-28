@@ -25,7 +25,7 @@
   let candidates = $state<BaseInfo[]>([]);
   let choosing = $state<string | null>(null);
 
-  const buttonLabel = $derived(label || t("自动扫描游戏本体", "Scan for game base"));
+  const buttonLabel = $derived(label || t("自动扫描游戏本体"));
 
   async function scan() {
     if (scanning) return;
@@ -34,11 +34,8 @@
     try {
       const found = await api.scanBases();
       if (!found || found.length === 0) {
-        error = t(
-          "未找到可用的游戏本体，请手动指定游戏目录。",
-          "No usable game base was found. Please choose the game folder manually."
-        );
-        toast.error(error, t("扫描完成", "Scan complete"));
+        error = t("未找到可用的游戏本体，请手动指定游戏目录。");
+        toast.error(error, t("扫描完成"));
         return;
       }
       if (found.length === 1) {
@@ -49,7 +46,7 @@
       modalOpen = true;
     } catch (cause) {
       error = errorText(cause);
-      toast.error(error, t("扫描游戏本体失败", "Failed to scan for game bases"));
+      toast.error(error, t("扫描游戏本体失败"));
     } finally {
       scanning = false;
     }
@@ -65,7 +62,7 @@
       }
       onregistered(info);
     } catch (cause) {
-      toast.error(errorText(cause), t("登记游戏本体失败", "Failed to register game base"));
+      toast.error(errorText(cause), t("登记游戏本体失败"));
     } finally {
       choosing = null;
     }
@@ -81,7 +78,7 @@
   >
     {#if scanning}
       <span class="spinner" style="width:14px;height:14px;"></span>
-      {t("正在扫描…", "Scanning…")}
+      {t("正在扫描…")}
     {:else}
       <Icon name="search" size={size === "lg" ? 17 : 14} />
       {buttonLabel}
@@ -94,11 +91,8 @@
 
 <Modal
   open={modalOpen}
-  title={t("选择游戏本体", "Choose game base")}
-  subtitle={t(
-    "找到多个有效的游戏本体，请选择要使用的一份。",
-    "Multiple valid game bases were found. Choose the one to use."
-  )}
+  title={t("选择游戏本体")}
+  subtitle={t("找到多个有效的游戏本体，请选择要使用的一份。")}
   width="560px"
   onClose={() => {
     if (!choosing) modalOpen = false;
@@ -116,23 +110,23 @@
         <span class="scan-base-copy">
           <strong>{base.path}</strong>
           <small>
-            {t(`版本 ${base.gameVersion ?? "未知"}`, `Version ${base.gameVersion ?? "unknown"}`)} · {base.sksePresent
-              ? t("SKSE 已就绪", "SKSE ready")
-              : t("缺少 SKSE", "SKSE missing")} ·
-            {t(`${base.pluginCount} 个插件`, `${base.pluginCount} plugins`)}
+            {t("版本 {0}", [base.gameVersion ?? "未知"])} · {base.sksePresent
+              ? t("SKSE 已就绪")
+              : t("缺少 SKSE")} ·
+            {t("{0} 个插件", [base.pluginCount])}
           </small>
         </span>
         {#if choosing === base.path}
           <span class="spinner" style="width:15px;height:15px;"></span>
         {:else}
-          <span class="scan-choose">{t("使用", "Use")}</span>
+          <span class="scan-choose">{t("使用")}</span>
         {/if}
       </button>
     {/each}
   </div>
   <div class="form-actions" style="margin-top:16px;">
     <button class="btn" onclick={() => (modalOpen = false)} disabled={choosing !== null}>
-      {t("取消", "Cancel")}
+      {t("取消")}
     </button>
   </div>
 </Modal>

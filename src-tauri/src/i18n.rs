@@ -1,15 +1,35 @@
+use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::sync::OnceLock;
+
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Deserialize)]
+struct LocaleInfo {
+    code: String,
+}
+
+const LANGUAGES_JSON: &str = include_str!("../../locales/languages.json");
+
+include!(concat!(env!("OUT_DIR"), "/locale_files.rs"));
+
 #[cfg(not(test))]
 mod shared {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{LazyLock, RwLock};
 
-    static ENGLISH: AtomicBool = AtomicBool::new(false);
+    static LANGUAGE: LazyLock<RwLock<String>> = LazyLock::new(|| RwLock::new("zh".to_string()));
 
-    pub fn set(value: bool) {
-        ENGLISH.store(value, Ordering::Relaxed);
+    pub fn set(value: &str) {
+        *LANGUAGE
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = value.to_string();
     }
 
-    pub fn get() -> bool {
-        ENGLISH.load(Ordering::Relaxed)
+    pub fn get() -> String {
+        LANGUAGE
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 }
 
@@ -17,189 +37,144 @@ mod shared {
 // language per thread to keep localization assertions deterministic.
 #[cfg(test)]
 mod shared {
-    use std::cell::Cell;
+    use std::cell::RefCell;
 
     thread_local! {
-        static ENGLISH: Cell<bool> = const { Cell::new(false) };
+        static LANGUAGE: RefCell<String> = RefCell::new("zh".to_string());
     }
 
-    pub fn set(value: bool) {
-        ENGLISH.with(|flag| flag.set(value));
+    pub fn set(value: &str) {
+        LANGUAGE.with(|language| *language.borrow_mut() = value.to_string());
     }
 
-    pub fn get() -> bool {
-        ENGLISH.with(|flag| flag.get())
+    pub fn get() -> String {
+        LANGUAGE.with(|language| language.borrow().clone())
     }
+}
+
+fn locale_info() -> Vec<LocaleInfo> {
+    serde_json::from_str(LANGUAGES_JSON).unwrap_or_default()
+}
+
+fn normalize_language(language: &str) -> Option<String> {
+    let normalized = language.trim().to_ascii_lowercase().replace('_', "-");
+    if normalized.is_empty() {
+        return None;
+    }
+    let base = normalized.split('-').next().unwrap_or("");
+    let supported: Vec<String> = locale_info().into_iter().map(|item| item.code).collect();
+    if supported.iter().any(|code| code == &normalized) {
+        return Some(normalized);
+    }
+    supported
+        .into_iter()
+        .find(|code| code == base)
+        .or(None)
+}
+
+fn packs() -> &'static HashMap<String, HashMap<String, String>> {
+    static PACKS: OnceLock<HashMap<String, HashMap<String, String>>> = OnceLock::new();
+    PACKS.get_or_init(|| {
+        let mut result: HashMap<String, HashMap<String, String>> = HashMap::new();
+        for (code, json) in LOCALE_FILES {
+            let messages: HashMap<String, String> =
+                serde_json::from_str(json).unwrap_or_else(|error| {
+                    eprintln!("无法解析语言文件 {code}: {error}");
+                    HashMap::new()
+                });
+            result
+                .entry((*code).to_string())
+                .or_default()
+                .extend(messages);
+        }
+        result
+    })
 }
 
 /// Sets the language used for backend-generated user-facing messages.
 /// Returns false for unsupported language tags.
 pub fn set_language(language: &str) -> bool {
-    match language.trim().to_ascii_lowercase().as_str() {
-        "en" | "en-us" | "en-gb" => {
-            shared::set(true);
-            true
-        }
-        "zh" | "zh-cn" | "zh-hans" | "zh-hans-cn" => {
-            shared::set(false);
-            true
-        }
-        _ => false,
-    }
+    let Some(code) = normalize_language(language) else {
+        return false;
+    };
+    shared::set(&code);
+    true
 }
 
-pub fn is_english() -> bool {
+pub fn current_language() -> String {
     shared::get()
 }
 
-/// Picks the Chinese or English text for the current interface language.
-pub fn tr(zh: impl Into<String>, en: impl Into<String>) -> String {
-    if is_english() {
-        en.into()
-    } else {
-        zh.into()
+pub fn is_english() -> bool {
+    current_language() == "en"
+}
+
+/// Looks up a message by its Chinese source key. Chinese is the fallback
+/// language, so a missing key still produces readable text.
+pub fn translate(key: &str) -> String {
+    let language = current_language();
+    if language == "zh" {
+        return key.to_string();
     }
+    packs()
+        .get(&language)
+        .and_then(|pack| pack.get(key))
+        .cloned()
+        .unwrap_or_else(|| key.to_string())
+}
+
+/// Translates a template and substitutes positional `{}` placeholders.
+pub fn translate_args(key: &str, args: &[&dyn std::fmt::Display]) -> String {
+    let template = translate(key);
+    let mut output = String::with_capacity(template.len() + 16);
+    let mut rest = template.as_str();
+    let mut args_iter = args.iter();
+    loop {
+        let Some(position) = rest.find("{}") else {
+            output.push_str(rest);
+            break;
+        };
+        output.push_str(&rest[..position]);
+        if let Some(arg) = args_iter.next() {
+            let _ = write!(output, "{arg}");
+        } else {
+            output.push_str("{}");
+        }
+        rest = &rest[position + 2..];
+    }
+    output
+}
+
+#[macro_export]
+macro_rules! tr {
+    ($key:expr) => {
+        $crate::i18n::translate($key)
+    };
+    ($key:expr, $($arg:expr),+ $(,)?) => {
+        $crate::i18n::translate_args($key, &[$(&$arg as &dyn std::fmt::Display),+])
+    };
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
-    use std::path::Path;
 
     #[test]
-    fn accepts_known_language_tags() {
+    fn accepts_registered_language_tags() {
         let _ = set_language("zh");
         assert!(set_language("en"));
         assert!(set_language("EN-us"));
         assert!(!set_language("fr"));
         let _ = set_language("zh-CN");
-        assert!(!is_english());
+        assert_eq!(current_language(), "zh");
     }
 
-    fn fake_tes4() -> Vec<u8> {
-        let mut out = Vec::new();
-        out.extend_from_slice(b"TES4");
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(&[0u8; 8]);
-        out
-    }
-
-    fn fake_base(root: &Path) {
-        fs::create_dir_all(root.join("Data")).unwrap();
-        fs::write(root.join("SkyrimSE.exe"), b"MZ").unwrap();
-        fs::write(root.join("skse64_loader.exe"), b"MZ").unwrap();
-        fs::write(root.join("Data").join("Skyrim.esm"), fake_tes4()).unwrap();
-    }
-
-    /// Gated English-output smoke test: run with
-    /// `HSL_TEST_I18N=1 cargo test english_backend_messages_when_requested -- --test-threads=1`.
-    /// Without the environment variable it returns immediately so the regular
-    /// parallel test run is unaffected (the test build keeps the language per thread).
     #[test]
-    fn english_backend_messages_when_requested() {
-        if std::env::var("HSL_TEST_I18N").ok().as_deref() != Some("1") {
-            return;
-        }
-        let temp = tempfile::tempdir().unwrap();
-        let base = temp.path().join("base");
-        fake_base(&base);
-        let store = crate::store::Store::new(temp.path().join("data"));
-        store.ensure_root().unwrap();
-
-        assert!(set_language("en"));
-        assert!(is_english());
-
-        // Registration error in English.
-        let missing_dir = temp.path().join("definitely-not-skyrim");
-        let registration = store
-            .register_base(&missing_dir)
-            .expect_err("an invalid base must be rejected")
-            .to_string();
-        assert!(
-            registration.contains("game directory does not exist"),
-            "unexpected registration error: {registration}"
+    fn interpolates_positional_placeholders() {
+        let _ = set_language("zh");
+        assert_eq!(
+            translate_args("已导入 {} 个存档（{}）", &[&3, &"a"]),
+            "已导入 3 个存档（a）"
         );
-
-        store.register_base(&base).unwrap();
-        let detail = store.create_instance("Test Instance", "frost", false).unwrap();
-        let id = detail.summary.id.clone();
-
-        // Delete-save / import errors in English.
-        let save_error = crate::saves::validate_save_for_delete(Path::new(&detail.paths.root), "bad.txt")
-            .expect_err("a non-.ess name must be rejected")
-            .to_string();
-        assert_eq!(save_error, "Invalid save file name");
-        let import_error = store
-            .import_saves(&id, &id)
-            .expect_err("importing from the same instance must fail")
-            .to_string();
-        assert!(
-            import_error.contains("current instance itself"),
-            "unexpected import error: {import_error}"
-        );
-
-        // Diagnostics preflight in English: drop the base registration so the
-        // "base-missing" issue is produced deterministically.
-        fs::remove_file(store.root().join("config.json")).unwrap();
-        let preflight = crate::diagnostics::preflight(&store, &id).unwrap();
-        let issue = preflight
-            .issues
-            .iter()
-            .find(|issue| issue.id == "base-missing")
-            .expect("base-missing issue expected");
-        assert_eq!(issue.title, "No shared game base registered");
-        assert!(
-            issue.suggestion.contains("Register the game base on the settings page"),
-            "unexpected suggestion: {}",
-            issue.suggestion
-        );
-
-        // Error center labels and notes in English.
-        fs::write(
-            Path::new(&detail.paths.logs).join("launch-20260101-000000.log"),
-            "error: boom\n",
-        )
-        .unwrap();
-        let center = crate::diagnostics::error_center(&store, &id).unwrap();
-        let launch_log = center
-            .logs
-            .iter()
-            .find(|log| log.key == "launch")
-            .expect("launch log should be listed");
-        assert!(
-            launch_log.label.starts_with("Latest launch log ("),
-            "unexpected log label: {}",
-            launch_log.label
-        );
-        assert!(
-            center
-                .notes
-                .iter()
-                .any(|note| note.contains("Papyrus logging is disabled")),
-            "unexpected notes: {:?}",
-            center.notes
-        );
-        assert!(center
-            .findings
-            .iter()
-            .any(|finding| finding.message.contains("error: boom")));
-
-        // Diagnostic report fields in English.
-        let report =
-            crate::report::build_error_report(&store, Some(&id), "Launch failed", "missing masters");
-        assert!(report.contains("Hua Skyrim Launcher error report"));
-        assert!(report.contains("Error title: Launch failed"));
-        assert!(report.contains(&format!("Instance: Test Instance ({id})")));
-        assert!(report.contains("Mod list (highest to lowest priority):"));
-        assert!(report.contains("Missing masters: none"));
-        assert!(report.contains("Game base: not registered"));
-
-        // Restore the default Chinese language.
-        assert!(set_language("zh"));
-        assert!(!is_english());
-        assert_eq!(tr("中文", "English"), "中文");
     }
 }

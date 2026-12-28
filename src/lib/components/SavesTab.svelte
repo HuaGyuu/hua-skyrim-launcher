@@ -1,5 +1,11 @@
 <script lang="ts">
-  import type { InstanceDetail, InstanceSummary, SaveEntry } from "../types";
+  import type {
+    BackupEntry,
+    InstanceDetail,
+    InstanceSummary,
+    SaveBackupSettings,
+    SaveEntry
+  } from "../types";
   import { ACCENTS } from "../types";
   import { api, errorText } from "../api";
   import { formatBytes, formatDateTime } from "../format";
@@ -15,35 +21,126 @@
     running: boolean;
   };
   let { detail, instances, onUpdate, running }: Props = $props();
+
+  const DEFAULT_SETTINGS: SaveBackupSettings = {
+    autoEnabled: false,
+    beforeLaunch: true,
+    duringGame: false,
+    onExit: false,
+    intervalMinutes: 30,
+    keepAuto: 12
+  };
+
   let backingUp = $state(false);
   let importOpen = $state(false);
   let importing = $state(false);
   let importSourceId = $state<string | null>(null);
   let importError = $state("");
+
   let deleteTarget = $state<SaveEntry | null>(null);
   let deleting = $state(false);
   let deleteError = $state("");
+
+  let deleteAllOpen = $state(false);
+  let deletingAll = $state(false);
+  let deleteAllError = $state("");
+
+  let renameTarget = $state<BackupEntry | null>(null);
+  let renameDraft = $state("");
+  let renaming = $state(false);
+  let renameError = $state("");
+
+  let restoreTarget = $state<BackupEntry | null>(null);
+  let restoring = $state(false);
+  let restoreError = $state("");
+
+  let backupDeleteTarget = $state<BackupEntry | null>(null);
+  let deletingBackup = $state(false);
+  let backupDeleteError = $state("");
+
+  let settings = $state<SaveBackupSettings>({ ...DEFAULT_SETTINGS });
+  let settingsSaving = $state(false);
+  let settingsInstanceId = "";
+
+  let savesExpanded = $state(false);
+  let saveGridEl = $state<HTMLDivElement | null>(null);
+  let saveGridColumns = $state(4);
+  let savesInstanceId = "";
+
+  $effect(() => {
+    const id = detail.summary.id;
+    if (id !== settingsInstanceId) {
+      settingsInstanceId = id;
+      settings = { ...DEFAULT_SETTINGS, ...detail.saveBackup };
+    }
+  });
+
+  // Collapse back to the first two rows whenever the visible instance changes.
+  $effect(() => {
+    const id = detail.summary.id;
+    if (id !== savesInstanceId) {
+      savesInstanceId = id;
+      savesExpanded = false;
+    }
+  });
+
+  // The grid uses `auto-fill`, so the column count depends on the window width;
+  // observe it to know exactly how many cards make up two full rows.
+  $effect(() => {
+    const el = saveGridEl;
+    if (!el) return;
+    const measure = () => {
+      const columns = getComputedStyle(el)
+        .gridTemplateColumns.split(" ")
+        .filter((track) => track && track !== "none").length;
+      if (columns > 0) saveGridColumns = columns;
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  });
+
+  const collapsedSaveCount = $derived(saveGridColumns * 2);
+  const savesOverflow = $derived(detail.saves.length > collapsedSaveCount);
+  const visibleSaves = $derived(
+    savesExpanded ? detail.saves : detail.saves.slice(0, collapsedSaveCount)
+  );
 
   const otherInstances = $derived(instances.filter((item) => item.id !== detail.summary.id));
   const accentColor = (accent: string) =>
     ACCENTS.find((item) => item.id === accent)?.color ?? "#2f7ff0";
   const deleteHint = $derived(
-    running
-      ? t(
-          "游戏运行中，停止后才能删除存档。",
-          "The game is running. Stop it before deleting saves."
-        )
-      : t("删除这个存档", "Delete this save")
+    running ? t("游戏运行中，停止后才能删除存档。") : t("删除这个存档")
   );
+  const restoreHint = $derived(
+    running ? t("游戏运行中，停止后才能恢复备份。") : t("恢复备份")
+  );
+
+  function clamp(value: number, min: number, max: number): number {
+    if (!Number.isFinite(value)) return min;
+    return Math.min(max, Math.max(min, Math.round(value)));
+  }
+
+  function backupName(backup: BackupEntry): string {
+    if (backup.name) return backup.name;
+    return backup.kind === "auto"
+      ? t("自动备份 {0}", [formatDateTime(backup.createdAt)])
+      : t("手动备份 {0}", [formatDateTime(backup.createdAt)]);
+  }
+
+  function backupKindLabel(backup: BackupEntry): string {
+    return backup.kind === "auto" ? t("自动备份") : t("手动备份");
+  }
 
   async function backup() {
     backingUp = true;
     try {
       const updated = await api.backupSaves(detail.summary.id);
       onUpdate(updated);
-      toast.success(t("已备份当前实例的存档", "Saves in this instance have been backed up"));
+      toast.success(t("已备份当前实例的存档"));
     } catch (error) {
-      toast.error(errorText(error), t("备份失败", "Backup failed"));
+      toast.error(errorText(error), t("备份失败"));
     } finally {
       backingUp = false;
     }
@@ -54,6 +151,25 @@
       await api.openSavesFolder(detail.summary.id);
     } catch (error) {
       toast.error(errorText(error));
+    }
+  }
+
+  async function saveSettings() {
+    if (settingsSaving) return;
+    settingsSaving = true;
+    try {
+      const updated = await api.updateSaveBackupSettings(detail.summary.id, {
+        ...settings,
+        intervalMinutes: clamp(settings.intervalMinutes, 5, 720),
+        keepAuto: clamp(settings.keepAuto, 1, 100)
+      });
+      settings = { ...DEFAULT_SETTINGS, ...updated.saveBackup };
+      onUpdate(updated);
+      toast.success(t("自动备份设置已保存"));
+    } catch (error) {
+      toast.error(errorText(error), t("保存自动备份设置失败"));
+    } finally {
+      settingsSaving = false;
     }
   }
 
@@ -73,29 +189,22 @@
       importOpen = false;
       if (result.imported > 0) {
         toast.success(
-          t(
-            `已导入 ${result.imported} 个存档${result.skipped > 0 ? `，跳过 ${result.skipped} 个同名文件` : ""}`,
-            `Imported ${result.imported} save(s)${result.skipped > 0 ? `, skipped ${result.skipped} file(s) with the same name` : ""}`
-          ),
-          t("导入完成", "Import complete")
+          result.skipped > 0
+            ? t("已导入 {0} 个存档，跳过 {1} 个同名文件", [result.imported, result.skipped])
+            : t("已导入 {0} 个存档", [result.imported]),
+          t("导入完成")
         );
       } else if (result.skipped > 0) {
         toast.info(
-          t(
-            `没有可导入的新存档，已跳过 ${result.skipped} 个同名文件`,
-            `No new saves to import; skipped ${result.skipped} file(s) with the same name`
-          ),
-          t("导入完成", "Import complete")
+          t("没有可导入的新存档，已跳过 {0} 个同名文件", [result.skipped]),
+          t("导入完成")
         );
       } else {
-        toast.info(
-          t("来源实例没有可导入的存档", "The source instance has no saves to import"),
-          t("导入完成", "Import complete")
-        );
+        toast.info(t("来源实例没有可导入的存档"), t("导入完成"));
       }
     } catch (error) {
       importError = errorText(error);
-      toast.error(importError, t("导入存档失败", "Failed to import saves"));
+      toast.error(importError, t("导入存档失败"));
     } finally {
       importing = false;
     }
@@ -120,55 +229,185 @@
     try {
       const updated = await api.deleteSave(detail.summary.id, deleteTarget.fileName);
       onUpdate(updated);
-      toast.success(t("存档已删除", "Save deleted"));
+      toast.success(t("存档已删除"));
       deleteTarget = null;
     } catch (error) {
       deleteError = errorText(error);
-      toast.error(deleteError, t("删除存档失败", "Failed to delete save"));
+      toast.error(deleteError, t("删除存档失败"));
     } finally {
       deleting = false;
+    }
+  }
+
+  function openDeleteAll() {
+    if (running || detail.saves.length === 0) return;
+    deleteAllError = "";
+    deleteAllOpen = true;
+  }
+
+  function closeDeleteAll() {
+    if (deletingAll) return;
+    deleteAllOpen = false;
+    deleteAllError = "";
+  }
+
+  async function confirmDeleteAll() {
+    if (deletingAll || detail.saves.length === 0) return;
+    deletingAll = true;
+    deleteAllError = "";
+    try {
+      const updated = await api.deleteAllSaves(detail.summary.id);
+      onUpdate(updated);
+      deleteAllOpen = false;
+      toast.success(t("全部存档已删除"));
+    } catch (error) {
+      deleteAllError = errorText(error);
+      toast.error(deleteAllError, t("删除全部存档失败"));
+    } finally {
+      deletingAll = false;
+    }
+  }
+
+  function openRename(backup: BackupEntry) {
+    renameTarget = backup;
+    renameDraft = backup.name;
+    renameError = "";
+  }
+
+  function closeRename() {
+    if (renaming) return;
+    renameTarget = null;
+    renameError = "";
+  }
+
+  async function confirmRename() {
+    if (!renameTarget || renaming) return;
+    renaming = true;
+    renameError = "";
+    try {
+      const updated = await api.renameBackup(
+        detail.summary.id,
+        renameTarget.id,
+        renameDraft.trim()
+      );
+      onUpdate(updated);
+      renameTarget = null;
+      toast.success(t("备份已重命名"));
+    } catch (error) {
+      renameError = errorText(error);
+      toast.error(renameError, t("重命名失败"));
+    } finally {
+      renaming = false;
+    }
+  }
+
+  function openRestore(backup: BackupEntry) {
+    if (running) return;
+    restoreTarget = backup;
+    restoreError = "";
+  }
+
+  function closeRestore() {
+    if (restoring) return;
+    restoreTarget = null;
+    restoreError = "";
+  }
+
+  async function confirmRestore() {
+    if (!restoreTarget || restoring) return;
+    restoring = true;
+    restoreError = "";
+    try {
+      const updated = await api.restoreBackup(detail.summary.id, restoreTarget.id);
+      onUpdate(updated);
+      restoreTarget = null;
+      toast.success(t("备份已恢复"));
+    } catch (error) {
+      restoreError = errorText(error);
+      toast.error(restoreError, t("恢复备份失败"));
+    } finally {
+      restoring = false;
+    }
+  }
+
+  function openBackupDelete(backup: BackupEntry) {
+    backupDeleteTarget = backup;
+    backupDeleteError = "";
+  }
+
+  function closeBackupDelete() {
+    if (deletingBackup) return;
+    backupDeleteTarget = null;
+    backupDeleteError = "";
+  }
+
+  async function confirmBackupDelete() {
+    if (!backupDeleteTarget || deletingBackup) return;
+    deletingBackup = true;
+    backupDeleteError = "";
+    try {
+      const updated = await api.deleteBackup(detail.summary.id, backupDeleteTarget.id);
+      onUpdate(updated);
+      backupDeleteTarget = null;
+      toast.success(t("备份已删除"));
+    } catch (error) {
+      backupDeleteError = errorText(error);
+      toast.error(backupDeleteError, t("删除备份失败"));
+    } finally {
+      deletingBackup = false;
     }
   }
 </script>
 
 <div class="mods-toolbar">
   <div class="toolbar-copy">
-    <h3>{t("存档", "Saves")}</h3>
-    <p>{t("存档与 INI 一样按实例隔离；每次启动前会自动备份已有存档。", "Saves are isolated per instance just like INI files; existing saves are backed up automatically before each launch.")}</p>
+    <h3>{t("存档")}</h3>
+    <p>{t("存档与 INI 一样按实例隔离；这里的备份只属于当前实例，可在下方开启自动备份。")}</p>
   </div>
   <div class="toolbar-actions">
     <button class="btn" onclick={openSaves}>
-      <Icon name="folder" size={15} />{t("打开存档目录", "Open saves folder")}
+      <Icon name="folder" size={15} />{t("打开存档目录")}
     </button>
     <button class="btn" onclick={openImport}>
-      <Icon name="copy" size={15} />{t("从其他实例导入", "Import from another instance")}
+      <Icon name="copy" size={15} />{t("从其他实例导入")}
     </button>
     <button class="btn btn-primary" onclick={backup} disabled={backingUp || detail.saves.length === 0}>
       {#if backingUp}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
-      <Icon name="upload" size={15} />{t("立即备份", "Back up now")}
+      <Icon name="upload" size={15} />{t("立即备份")}
+    </button>
+    <button
+      class="btn btn-danger"
+      onclick={openDeleteAll}
+      disabled={running || detail.saves.length === 0}
+      title={running ? t("游戏运行中，停止后才能删除存档。") : t("删除全部存档")}
+    >
+      <Icon name="trash" size={15} />{t("删除全部存档")}
     </button>
   </div>
 </div>
 
+{#if detail.summary.saveMode === "mirror"}
+  <div class="notice-strip warning" style="margin-bottom:14px;">
+    <Icon name="alert" size={16} />
+    <span>{t("这是 Steam 云同步实例：启动前从 Steam 云存档拉取，退出后把新存档写回；在实例中删除存档不会删除云存档，下次启动会重新拉回。")}</span>
+  </div>
+{/if}
+
 {#if detail.saves.length === 0}
   <div class="empty-state">
     <div class="empty-icon"><Icon name="save" size={23} /></div>
-    <h3>{t("这个实例还没有存档", "This instance has no saves yet")}</h3>
+    <h3>{t("这个实例还没有存档")}</h3>
     <p>
-      {detail.summary.steamSaves
-        ? t(
-            "创建时选择了沿用 Steam 云存档，但本机没有找到可复制的 Steam 存档。第一次通过 SKSE 启动并保存游戏后，存档会出现在这里；之后每次启动前我们都会自动备份。",
-            "This instance was created with Steam cloud saves, but no Steam saves were found on this PC. After you launch the game through SKSE and save once, saves will appear here; from then on they are backed up automatically before each launch."
-          )
-        : t(
-            "第一次通过 SKSE 启动并保存游戏后，存档会出现在这里；之后每次启动前我们都会自动备份。",
-            "After you launch the game through SKSE and save once, saves will appear here; from then on they are backed up automatically before each launch."
-          )}
+      {detail.summary.saveMode === "mirror"
+        ? t("已启用 Steam 云同步：启动前会拉取 Steam 云存档，退出后会把新存档写回 Steam 云存档目录。第一次通过 SKSE 启动并保存游戏后，存档会出现在这里。")
+        : detail.summary.steamSaves
+          ? t("创建时选择了沿用 Steam 云存档，但本机没有找到可复制的 Steam 存档。第一次通过 SKSE 启动并保存游戏后，存档会出现在这里；之后可以在下方开启自动备份。")
+          : t("第一次通过 SKSE 启动并保存游戏后，存档会出现在这里；之后可以在下方开启自动备份。")}
     </p>
   </div>
 {:else}
-  <div class="save-grid">
-    {#each detail.saves as save (save.fileName)}
+  <div class="save-grid" bind:this={saveGridEl}>
+    {#each visibleSaves as save (save.fileName)}
       <div class="save-card">
         <div class="save-icon"><Icon name="save" size={17} /></div>
         <div class="save-copy">
@@ -192,32 +431,141 @@
       </div>
     {/each}
   </div>
+  {#if savesOverflow}
+    <div class="save-grid-footer">
+      <button
+        class="btn"
+        onclick={() => (savesExpanded = !savesExpanded)}
+        aria-expanded={savesExpanded}
+      >
+        <Icon name={savesExpanded ? "chevronUp" : "chevronDown"} size={15} />
+        {savesExpanded ? t("收起") : t("展开全部（{0}）", [detail.saves.length])}
+      </button>
+    </div>
+  {/if}
 {/if}
+
+<div class="panel panel-pad backup-settings">
+  <div class="section-title">
+    <h3>{t("自动备份")}</h3>
+    <label class="switch" title={t("自动备份")}>
+      <input
+        type="checkbox"
+        checked={settings.autoEnabled}
+        onchange={(event) => (settings.autoEnabled = (event.currentTarget as HTMLInputElement).checked)}
+      />
+      <span class="switch-track"></span>
+    </label>
+  </div>
+  <p class="modal-copy">{t("按你选择的时机自动备份当前实例的存档；关闭后仍可手动备份。")}</p>
+
+  <div class={`backup-options${settings.autoEnabled ? "" : " disabled"}`}>
+    <div class="backup-option">
+      <label class="backup-check">
+        <input type="checkbox" bind:checked={settings.beforeLaunch} disabled={!settings.autoEnabled} />
+        <span>{t("启动游戏前")}</span>
+      </label>
+    </div>
+    <div class="backup-option">
+      <label class="backup-check">
+        <input type="checkbox" bind:checked={settings.duringGame} disabled={!settings.autoEnabled} />
+        <span>{t("游戏运行中定时备份")}</span>
+      </label>
+      <div class="backup-number">
+        <span class="field-label">{t("间隔（分钟）")}</span>
+        <input
+          class="input backup-input"
+          type="number"
+          min="5"
+          max="720"
+          step="5"
+          bind:value={settings.intervalMinutes}
+          disabled={!settings.autoEnabled || !settings.duringGame}
+        />
+      </div>
+    </div>
+    <div class="backup-option">
+      <label class="backup-check">
+        <input type="checkbox" bind:checked={settings.onExit} disabled={!settings.autoEnabled} />
+        <span>{t("退出游戏后")}</span>
+      </label>
+    </div>
+    <div class="backup-option">
+      <div class="backup-number">
+        <span class="field-label">{t("保留最近的自动备份数量（1–100）")}</span>
+        <input
+          class="input backup-input"
+          type="number"
+          min="1"
+          max="100"
+          step="1"
+          bind:value={settings.keepAuto}
+          disabled={!settings.autoEnabled}
+        />
+      </div>
+    </div>
+  </div>
+
+  <div class="form-actions">
+    <button class="btn btn-primary btn-sm" onclick={saveSettings} disabled={settingsSaving}>
+      {#if settingsSaving}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
+      {t("保存设置")}
+    </button>
+  </div>
+</div>
 
 <div class="panel panel-pad" style="margin-top:16px;">
   <div class="section-title">
-    <h3>{t("备份", "Backups")}</h3>
-    <span class="muted">{t(`${detail.backups.length} 个备份`, `${detail.backups.length} backup(s)`)}</span>
+    <h3>{t("备份")}</h3>
+    <span class="muted">{t("{0} 个备份", [detail.backups.length])}</span>
   </div>
   {#if detail.backups.length === 0}
-    <p class="modal-copy">{t("还没有备份。点“立即备份”或启动一次游戏即可生成。", "No backups yet. Choose “Back up now” or launch the game once to create one.")}</p>
+    <p class="modal-copy">{t("还没有备份。点“立即备份”或开启自动备份即可生成。")}</p>
   {:else}
-    <div class="backup-list">
-      {#each detail.backups.slice(0, 8) as backup (backup.id)}
+    <div class="backup-list backup-scroll">
+      {#each detail.backups as backup (backup.id)}
         <div class="backup-row">
-          <span class="recent-icon" style="width:30px;height:30px;display:grid;place-items:center;border-radius:9px;background:var(--surface-soft);color:var(--muted);">
-            <Icon name="upload" size={14} />
+          <span class="backup-orb">
+            <Icon name={backup.kind === "auto" ? "clock" : "upload"} size={14} />
           </span>
           <div class="backup-copy">
-            <strong>{formatDateTime(backup.createdAt)}</strong>
+            <strong title={backupName(backup)}>{backupName(backup)}</strong>
             <span>
-              {t(
-                `${backup.kind === "auto" ? "自动备份" : "手动备份"} · ${backup.fileCount} 个文件 · ${formatBytes(backup.sizeBytes)}`,
-                `${backup.kind === "auto" ? "Automatic backup" : "Manual backup"} · ${backup.fileCount} files · ${formatBytes(backup.sizeBytes)}`
-              )}
+              {t("{0} · {1} · {2} 个文件 · {3}", [
+                backupKindLabel(backup),
+                formatDateTime(backup.createdAt),
+                backup.fileCount,
+                formatBytes(backup.sizeBytes)
+              ])}
             </span>
           </div>
-          <span class={`tag${backup.kind === "manual" ? " gold" : ""}`}>{backup.kind === "auto" ? "AUTO" : "MANUAL"}</span>
+          <div class="backup-actions">
+            <button
+              class="btn-icon"
+              title={t("重命名备份")}
+              aria-label={t("重命名备份")}
+              onclick={() => openRename(backup)}
+            >
+              <Icon name="edit" size={15} />
+            </button>
+            <button
+              class="btn-icon"
+              title={restoreHint}
+              aria-label={restoreHint}
+              onclick={() => openRestore(backup)}
+              disabled={running}
+            >
+              <Icon name="refresh" size={15} />
+            </button>
+            <button
+              class="btn-icon danger"
+              title={t("删除备份")}
+              aria-label={t("删除备份")}
+              onclick={() => openBackupDelete(backup)}
+            >
+              <Icon name="trash" size={15} />
+            </button>
+          </div>
         </div>
       {/each}
     </div>
@@ -226,8 +574,8 @@
 
 <Modal
   open={importOpen}
-  title={t("从其他实例导入存档", "Import saves from another instance")}
-  subtitle={t("把另一个实例的存档复制到当前实例；同名文件不会覆盖。", "Copy saves from another instance into this one; files with the same name are not overwritten.")}
+  title={t("从其他实例导入存档")}
+  subtitle={t("把另一个实例的存档复制到当前实例；同名文件不会覆盖。")}
   width="540px"
   onClose={() => {
     if (!importing) importOpen = false;
@@ -235,17 +583,17 @@
 >
   <div class="notice-strip" style="margin-bottom:14px;">
     <Icon name="info" size={16} />
-    <span>{t("导入前会自动备份当前实例已有的存档；同名的 .ess 文件会被跳过，不会覆盖。", "Existing saves in this instance are backed up before importing; .ess files with the same name are skipped and never overwritten.")}</span>
+    <span>{t("同名的 .ess 文件会被跳过，不会覆盖；导入前不会自动备份当前存档。")}</span>
   </div>
 
   {#if otherInstances.length === 0}
     <div class="import-empty">
       <div class="import-empty-icon"><Icon name="save" size={22} /></div>
-      <strong>{t("暂无可导入的其他实例", "No other instances to import from")}</strong>
-      <span>{t("先在主页创建另一个实例并产生存档，再回到这里导入。", "Create another instance on the home page and save a game there, then come back here to import.")}</span>
+      <strong>{t("暂无可导入的其他实例")}</strong>
+      <span>{t("先在主页创建另一个实例并产生存档，再回到这里导入。")}</span>
     </div>
   {:else}
-    <div class="import-list" role="radiogroup" aria-label={t("选择来源实例", "Choose a source instance")}>
+    <div class="import-list" role="radiogroup" aria-label={t("选择来源实例")}>
       {#each otherInstances as item (item.id)}
         <button
           type="button"
@@ -261,10 +609,11 @@
           <span class="import-copy">
             <strong>{item.name}</strong>
             <span>
-              {t(
-                `${item.modCount} Mod · ${item.saveCount} 存档 · ${item.steamSaves ? "Steam 存档" : "新存档"}`,
-                `${item.modCount} mods · ${item.saveCount} saves · ${item.steamSaves ? "Steam saves" : "New saves"}`
-              )}
+              {t("{0} Mod · {1} 存档 · {2}", [
+                item.modCount,
+                item.saveCount,
+                item.saveMode === "mirror" ? t("Steam 云同步") : item.steamSaves ? t("Steam 存档") : t("新存档")
+              ])}
             </span>
           </span>
           <span class={`import-radio${importSourceId === item.id ? " on" : ""}`}></span>
@@ -281,11 +630,11 @@
   {/if}
 
   <div class="form-actions" style="margin-top:16px;">
-    <button class="btn" onclick={() => (importOpen = false)} disabled={importing}>{t("取消", "Cancel")}</button>
+    <button class="btn" onclick={() => (importOpen = false)} disabled={importing}>{t("取消")}</button>
     {#if otherInstances.length > 0}
       <button class="btn btn-primary" onclick={confirmImport} disabled={importing || !importSourceId}>
         {#if importing}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
-        {t("导入存档", "Import saves")}
+        {t("导入存档")}
       </button>
     {/if}
   </div>
@@ -293,19 +642,25 @@
 
 <Modal
   open={deleteTarget !== null}
-  title={t("删除存档", "Delete Save")}
+  title={t("删除存档")}
   subtitle={deleteTarget?.fileName ?? ""}
   width="480px"
   onClose={closeDelete}
 >
   <div class="modal-icon-badge danger"><Icon name="trash" size={19} /></div>
   <div class="modal-copy">
-    {t("将删除存档 ", "This will delete the save ")}<strong>{deleteTarget?.fileName ?? ""}</strong>{t("（同时删除同名 .skse 共存档）。", " (and its matching .skse co-save).")}
+    {t("将删除存档 ")}<strong>{deleteTarget?.fileName ?? ""}</strong>{t("（同时删除同名 .skse 共存档）。")}
   </div>
   <ul class="delete-notes">
-    <li>{t("删除前会自动备份当前实例的全部存档，备份会保留在“备份”列表。", "All saves in this instance are backed up automatically before deleting; the backup stays in the “Backups” list.")}</li>
-    <li>{t("删除后该存档会立即从列表中消失。", "The save disappears from the list right after deletion.")}</li>
+    <li>{t("删除不会自动创建备份，请先手动备份需要保留的进度。")}</li>
+    <li>{t("删除后该存档会立即从列表中消失，且无法撤销。")}</li>
   </ul>
+  {#if detail.summary.saveMode === "mirror"}
+    <div class="notice-strip warning" style="margin-top:12px;">
+      <Icon name="alert" size={16} />
+      <span>{t("这是 Steam 云同步实例：此操作只删除本实例的存档，不会删除 Steam 云存档；下次启动会从 Steam 云存档重新拉回。要彻底删除，请在 Steam 云端删除。")}</span>
+    </div>
+  {/if}
   {#if deleteError}
     <div class="notice-strip danger" style="margin-top:12px;">
       <Icon name="alert" size={16} />
@@ -313,10 +668,122 @@
     </div>
   {/if}
   <div class="form-actions" style="margin-top:20px;">
-    <button class="btn" onclick={closeDelete} disabled={deleting}>{t("取消", "Cancel")}</button>
+    <button class="btn" onclick={closeDelete} disabled={deleting}>{t("取消")}</button>
     <button class="btn btn-danger" onclick={confirmDelete} disabled={deleting}>
       {#if deleting}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
-      {t("删除存档", "Delete Save")}
+      {t("删除存档")}
+    </button>
+  </div>
+</Modal>
+
+<Modal
+  open={deleteAllOpen}
+  title={t("删除全部存档")}
+  width="500px"
+  onClose={closeDeleteAll}
+>
+  <div class="modal-icon-badge danger"><Icon name="trash" size={19} /></div>
+  <div class="modal-copy">
+    {t("将删除当前实例的 {0} 个存档（同时删除同名的 .skse 共存档）。", [detail.saves.length])}
+  </div>
+  <ul class="delete-notes">
+    <li>{t("只删除当前存档，不会删除“备份”列表中的任何备份。")}</li>
+    <li>{t("删除后无法撤销。")}</li>
+  </ul>
+  {#if detail.summary.saveMode === "mirror"}
+    <div class="notice-strip warning" style="margin-top:12px;">
+      <Icon name="alert" size={16} />
+      <span>{t("这是 Steam 云同步实例：此操作只删除本实例的存档，不会删除 Steam 云存档；下次启动会从 Steam 云存档重新拉回。要彻底删除，请在 Steam 云端删除。")}</span>
+    </div>
+  {/if}
+  {#if deleteAllError}
+    <div class="notice-strip danger" style="margin-top:12px;">
+      <Icon name="alert" size={16} />
+      <span>{deleteAllError}</span>
+    </div>
+  {/if}
+  <div class="form-actions" style="margin-top:20px;">
+    <button class="btn" onclick={closeDeleteAll} disabled={deletingAll}>{t("取消")}</button>
+    <button class="btn btn-danger" onclick={confirmDeleteAll} disabled={deletingAll}>
+      {#if deletingAll}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
+      {t("删除全部存档")}
+    </button>
+  </div>
+</Modal>
+
+<Modal
+  open={renameTarget !== null}
+  title={t("重命名备份")}
+  subtitle={renameTarget ? backupName(renameTarget) : ""}
+  width="480px"
+  onClose={closeRename}
+>
+  <div class="form-row">
+    <label class="field-label" for="backup-name">{t("备份名称")}</label>
+    <input id="backup-name" class="input" bind:value={renameDraft} maxlength="60" />
+  </div>
+  <p class="modal-copy" style="margin-top:10px;">{t("留空则使用默认名称。")}</p>
+  {#if renameError}
+    <div class="notice-strip danger" style="margin-top:12px;">
+      <Icon name="alert" size={16} />
+      <span>{renameError}</span>
+    </div>
+  {/if}
+  <div class="form-actions" style="margin-top:20px;">
+    <button class="btn" onclick={closeRename} disabled={renaming}>{t("取消")}</button>
+    <button class="btn btn-primary" onclick={confirmRename} disabled={renaming}>
+      {#if renaming}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
+      {t("保存")}
+    </button>
+  </div>
+</Modal>
+
+<Modal
+  open={restoreTarget !== null}
+  title={t("恢复备份")}
+  subtitle={restoreTarget ? backupName(restoreTarget) : ""}
+  width="510px"
+  onClose={closeRestore}
+>
+  <div class="modal-icon-badge danger"><Icon name="refresh" size={19} /></div>
+  <div class="modal-copy">
+    {t("将用该备份替换当前实例的全部存档；当前存档中不在该备份里的内容会被移除，且不可撤销。恢复前不会自动备份当前存档。")}
+  </div>
+  {#if restoreError}
+    <div class="notice-strip danger" style="margin-top:12px;">
+      <Icon name="alert" size={16} />
+      <span>{restoreError}</span>
+    </div>
+  {/if}
+  <div class="form-actions" style="margin-top:20px;">
+    <button class="btn" onclick={closeRestore} disabled={restoring}>{t("取消")}</button>
+    <button class="btn btn-danger" onclick={confirmRestore} disabled={restoring}>
+      {#if restoring}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
+      {t("恢复备份")}
+    </button>
+  </div>
+</Modal>
+
+<Modal
+  open={backupDeleteTarget !== null}
+  title={t("删除备份")}
+  subtitle={backupDeleteTarget ? backupName(backupDeleteTarget) : ""}
+  width="470px"
+  onClose={closeBackupDelete}
+>
+  <div class="modal-icon-badge danger"><Icon name="trash" size={19} /></div>
+  <div class="modal-copy">{t("只删除这个备份文件，不会影响当前存档，也无法撤销。")}</div>
+  {#if backupDeleteError}
+    <div class="notice-strip danger" style="margin-top:12px;">
+      <Icon name="alert" size={16} />
+      <span>{backupDeleteError}</span>
+    </div>
+  {/if}
+  <div class="form-actions" style="margin-top:20px;">
+    <button class="btn" onclick={closeBackupDelete} disabled={deletingBackup}>{t("取消")}</button>
+    <button class="btn btn-danger" onclick={confirmBackupDelete} disabled={deletingBackup}>
+      {#if deletingBackup}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
+      {t("确认删除")}
     </button>
   </div>
 </Modal>
@@ -334,6 +801,106 @@
 
   .save-delete:disabled {
     opacity: 0.4;
+    cursor: not-allowed;
+  }
+
+  .backup-settings {
+    margin-top: 16px;
+  }
+
+  .backup-options {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 12px 0 14px;
+    transition: opacity 0.18s ease;
+  }
+
+  .backup-options.disabled {
+    opacity: 0.55;
+  }
+
+  .backup-option {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 11px;
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    background: var(--surface-soft);
+  }
+
+  .backup-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text);
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+
+  .backup-check input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
+    accent-color: var(--gold);
+    cursor: pointer;
+  }
+
+  .backup-number {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .backup-number .field-label {
+    margin-bottom: 0;
+    white-space: nowrap;
+  }
+
+  .backup-input {
+    width: 92px;
+  }
+
+  .backup-scroll {
+    max-height: 320px;
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+
+  .backup-orb {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    flex: 0 0 auto;
+    border-radius: 9px;
+    background: var(--surface-soft);
+    color: var(--muted);
+  }
+
+  .backup-actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .backup-actions .btn-icon {
+    color: var(--muted-2);
+  }
+
+  .backup-actions .btn-icon:hover:not(:disabled) {
+    color: var(--text);
+  }
+
+  .backup-actions .btn-icon.danger:hover:not(:disabled) {
+    color: var(--danger);
+  }
+
+  .backup-actions .btn-icon:disabled {
+    opacity: 0.35;
     cursor: not-allowed;
   }
 

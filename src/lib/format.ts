@@ -1,12 +1,13 @@
-import { i18n, intlLocale } from "./i18n.svelte";
+import { intlLocale, t } from "./i18n.svelte";
 
 let cachedLocale = "";
 let dateTimeFormatter: Intl.DateTimeFormat | null = null;
 let shortDateFormatter: Intl.DateTimeFormat | null = null;
+let relativeFormatter: Intl.RelativeTimeFormat | null = null;
 
 function formatters() {
   const locale = intlLocale();
-  if (locale !== cachedLocale || !dateTimeFormatter || !shortDateFormatter) {
+  if (locale !== cachedLocale || !dateTimeFormatter || !shortDateFormatter || !relativeFormatter) {
     cachedLocale = locale;
     dateTimeFormatter = new Intl.DateTimeFormat(locale, {
       year: "numeric",
@@ -16,12 +17,30 @@ function formatters() {
       minute: "2-digit"
     });
     shortDateFormatter = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric" });
+    relativeFormatter = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
   }
-  return { dateTime: dateTimeFormatter, shortDate: shortDateFormatter };
+  return {
+    dateTime: dateTimeFormatter,
+    shortDate: shortDateFormatter,
+    relative: relativeFormatter
+  };
 }
 
-function isZh(): boolean {
-  return i18n.locale === "zh";
+const unitFormatters = new Map<string, Intl.NumberFormat>();
+
+function unitNumber(value: number, unit: "minute" | "hour" | "day"): string {
+  const locale = intlLocale();
+  const key = `${locale}:${unit}`;
+  let formatter = unitFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, {
+      style: "unit",
+      unit,
+      unitDisplay: "long"
+    });
+    unitFormatters.set(key, formatter);
+  }
+  return formatter.format(value);
 }
 
 export function formatBytes(bytes: number): string {
@@ -33,27 +52,18 @@ export function formatBytes(bytes: number): string {
 }
 
 export function formatDateTime(ms: number | null | undefined): string {
-  if (!ms) return isZh() ? "尚未" : "Not yet";
+  if (!ms) return t("尚未");
   return formatters().dateTime.format(new Date(ms));
 }
 
 export function relativeTime(ms: number | null | undefined): string {
-  if (!ms) return isZh() ? "还没玩过" : "Never played";
+  if (!ms) return t("还没玩过");
   const diff = Date.now() - ms;
-  if (diff < 60_000) return isZh() ? "刚刚" : "Just now";
-  if (diff < 3_600_000) {
-    const minutes = Math.floor(diff / 60_000);
-    return isZh() ? `${minutes} 分钟前` : `${minutes} min ago`;
-  }
-  if (diff < 86_400_000) {
-    const hours = Math.floor(diff / 3_600_000);
-    return isZh() ? `${hours} 小时前` : `${hours} hr ago`;
-  }
-  if (diff < 172_800_000) return isZh() ? "昨天" : "Yesterday";
-  if (diff < 7 * 86_400_000) {
-    const days = Math.floor(diff / 86_400_000);
-    return isZh() ? `${days} 天前` : `${days} days ago`;
-  }
+  const relative = formatters().relative;
+  if (diff < 60_000) return relative.format(0, "second");
+  if (diff < 3_600_000) return relative.format(-Math.floor(diff / 60_000), "minute");
+  if (diff < 86_400_000) return relative.format(-Math.floor(diff / 3_600_000), "hour");
+  if (diff < 7 * 86_400_000) return relative.format(-Math.floor(diff / 86_400_000), "day");
   return formatters().shortDate.format(new Date(ms));
 }
 
@@ -72,28 +82,21 @@ export function pluralCount(count: number, unit: string): string {
   return `${count} ${unit}`;
 }
 
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`;
-}
-
 export function formatDuration(ms: number): string {
-  const zh = isZh();
-  if (!Number.isFinite(ms) || ms <= 0) return zh ? "0 分钟" : "0 minutes";
-  if (ms < 60_000) return zh ? "不到 1 分钟" : "Less than a minute";
+  if (!Number.isFinite(ms) || ms <= 0) return unitNumber(0, "minute");
+  if (ms < 60_000) return t("不到 1 分钟");
   const totalMinutes = Math.floor(ms / 60_000);
-  if (totalMinutes < 60) return zh ? `${totalMinutes} 分钟` : plural(totalMinutes, "minute", "minutes");
+  if (totalMinutes < 60) return unitNumber(totalMinutes, "minute");
   const totalHours = Math.floor(totalMinutes / 60);
   if (totalHours < 24) {
     const minutes = totalMinutes % 60;
-    if (zh) return minutes > 0 ? `${totalHours} 小时 ${minutes} 分钟` : `${totalHours} 小时`;
-    const hours = plural(totalHours, "hour", "hours");
-    return minutes > 0 ? `${hours} ${plural(minutes, "minute", "minutes")}` : hours;
+    const hours = unitNumber(totalHours, "hour");
+    return minutes > 0 ? `${hours} ${unitNumber(minutes, "minute")}` : hours;
   }
   const days = Math.floor(totalHours / 24);
   const hours = totalHours % 24;
-  if (zh) return hours > 0 ? `${days} 天 ${hours} 小时` : `${days} 天`;
-  const dayText = plural(days, "day", "days");
-  return hours > 0 ? `${dayText} ${plural(hours, "hour", "hours")}` : dayText;
+  const dayText = unitNumber(days, "day");
+  return hours > 0 ? `${dayText} ${unitNumber(hours, "hour")}` : dayText;
 }
 
 export function formatDurationShort(ms: number): string {

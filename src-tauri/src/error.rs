@@ -1,6 +1,5 @@
 use std::fmt::{self, Display};
 
-use crate::i18n::tr;
 
 /// Unified application error. Display text is resolved at runtime so that IO
 /// and JSON failures follow the language selected in the launcher settings.
@@ -14,14 +13,8 @@ pub enum AppError {
 impl Display for AppError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io(error) => f.write_str(&tr(
-                format!("文件读写失败：{error}"),
-                format!("File read/write failed: {error}"),
-            )),
-            Self::Json(error) => f.write_str(&tr(
-                format!("数据解析失败：{error}"),
-                format!("Data parsing failed: {error}"),
-            )),
+            Self::Io(error) => f.write_str(&crate::tr!("文件读写失败：{}", error)),
+            Self::Json(error) => f.write_str(&crate::tr!("数据解析失败：{}", error)),
             Self::Message(message) => f.write_str(message),
         }
     }
@@ -67,7 +60,7 @@ impl<T, E: Display> ResultExt<T> for Result<T, E> {
             AppError::msg(format!(
                 "{}{}{}",
                 context(),
-                tr("：", ": "),
+                crate::tr!("："),
                 error
             ))
         })

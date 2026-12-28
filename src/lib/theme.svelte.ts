@@ -14,27 +14,27 @@ export const THEME_ACCENTS: { id: ThemeAccent; color: string }[] = [
 ];
 
 export function themeModeLabel(id: string): string {
-  return id === "light" ? t("晴空", "Clear Sky") : t("夜幕", "Nightfall");
+  return id === "light" ? t("晴空") : t("夜幕");
 }
 
 export function themeModeHint(id: string): string {
   return id === "light"
-    ? t("白色主调，清爽明亮", "Bright and clean on a white base")
-    : t("深色主调，适合夜间", "Dark base that is easy on the eyes at night");
+    ? t("白色主调，清爽明亮")
+    : t("深色主调，适合夜间");
 }
 
 export function themeAccentLabel(id: string): string {
   switch (id) {
     case "blue":
-      return t("天际蓝", "Sky Blue");
+      return t("天际蓝");
     case "teal":
-      return t("极光青", "Aurora Teal");
+      return t("极光青");
     case "violet":
-      return t("暮色紫", "Dusk Violet");
+      return t("暮色紫");
     case "gold":
-      return t("龙裔金", "Dragonborn Gold");
+      return t("龙裔金");
     case "rose":
-      return t("雪蔷薇", "Snow Rose");
+      return t("雪蔷薇");
     default:
       return id;
   }

@@ -68,6 +68,55 @@ impl ModEntry {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn default_interval() -> u32 {
+    30
+}
+
+fn default_keep() -> u32 {
+    12
+}
+
+fn default_save_mode() -> String {
+    "new".to_string()
+}
+
+/// Save backup policy of one instance. Automatic backups are off by default;
+/// once enabled the pre-launch snapshot is the default trigger and the rest are
+/// opt-in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveBackupSettings {
+    #[serde(default)]
+    pub auto_enabled: bool,
+    #[serde(default = "default_true")]
+    pub before_launch: bool,
+    #[serde(default)]
+    pub during_game: bool,
+    #[serde(default)]
+    pub on_exit: bool,
+    #[serde(default = "default_interval")]
+    pub interval_minutes: u32,
+    #[serde(default = "default_keep")]
+    pub keep_auto: u32,
+}
+
+impl Default for SaveBackupSettings {
+    fn default() -> Self {
+        Self {
+            auto_enabled: false,
+            before_launch: true,
+            during_game: false,
+            on_exit: false,
+            interval_minutes: default_interval(),
+            keep_auto: default_keep(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceMeta {
@@ -79,13 +128,43 @@ pub struct InstanceMeta {
     pub last_played_at: Option<i64>,
     /// True when this instance was created from the saves that Steam Cloud
     /// keeps in Documents\My Games\Skyrim Special Edition\Saves.
+    /// Kept for older instance.json files; `save_mode` is authoritative.
     #[serde(default)]
     pub steam_saves: bool,
+    /// Where this instance takes its saves from:
+    /// - `new`: start empty.
+    /// - `copy`: copy the Steam Cloud saves once, at creation.
+    /// - `mirror`: keep the instance saves and the Steam Cloud save folder in
+    ///   sync on every launch and exit, so Steam Cloud uploads the new saves.
+    #[serde(default = "default_save_mode")]
+    pub save_mode: String,
     #[serde(default)]
     pub mods: Vec<ModEntry>,
     /// Total time (milliseconds) the game ran while launched from this instance.
     #[serde(default)]
     pub play_time_ms: u64,
+    /// Save backup policy; older instance.json files fall back to the defaults.
+    #[serde(default)]
+    pub save_backup: SaveBackupSettings,
+}
+
+impl InstanceMeta {
+    /// Resolves the save mode, upgrading instances created before the mode was
+    /// stored explicitly.
+    pub fn effective_save_mode(&self) -> String {
+        if self.save_mode == "copy" || self.save_mode == "mirror" || self.save_mode == "new" {
+            // An explicit "new" is only trustworthy when the legacy flag agrees
+            // with it, so old instances created with Steam saves keep working.
+            if self.save_mode != "new" || !self.steam_saves {
+                return self.save_mode.clone();
+            }
+        }
+        if self.steam_saves {
+            "copy".to_string()
+        } else {
+            "new".to_string()
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -123,6 +202,9 @@ pub struct SaveEntry {
 #[serde(rename_all = "camelCase")]
 pub struct BackupEntry {
     pub id: String,
+    /// User facing label; empty means the frontend shows its default name.
+    #[serde(default)]
+    pub name: String,
     pub created_at: i64,
     pub kind: String,
     pub file_count: usize,
@@ -159,6 +241,9 @@ pub struct InstanceSummary {
     pub enabled_mod_count: usize,
     pub save_count: usize,
     pub steam_saves: bool,
+    /// One of: new, copy, mirror.
+    #[serde(default)]
+    pub save_mode: String,
     pub active_plugin_count: usize,
     pub missing_master_count: usize,
     #[serde(default)]
@@ -172,6 +257,15 @@ pub struct InstanceDetail {
     pub mods: Vec<ModEntry>,
     pub saves: Vec<SaveEntry>,
     pub backups: Vec<BackupEntry>,
+    pub save_backup: SaveBackupSettings,
+    /// Where the SKSE runtime used for this instance comes from: "instance"
+    /// when an enabled Mod supplies `skse64_loader.exe`, "base" when the game
+    /// root does, and empty when neither has it.
+    #[serde(default)]
+    pub skse_source: String,
+    /// Name of the Mod that supplies SKSE, when `skse_source` is "instance".
+    #[serde(default)]
+    pub skse_mod_name: Option<String>,
     pub active_plugins: Vec<String>,
     pub missing_masters: Vec<MissingMaster>,
     pub paths: InstancePaths,
@@ -225,7 +319,76 @@ pub struct ArchivePreview {
     pub groups: Vec<ArchiveGroup>,
     pub fomod_present: bool,
     pub fomod_requires_choice: bool,
+    /// Parsed FOMOD wizard, when the archive ships a readable ModuleConfig.xml.
+    #[serde(default)]
+    pub fomod: Option<FomodConfig>,
     pub warnings: Vec<String>,
+}
+
+/// One `<file>` / `<folder>` mapping inside a FOMOD plugin entry.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FomodFileMapping {
+    pub source: String,
+    /// Destination relative to the game `Data` folder; empty means Data root.
+    pub destination: String,
+    pub is_folder: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FomodPlugin {
+    /// Stable identifier (`s0g1p2`) the import wizard sends back.
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub image: Option<String>,
+    #[serde(default)]
+    pub files: Vec<FomodFileMapping>,
+    /// True for `Required` / `Recommended` entries, which start selected.
+    #[serde(default)]
+    pub selected: bool,
+    /// True when the entry cannot be deselected.
+    #[serde(default)]
+    pub locked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FomodGroup {
+    pub name: String,
+    /// SelectAll, SelectAny, SelectExactlyOne or SelectAtMostOne.
+    pub kind: String,
+    pub plugins: Vec<FomodPlugin>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FomodStep {
+    pub name: String,
+    pub groups: Vec<FomodGroup>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FomodConfig {
+    pub module_name: String,
+    pub steps: Vec<FomodStep>,
+}
+
+/// Payload of the `mod-install-progress` event emitted while a Mod archive is
+/// being unpacked.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModInstallProgress {
+    pub archive_path: String,
+    pub done_bytes: u64,
+    pub total_bytes: u64,
+    pub done_files: usize,
+    pub total_files: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

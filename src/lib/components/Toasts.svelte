@@ -25,7 +25,7 @@
       <button
         class="toast-close"
         onclick={() => toast.dismiss(item.id)}
-        aria-label={t("关闭提示", "Dismiss notification")}
+        aria-label={t("关闭提示")}
       >
         <Icon name="x" size={14} />
       </button>

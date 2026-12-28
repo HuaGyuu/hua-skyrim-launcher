@@ -1,28 +1,56 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::archive::{install_archive, install_archive_with};
+use crate::archive::{install_archive, install_archive_fomod, install_archive_with_progress};
 use crate::base::{read_global_active_plugins, validate_base};
 use crate::error::{AppError, AppResult, ResultExt};
 use crate::inifile::seed_config_files;
 use crate::launch::{latest_log_info, read_latest_log};
 use crate::model::{
     ArchiveGroupChoice, BaseInfo, Config, Dashboard, InstanceDetail, InstanceMeta, InstancePaths,
-    InstanceSummary, ModEntry, RepairResult, SaveImportResult,
+    InstanceSummary, ModEntry, RepairResult, SaveBackupSettings, SaveImportResult,
 };
 use crate::plugins::compute_load_order;
 use crate::saves::{
-    backup_saves, count_saves, delete_save, import_saves_between, import_steam_cloud_saves,
-    list_backups, list_saves, validate_save_for_delete,
+    backup_saves, count_saves, delete_all_saves, delete_backup, delete_save, import_saves_between,
+    import_steam_cloud_saves, list_backups, list_saves, rename_backup, restore_backup,
+    validate_save_for_delete,
 };
 use crate::util::{
     copy_dir_all, new_id, now_ms, read_json, sanitize_accent, sanitize_name, validate_instance_id,
     validate_mod_id, write_json,
 };
 
+/// Resolves the SKSE runtime of one instance. A Mod that ships
+/// `root\skse64_loader.exe` (MO2-style root Mod, e.g. an integration pack) wins
+/// over the shared game root, so an instance can pin its own SKSE build without
+/// touching the base.
+pub(crate) fn skse_from_mods(meta: &InstanceMeta, dir: &Path) -> Option<(String, PathBuf)> {
+    // `meta.mods` is stored lowest priority first; iterate backwards so the Mod
+    // at the top of the visible list (highest priority) wins.
+    meta.mods
+        .iter()
+        .rev()
+        .filter(|entry| entry.enabled)
+        .find_map(|entry| {
+            let loader = dir
+                .join("mods")
+                .join(&entry.id)
+                .join("root")
+                .join("skse64_loader.exe");
+            loader.is_file().then(|| (entry.name.clone(), loader))
+        })
+}
+
 #[derive(Debug, Clone)]
 pub struct Store {
     root: PathBuf,
+}
+
+/// Automatic backups honour the per-instance retention setting, bounded so a
+/// broken instance.json cannot keep hundreds of copies.
+fn keep_auto_count(settings: &SaveBackupSettings) -> usize {
+    settings.keep_auto.clamp(1, 100) as usize
 }
 
 impl Store {
@@ -40,10 +68,7 @@ impl Store {
 
     pub fn ensure_root(&self) -> AppResult<()> {
         fs::create_dir_all(self.instances_dir()).with_context(|| {
-            crate::i18n::tr(
-                format!("无法创建数据目录 {}", self.root.display()),
-                format!("Failed to create the data directory {}", self.root.display()),
-            )
+            crate::tr!("无法创建数据目录 {}", self.root.display())
         })
     }
 
@@ -76,17 +101,11 @@ impl Store {
         let dir = self.instance_dir(id)?;
         let meta_path = dir.join("instance.json");
         if !meta_path.is_file() {
-            return Err(AppError::msg(crate::i18n::tr(
-                "实例不存在，或已被删除",
-                "The instance does not exist or was deleted",
-            )));
+            return Err(AppError::msg(crate::tr!("实例不存在，或已被删除")));
         }
         let meta: InstanceMeta = read_json(&meta_path)?;
         if meta.id != id {
-            return Err(AppError::msg(crate::i18n::tr(
-                "实例数据与目录不匹配，已停止操作",
-                "The instance data does not match its directory; the operation was aborted",
-            )));
+            return Err(AppError::msg(crate::tr!("实例数据与目录不匹配，已停止操作")));
         }
         Ok(meta)
     }
@@ -109,10 +128,7 @@ impl Store {
         ] {
             fs::create_dir_all(dir.join(sub))
                 .with_context(|| {
-                    crate::i18n::tr(
-                        format!("无法创建实例目录 {}", dir.join(sub).display()),
-                        format!("Failed to create the instance directory {}", dir.join(sub).display()),
-                    )
+                    crate::tr!("无法创建实例目录 {}", dir.join(sub).display())
                 })?;
         }
         Ok(())
@@ -128,12 +144,9 @@ impl Store {
         let info = validate_base(input);
         if !info.valid {
             let message = if info.errors.is_empty() {
-                crate::i18n::tr(
-                    "这不是有效的《天际特别版》游戏目录",
-                    "This is not a valid Skyrim Special Edition directory",
-                )
+                crate::tr!("这不是有效的《天际特别版》游戏目录")
             } else {
-                info.errors.join(crate::i18n::tr("；", "; ").as_str())
+                info.errors.join(crate::tr!("；").as_str())
             };
             return Err(AppError::msg(message));
         }
@@ -192,6 +205,7 @@ impl Store {
             enabled_mod_count: meta.mods.iter().filter(|m| m.enabled).count(),
             save_count: count_saves(dir),
             steam_saves: meta.steam_saves,
+            save_mode: meta.effective_save_mode(),
             active_plugin_count: load.order.len(),
             missing_master_count: load.missing_masters.len(),
             play_time_ms: meta.play_time_ms,
@@ -249,17 +263,29 @@ impl Store {
             enabled_mod_count: meta.mods.iter().filter(|m| m.enabled).count(),
             save_count: saves.len(),
             steam_saves: meta.steam_saves,
+            save_mode: meta.effective_save_mode(),
             active_plugin_count: load.order.len(),
             missing_master_count: load.missing_masters.len(),
             play_time_ms: meta.play_time_ms,
         };
         let mut mods = meta.mods.clone();
         mods.reverse();
+        // An instance that ships its own SKSE wins over the shared game root.
+        let skse_mod = skse_from_mods(&meta, &dir);
+        let base_has_skse = base.as_ref().map(|info| info.skse_present).unwrap_or(false);
+        let (skse_source, skse_mod_name) = match (&skse_mod, base_has_skse) {
+            (Some((name, _)), _) => ("instance".to_string(), Some(name.clone())),
+            (None, true) => ("base".to_string(), None),
+            (None, false) => (String::new(), None),
+        };
         Ok(InstanceDetail {
             summary,
             mods,
             saves,
             backups,
+            save_backup: meta.save_backup.clone(),
+            skse_source,
+            skse_mod_name,
             active_plugins: load.order,
             missing_masters: load.missing_masters,
             paths: self.paths_for(&dir),
@@ -272,34 +298,42 @@ impl Store {
         &self,
         name: &str,
         accent: &str,
-        steam_saves: bool,
+        save_mode: &str,
     ) -> AppResult<InstanceDetail> {
         let name = sanitize_name(name)?;
         let accent = sanitize_accent(accent)?;
+        let save_mode = match save_mode.trim() {
+            "" | "new" => "new",
+            "copy" => "copy",
+            "mirror" => "mirror",
+            other => {
+                return Err(AppError::msg(crate::tr!("未知的存档来源：{}", other)));
+            }
+        };
         let base = self
             .base_info()
             .filter(|b| b.valid)
             .ok_or_else(|| {
-                AppError::msg(crate::i18n::tr(
-                    "请先登记有效的游戏本体，再创建实例",
-                    "Register a valid shared game base before creating an instance",
-                ))
+                AppError::msg(crate::tr!("请先登记有效的游戏本体，再创建实例"))
             })?;
         let id = new_id("i");
         let dir = self.instance_dir(&id)?;
         if dir.exists() {
-            return Err(AppError::msg(crate::i18n::tr(
-                "生成的实例标识发生冲突，请重试",
-                "Generated instance id collided; please try again",
-            )));
+            return Err(AppError::msg(crate::tr!("生成的实例标识发生冲突，请重试")));
         }
         self.create_instance_dirs(&dir)?;
-        if steam_saves {
+        // `copy` and `mirror` both start from the saves Steam Cloud already has.
+        // `mirror` keeps syncing on every launch and exit afterwards.
+        if save_mode != "new" {
             if let Err(error) = import_steam_cloud_saves(&dir) {
-                // Do not leave a half-created instance behind when the user
-                // asked for Steam saves but none could be imported.
-                let _ = fs::remove_dir_all(&dir);
-                return Err(error);
+                if save_mode == "copy" {
+                    // Do not leave a half-created instance behind when the user
+                    // asked for a one-time copy but none could be imported.
+                    let _ = fs::remove_dir_all(&dir);
+                    return Err(error);
+                }
+                // A mirror instance may legitimately start with no cloud save
+                // yet: it stays empty and the first in-game save is uploaded.
             }
         }
         seed_config_files(&dir, Path::new(&base.path), &id)?;
@@ -309,9 +343,11 @@ impl Store {
             accent,
             created_at: now_ms(),
             last_played_at: None,
-            steam_saves,
+            steam_saves: save_mode != "new",
+            save_mode: save_mode.to_string(),
             mods: Vec::new(),
             play_time_ms: 0,
+            save_backup: SaveBackupSettings::default(),
         };
         self.save_meta(&meta)?;
         self.instance_detail(&id)
@@ -329,7 +365,7 @@ impl Store {
                 copy_dir_all(&from, &target_dir.join(sub))?;
             }
         }
-        let suffix = crate::i18n::tr(" 副本", " copy");
+        let suffix = crate::tr!(" 副本");
         let max_base_chars = 48usize.saturating_sub(suffix.chars().count());
         let mut base_name: String = source.name.chars().take(max_base_chars).collect();
         base_name.push_str(&suffix);
@@ -340,8 +376,10 @@ impl Store {
             created_at: now_ms(),
             last_played_at: None,
             steam_saves: source.steam_saves,
+            save_mode: source.effective_save_mode(),
             mods: source.mods.clone(),
             play_time_ms: 0,
+            save_backup: source.save_backup.clone(),
         };
         self.save_meta(&meta)?;
         self.instance_detail(&new_id)
@@ -350,16 +388,10 @@ impl Store {
     pub fn delete_instance(&self, id: &str) -> AppResult<()> {
         let dir = self.instance_dir(id)?;
         if !dir.is_dir() {
-            return Err(AppError::msg(crate::i18n::tr(
-                "实例不存在，或已被删除",
-                "The instance does not exist or was deleted",
-            )));
+            return Err(AppError::msg(crate::tr!("实例不存在，或已被删除")));
         }
         fs::remove_dir_all(&dir).with_context(|| {
-            crate::i18n::tr(
-                format!("无法删除实例目录 {}", dir.display()),
-                format!("Failed to delete the instance directory {}", dir.display()),
-            )
+            crate::tr!("无法删除实例目录 {}", dir.display())
         })
     }
 
@@ -391,13 +423,33 @@ impl Store {
         id: &str,
         archive_path: &Path,
         choices: &[ArchiveGroupChoice],
+        progress: Option<&dyn Fn(u64, u64, usize, usize)>,
     ) -> AppResult<InstanceDetail> {
         let dir = self.instance_dir(id)?;
-        let entry = install_archive_with(
+        let entry = install_archive_with_progress(
             archive_path,
             &dir.join("mods"),
             &dir.join("config"),
             choices,
+            progress,
+        )?;
+        self.save_installed_mod(id, entry)
+    }
+
+    pub fn install_mod_fomod(
+        &self,
+        id: &str,
+        archive_path: &Path,
+        selected: &[String],
+        progress: Option<&dyn Fn(u64, u64, usize, usize)>,
+    ) -> AppResult<InstanceDetail> {
+        let dir = self.instance_dir(id)?;
+        let entry = install_archive_fomod(
+            archive_path,
+            &dir.join("mods"),
+            &dir.join("config"),
+            selected,
+            progress,
         )?;
         self.save_installed_mod(id, entry)
     }
@@ -423,10 +475,7 @@ impl Store {
             .iter_mut()
             .find(|m| m.id == mod_id)
             .ok_or_else(|| {
-                AppError::msg(crate::i18n::tr(
-                    "找不到这个 Mod",
-                    "This mod could not be found",
-                ))
+                AppError::msg(crate::tr!("找不到这个 Mod"))
             })?;
         entry.enabled = enabled;
         self.save_meta(&meta)?;
@@ -436,17 +485,11 @@ impl Store {
     pub fn move_mod(&self, id: &str, mod_id: &str, direction: i32) -> AppResult<InstanceDetail> {
         validate_mod_id(mod_id)?;
         if direction != 1 && direction != -1 {
-            return Err(AppError::msg(crate::i18n::tr(
-                "无效的排序方向",
-                "Invalid sort direction",
-            )));
+            return Err(AppError::msg(crate::tr!("无效的排序方向")));
         }
         let mut meta = self.load_meta(id)?;
         let Some(index) = meta.mods.iter().position(|m| m.id == mod_id) else {
-            return Err(AppError::msg(crate::i18n::tr(
-                "找不到这个 Mod",
-                "This mod could not be found",
-            )));
+            return Err(AppError::msg(crate::tr!("找不到这个 Mod")));
         };
         let target = index as i64 + direction as i64;
         if target >= 0 && (target as usize) < meta.mods.len() {
@@ -456,23 +499,37 @@ impl Store {
         self.instance_detail(id)
     }
 
+    /// Applies a full manual ordering. `ordered_ids` arrives in display order
+    /// (highest priority first) and is reversed into the stored
+    /// lowest-to-highest layout.
+    pub fn reorder_mods(&self, id: &str, ordered_ids: Vec<String>) -> AppResult<InstanceDetail> {
+        let mut meta = self.load_meta(id)?;
+        if ordered_ids.len() != meta.mods.len() {
+            return Err(AppError::msg(crate::tr!("Mod 顺序与当前实例不一致，请刷新后重试")));
+        }
+        let mut reordered: Vec<ModEntry> = Vec::with_capacity(meta.mods.len());
+        for mod_id in ordered_ids.iter().rev() {
+            let Some(index) = meta.mods.iter().position(|m| &m.id == mod_id) else {
+                return Err(AppError::msg(crate::tr!("Mod 顺序与当前实例不一致，请刷新后重试")));
+            };
+            reordered.push(meta.mods.remove(index));
+        }
+        meta.mods = reordered;
+        self.save_meta(&meta)?;
+        self.instance_detail(id)
+    }
+
     pub fn remove_mod(&self, id: &str, mod_id: &str) -> AppResult<InstanceDetail> {
         validate_mod_id(mod_id)?;
         let mut meta = self.load_meta(id)?;
         let Some(index) = meta.mods.iter().position(|m| m.id == mod_id) else {
-            return Err(AppError::msg(crate::i18n::tr(
-                "找不到这个 Mod",
-                "This mod could not be found",
-            )));
+            return Err(AppError::msg(crate::tr!("找不到这个 Mod")));
         };
         let dir = self.instance_dir(id)?;
         let mod_dir = dir.join("mods").join(mod_id);
         if mod_dir.exists() {
             fs::remove_dir_all(&mod_dir).with_context(|| {
-                crate::i18n::tr(
-                    format!("无法删除 Mod 目录 {}", mod_dir.display()),
-                    format!("Failed to delete the mod directory {}", mod_dir.display()),
-                )
+                crate::tr!("无法删除 Mod 目录 {}", mod_dir.display())
             })?;
         }
         meta.mods.remove(index);
@@ -481,31 +538,83 @@ impl Store {
     }
 
     pub fn backup_saves(&self, id: &str) -> AppResult<InstanceDetail> {
+        let meta = self.load_meta(id)?;
+        let dir = self.instance_dir(id)?;
+        let backup = backup_saves(&dir, "manual", keep_auto_count(&meta.save_backup))?;
+        if backup.is_none() {
+            return Err(AppError::msg(crate::tr!("当前实例还没有可备份的存档")));
+        }
+        self.instance_detail(id)
+    }
+
+    pub fn update_save_backup_settings(
+        &self,
+        id: &str,
+        settings: SaveBackupSettings,
+    ) -> AppResult<InstanceDetail> {
+        let mut meta = self.load_meta(id)?;
+        meta.save_backup = SaveBackupSettings {
+            auto_enabled: settings.auto_enabled,
+            before_launch: settings.before_launch,
+            during_game: settings.during_game,
+            on_exit: settings.on_exit,
+            interval_minutes: settings.interval_minutes.clamp(5, 720),
+            keep_auto: settings.keep_auto.clamp(1, 100),
+        };
+        self.save_meta(&meta)?;
+        self.instance_detail(id)
+    }
+
+    /// Deletes every save of the instance (never the backups). An automatic
+    /// backup is taken first so a misclick stays recoverable.
+    pub fn delete_all_saves(&self, id: &str) -> AppResult<InstanceDetail> {
+        let meta = self.load_meta(id)?;
+        if crate::runtime::is_instance_running(id) {
+            return Err(AppError::msg(crate::tr!("游戏正在运行中，无法删除存档。请先停止游戏或退出后再试。")));
+        }
+        let dir = self.instance_dir(id)?;
+        let _ = backup_saves(&dir, "auto", keep_auto_count(&meta.save_backup))?;
+        let removed = delete_all_saves(&dir)?;
+        if removed == 0 {
+            return Err(AppError::msg(crate::tr!("这个实例还没有存档")));
+        }
+        self.instance_detail(id)
+    }
+
+    pub fn rename_backup(&self, id: &str, backup_id: &str, name: &str) -> AppResult<InstanceDetail> {
         let _ = self.load_meta(id)?;
         let dir = self.instance_dir(id)?;
-        let backup = backup_saves(&dir, "manual")?;
-        if backup.is_none() {
-            return Err(AppError::msg(crate::i18n::tr(
-                "当前实例还没有可备份的存档",
-                "This instance has no saves to back up yet",
-            )));
+        rename_backup(&dir, backup_id, name)?;
+        self.instance_detail(id)
+    }
+
+    pub fn delete_backup(&self, id: &str, backup_id: &str) -> AppResult<InstanceDetail> {
+        let _ = self.load_meta(id)?;
+        let dir = self.instance_dir(id)?;
+        delete_backup(&dir, backup_id)?;
+        self.instance_detail(id)
+    }
+
+    pub fn restore_backup(&self, id: &str, backup_id: &str) -> AppResult<InstanceDetail> {
+        let _ = self.load_meta(id)?;
+        if crate::runtime::is_instance_running(id) {
+            return Err(AppError::msg(crate::tr!("游戏正在运行中，无法恢复备份。请先停止游戏或退出后再试。")));
         }
+        let dir = self.instance_dir(id)?;
+        restore_backup(&dir, backup_id)?;
         self.instance_detail(id)
     }
 
     /// Deletes one save (and its `.skse` co-save) after creating an automatic
     /// backup. Refuses while the instance's game is running.
     pub fn delete_save(&self, id: &str, file_name: &str) -> AppResult<InstanceDetail> {
-        let _ = self.load_meta(id)?;
+        let meta = self.load_meta(id)?;
         if crate::runtime::is_instance_running(id) {
-            return Err(AppError::msg(crate::i18n::tr(
-                "游戏正在运行中，无法删除存档。请先停止游戏或退出后再试。",
-                "The game is running. Stop or exit the game before deleting saves.",
-            )));
+            return Err(AppError::msg(crate::tr!("游戏正在运行中，无法删除存档。请先停止游戏或退出后再试。")));
         }
         let dir = self.instance_dir(id)?;
         validate_save_for_delete(&dir, file_name)?;
-        let _ = backup_saves(&dir, "auto")?;
+        let _ = backup_saves(&dir, "auto", keep_auto_count(&meta.save_backup))?;
         delete_save(&dir, file_name)?;
         self.instance_detail(id)
     }
@@ -514,22 +623,17 @@ impl Store {
     /// saves in the target are kept, and the target is backed up first.
     pub fn import_saves(&self, id: &str, source_id: &str) -> AppResult<SaveImportResult> {
         if id == source_id {
-            return Err(AppError::msg(crate::i18n::tr(
-                "不能从当前实例自身导入存档",
-                "Saves cannot be imported from the current instance itself",
-            )));
+            return Err(AppError::msg(crate::tr!("不能从当前实例自身导入存档")));
         }
         let _ = self.load_meta(id)?;
         let source_meta = self.load_meta(source_id)?;
         let target_dir = self.instance_dir(id)?;
         let source_dir = self.instance_dir(source_id)?;
-        let _ = backup_saves(&target_dir, "auto")?;
+        let target_meta = self.load_meta(id)?;
+        let _ = backup_saves(&target_dir, "auto", keep_auto_count(&target_meta.save_backup))?;
         let (imported, skipped) = import_saves_between(&source_dir, &target_dir)?;
         if imported == 0 && skipped == 0 {
-            return Err(AppError::msg(crate::i18n::tr(
-                format!("「{}」还没有存档可以导入", source_meta.name),
-                format!("\"{}\" has no saves to import", source_meta.name),
-            )));
+            return Err(AppError::msg(crate::tr!("「{}」还没有存档可以导入", source_meta.name)));
         }
         let detail = self.instance_detail(id)?;
         Ok(SaveImportResult {
@@ -689,7 +793,7 @@ mod tests {
     fn creates_instance_with_isolated_save_path() {
         let (_temp, store, base) = make_store();
         store.register_base(&base).unwrap();
-        let detail = store.create_instance("纯净档", "frost", false).unwrap();
+        let detail = store.create_instance("纯净档", "frost", "new").unwrap();
         assert_eq!(detail.summary.name, "纯净档");
         assert_eq!(detail.summary.accent, "frost");
         let ini = fs::read_to_string(detail.paths.config + "/Skyrim.ini").unwrap();
@@ -704,7 +808,7 @@ mod tests {
     fn moves_mods_with_priority_semantics() {
         let (_temp, store, base) = make_store();
         store.register_base(&base).unwrap();
-        let detail = store.create_instance("排序", "gold", false).unwrap();
+        let detail = store.create_instance("排序", "gold", "new").unwrap();
         let id = detail.summary.id;
         let mut meta = store.load_meta(&id).unwrap();
         for n in 1..=3 {
@@ -734,8 +838,8 @@ mod tests {
     fn imports_saves_from_another_instance() {
         let (_temp, store, base) = make_store();
         store.register_base(&base).unwrap();
-        let source = store.create_instance("来源", "frost", false).unwrap();
-        let target = store.create_instance("目标", "moss", false).unwrap();
+        let source = store.create_instance("来源", "frost", "new").unwrap();
+        let target = store.create_instance("目标", "moss", "new").unwrap();
         let source_saves = PathBuf::from(&source.paths.saves);
         let target_saves = PathBuf::from(&target.paths.saves);
         fs::write(source_saves.join("SaveA.ess"), b"a").unwrap();
@@ -764,7 +868,7 @@ mod tests {
     fn deletes_save_after_creating_an_automatic_backup() {
         let (_temp, store, base) = make_store();
         store.register_base(&base).unwrap();
-        let detail = store.create_instance("删除存档", "frost", false).unwrap();
+        let detail = store.create_instance("删除存档", "frost", "new").unwrap();
         let id = detail.summary.id.clone();
         let saves = PathBuf::from(&detail.paths.saves);
         fs::write(saves.join("Save1.ess"), b"one").unwrap();
@@ -798,7 +902,7 @@ mod tests {
     fn newly_installed_mods_start_at_lowest_priority() {
         let (temp, store, base) = make_store();
         store.register_base(&base).unwrap();
-        let detail = store.create_instance("排序测试", "frost", false).unwrap();
+        let detail = store.create_instance("排序测试", "frost", "new").unwrap();
         let id = detail.summary.id;
         let archives = temp.path().join("archives");
         fs::create_dir_all(&archives).unwrap();
@@ -842,7 +946,7 @@ mod tests {
     fn repair_enables_provider_mods_and_moves_them_before_dependents() {
         let (_temp, store, base) = make_store();
         store.register_base(&base).unwrap();
-        let detail = store.create_instance("自动修复", "frost", false).unwrap();
+        let detail = store.create_instance("自动修复", "frost", "new").unwrap();
         let id = detail.summary.id;
         let mut meta = store.load_meta(&id).unwrap();
         meta.mods.push(ModEntry {
@@ -917,7 +1021,7 @@ mod tests {
     fn error_report_contains_instance_and_missing_masters() {
         let (_temp, store, base) = make_store();
         store.register_base(&base).unwrap();
-        let detail = store.create_instance("报告实例", "frost", false).unwrap();
+        let detail = store.create_instance("报告实例", "frost", "new").unwrap();
         let id = detail.summary.id;
         let mut meta = store.load_meta(&id).unwrap();
         let now = now_ms();
@@ -951,5 +1055,93 @@ mod tests {
         let global = crate::report::build_error_report(&store, None, "本体错误", "无法识别本体");
         assert!(global.contains("启动器信息"));
         assert!(global.contains("无法识别本体"));
+    }
+
+    #[test]
+    fn reorders_mods_from_display_order() {
+        let (_temp, store, base) = make_store();
+        store.register_base(&base).unwrap();
+        let detail = store.create_instance("拖动排序", "gold", "new").unwrap();
+        let id = detail.summary.id;
+        let mut meta = store.load_meta(&id).unwrap();
+        for n in 1..=3 {
+            meta.mods.push(ModEntry {
+                id: format!("m_test{n}"),
+                name: format!("Mod {n}"),
+                enabled: true,
+                plugins: vec![],
+                file_count: 0,
+                size_bytes: 0,
+                root_file_count: 0,
+                source_archive: String::new(),
+                installed_at: 0,
+                plugin_headers: vec![],
+            });
+        }
+        store.save_meta(&meta).unwrap();
+
+        // Display order is high -> low, so the stored list reads in reverse.
+        let detail = store.instance_detail(&id).unwrap();
+        let displayed: Vec<&str> = detail.mods.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(displayed, vec!["Mod 3", "Mod 2", "Mod 1"]);
+
+        let reordered = store
+            .reorder_mods(
+                &id,
+                vec!["m_test1".to_string(), "m_test3".to_string(), "m_test2".to_string()],
+            )
+            .unwrap();
+        let names: Vec<&str> = reordered.mods.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, vec!["Mod 1", "Mod 3", "Mod 2"]);
+
+        // The stored layout stays lowest -> highest priority.
+        let stored = store.load_meta(&id).unwrap();
+        let stored_names: Vec<&str> = stored.mods.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(stored_names, vec!["Mod 2", "Mod 3", "Mod 1"]);
+
+        // A stale list from the UI is rejected instead of silently dropping mods.
+        assert!(store.reorder_mods(&id, vec!["m_test1".to_string()]).is_err());
+    }
+
+    #[test]
+    fn instance_mod_skse_wins_over_the_shared_base() {
+        let (_temp, store, base) = make_store();
+        store.register_base(&base).unwrap();
+        let detail = store.create_instance("SKSE 来源", "frost", "new").unwrap();
+        let id = detail.summary.id.clone();
+        let dir = store.instance_dir(&id).unwrap();
+
+        // The fake base ships skse64_loader.exe, so this is the fallback source.
+        let with_base = store.instance_detail(&id).unwrap();
+        assert_eq!(with_base.skse_source, "base");
+        assert!(with_base.skse_mod_name.is_none());
+
+        let mut meta = store.load_meta(&id).unwrap();
+        meta.mods.push(ModEntry {
+            id: "m_skse".into(),
+            name: "SKSE Pack".into(),
+            enabled: true,
+            plugins: vec![],
+            file_count: 1,
+            size_bytes: 1,
+            root_file_count: 1,
+            source_archive: String::new(),
+            installed_at: 0,
+            plugin_headers: vec![],
+        });
+        store.save_meta(&meta).unwrap();
+        let mod_root = dir.join("mods").join("m_skse").join("root");
+        fs::create_dir_all(&mod_root).unwrap();
+        fs::write(mod_root.join("skse64_loader.exe"), b"MZ").unwrap();
+
+        let with_mod = store.instance_detail(&id).unwrap();
+        assert_eq!(with_mod.skse_source, "instance");
+        assert_eq!(with_mod.skse_mod_name.as_deref(), Some("SKSE Pack"));
+
+        // A disabled Mod must not provide SKSE.
+        let mut meta = store.load_meta(&id).unwrap();
+        meta.mods.iter_mut().for_each(|entry| entry.enabled = false);
+        store.save_meta(&meta).unwrap();
+        assert_eq!(store.instance_detail(&id).unwrap().skse_source, "base");
     }
 }

@@ -24,6 +24,8 @@ export type InstanceSummary = {
   name: string;
   accent: Accent | string;
   steamSaves: boolean;
+  /** "new" | "copy" | "mirror" */
+  saveMode: string;
   createdAt: number;
   lastPlayedAt: number | null;
   modCount: number;
@@ -55,10 +57,20 @@ export type SaveEntry = {
 
 export type BackupEntry = {
   id: string;
+  name: string;
   createdAt: number;
   kind: "auto" | "manual";
   fileCount: number;
   sizeBytes: number;
+};
+
+export type SaveBackupSettings = {
+  autoEnabled: boolean;
+  beforeLaunch: boolean;
+  duringGame: boolean;
+  onExit: boolean;
+  intervalMinutes: number;
+  keepAuto: number;
 };
 
 export type MissingMaster = {
@@ -86,6 +98,10 @@ export type InstanceDetail = {
   mods: ModEntry[];
   saves: SaveEntry[];
   backups: BackupEntry[];
+  saveBackup: SaveBackupSettings;
+  /** "instance" 表示用实例 Mod 里的 SKSE，"base" 表示用游戏根目录，空串表示都没有。 */
+  skseSource: string;
+  skseModName: string | null;
   activePlugins: string[];
   missingMasters: MissingMaster[];
   paths: InstancePaths;
@@ -136,7 +152,49 @@ export type ArchivePreview = {
   groups: ArchiveGroup[];
   fomodPresent: boolean;
   fomodRequiresChoice: boolean;
+  fomod: FomodConfig | null;
   warnings: string[];
+};
+
+export type FomodFileMapping = {
+  source: string;
+  destination: string;
+  isFolder: boolean;
+};
+
+export type FomodPlugin = {
+  id: string;
+  name: string;
+  description: string;
+  image: string | null;
+  files: FomodFileMapping[];
+  selected: boolean;
+  locked: boolean;
+};
+
+export type FomodGroup = {
+  name: string;
+  /** SelectAll | SelectAny | SelectExactlyOne | SelectAtMostOne */
+  kind: string;
+  plugins: FomodPlugin[];
+};
+
+export type FomodStep = {
+  name: string;
+  groups: FomodGroup[];
+};
+
+export type FomodConfig = {
+  moduleName: string;
+  steps: FomodStep[];
+};
+
+export type ModInstallProgress = {
+  archivePath: string;
+  doneBytes: number;
+  totalBytes: number;
+  doneFiles: number;
+  totalFiles: number;
 };
 
 export type ArchiveGroupChoice = {

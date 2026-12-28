@@ -1513,6 +1513,12 @@ p {
   color: #ffc3c3;
 }
 
+.notice-strip.warning {
+  border-color: rgba(236, 190, 89, 0.3);
+  background: rgba(236, 190, 89, 0.09);
+  color: #f2d48a;
+}
+
 /* ---------- mods ---------- */
 
 .mods-toolbar {
@@ -1581,6 +1587,32 @@ p {
   color: var(--muted-2);
   font-size: 10px;
   text-align: right;
+}
+
+.mod-grip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  flex: 0 0 auto;
+  color: var(--muted-2);
+  cursor: grab;
+  opacity: 0.5;
+  transition: opacity 0.18s ease;
+}
+
+.mod-row:hover .mod-grip {
+  opacity: 1;
+}
+
+.mod-row.dragging {
+  opacity: 0.4;
+  cursor: grabbing;
+}
+
+.mod-row.drop-target {
+  border-color: rgba(var(--accent-rgb), 0.5);
+  background: rgba(var(--accent-rgb), 0.07);
 }
 
 .mod-main {
@@ -1709,8 +1741,129 @@ p {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: linear-gradient(90deg, var(--accent), var(--accent-strong));
+  background: linear-gradient(90deg, var(--accent, var(--gold)), var(--accent-strong, var(--gold-strong)));
   transition: width 0.3s ease;
+}
+
+.install-percent {
+  flex: 0 0 auto;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+/* ---------- fomod wizard ---------- */
+
+.fomod-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.fomod-step-name {
+  margin: 14px 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.fomod-group {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-soft);
+}
+
+.fomod-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+}
+
+.fomod-plugin {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 4px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.fomod-plugin:hover {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.fomod-plugin.selected {
+  background: rgba(var(--accent-rgb), 0.08);
+}
+
+.fomod-plugin input {
+  margin-top: 3px;
+}
+
+.fomod-plugin-copy {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.fomod-plugin-copy small {
+  max-height: 4.5em;
+  overflow: auto;
+  margin-top: 3px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: rgba(125, 150, 200, 0.13);
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(125, 150, 200, 0.45) transparent;
+}
+
+.fomod-plugin-copy small::-webkit-scrollbar-thumb {
+  background: rgba(125, 150, 200, 0.45);
+  border-radius: 20px;
+}
+
+:root[data-theme="light"] .fomod-plugin-copy small {
+  background: #eaf0f9;
+  border-color: #ccdaec;
+  color: #4c5d77;
+}
+
+.fomod-image {
+  display: block;
+  max-width: 100%;
+  max-height: 220px;
+  width: auto;
+  height: auto;
+  margin-top: 7px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.22);
+  object-fit: contain;
+}
+
+.fomod-pick-hint {
+  margin-top: 10px;
+  color: #f2d48a;
+  font-size: 12px;
+}
+
+.fomod-nav {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 12px;
 }
 
 /* ---------- saves ---------- */
@@ -1719,6 +1872,12 @@ p {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
   gap: 10px;
+}
+
+.save-grid-footer {
+  display: flex;
+  justify-content: center;
+  margin-top: 12px;
 }
 
 .save-card {
@@ -1955,6 +2114,10 @@ p {
 /* ---------- modal ---------- */
 
 .modal-layer {
+  --accent: var(--gold);
+  --accent-rgb: var(--gold-rgb);
+  --accent-strong: var(--gold-strong);
+  --accent-ink: var(--on-accent);
   position: fixed;
   inset: 0;
   z-index: 100;
@@ -2017,9 +2180,45 @@ p {
 
 .modal-footer {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: flex-end;
   gap: 9px;
   padding: 0 20px 20px;
+}
+
+.modal-install-status {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(var(--accent-rgb), 0.2);
+  border-radius: 12px;
+  background: rgba(var(--accent-rgb), 0.06);
+  color: var(--accent-strong);
+  font-size: 12px;
+}
+
+.modal-install-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.modal-install-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.modal-install-status .modal-progress {
+  flex: none;
+  width: 100%;
 }
 
 .modal-icon-badge {
@@ -2830,6 +3029,12 @@ p {
   background: rgba(196, 60, 60, 0.06);
   border-color: rgba(196, 60, 60, 0.2);
   color: #b53232;
+}
+
+:root[data-theme="light"] .notice-strip.warning {
+  background: rgba(190, 140, 30, 0.09);
+  border-color: rgba(190, 140, 30, 0.28);
+  color: #8a6516;
 }
 
 /* mods */

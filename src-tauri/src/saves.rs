@@ -1,15 +1,17 @@
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::path::Component;
+use std::path::{Component, Path, PathBuf};
 
 use chrono::Local;
+use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult, ResultExt};
-use crate::i18n::tr;
 use crate::model::{BackupEntry, SaveEntry};
 use crate::util::{file_modified_ms, now_ms};
 
-const AUTO_BACKUP_KEEP: usize = 12;
+/// Metadata file written inside every backup folder. It carries the user
+/// facing name and is never counted as a save file.
+const BACKUP_META_FILE: &str = ".hsl-backup.json";
+const BACKUP_NAME_MAX: usize = 80;
 
 pub fn saves_dir(instance_dir: &Path) -> PathBuf {
     instance_dir.join("saves")
@@ -32,17 +34,11 @@ fn save_path_for_delete(instance_dir: &Path, file_name: &str) -> AppResult<PathB
         || file_name == "."
         || file_name == ".."
     {
-        return Err(AppError::msg(crate::i18n::tr(
-            "无效的存档文件名",
-            "Invalid save file name",
-        )));
+        return Err(AppError::msg(crate::tr!("无效的存档文件名")));
     }
     let target = saves_dir(instance_dir).join(file_name);
     if !target.is_file() {
-        return Err(AppError::msg(crate::i18n::tr(
-            "存档不存在，可能已经被删除或移动",
-            "The save does not exist; it may already have been deleted or moved",
-        )));
+        return Err(AppError::msg(crate::tr!("存档不存在，可能已经被删除或移动")));
     }
     Ok(target)
 }
@@ -57,18 +53,12 @@ pub fn validate_save_for_delete(instance_dir: &Path, file_name: &str) -> AppResu
 pub fn delete_save(instance_dir: &Path, file_name: &str) -> AppResult<()> {
     let target = save_path_for_delete(instance_dir, file_name)?;
     fs::remove_file(&target).with_context(|| {
-        crate::i18n::tr(
-            format!("无法删除存档 {}", target.display()),
-            format!("Failed to delete save {}", target.display()),
-        )
+        crate::tr!("无法删除存档 {}", target.display())
     })?;
     let co_save = target.with_extension("skse");
     if co_save.is_file() {
         fs::remove_file(&co_save).with_context(|| {
-            crate::i18n::tr(
-                format!("无法删除存档共存档 {}", co_save.display()),
-                format!("Failed to delete save co-file {}", co_save.display()),
-            )
+            crate::tr!("无法删除存档共存档 {}", co_save.display())
         })?;
     }
     Ok(())
@@ -130,18 +120,63 @@ fn unique_backup_id(dir: &Path, stamp: &str, kind: &str) -> String {
     format!("{base}-{}", now_ms())
 }
 
-fn backup_entry_from_dir(dir: &Path, name: &str) -> BackupEntry {
-    let path = dir.join(name);
-    let metadata = fs::metadata(&path).ok();
-    let kind = if name.ends_with("-auto") {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BackupMeta {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    created_at: i64,
+}
+
+fn read_backup_meta(backup_dir: &Path) -> Option<BackupMeta> {
+    let text = fs::read_to_string(backup_dir.join(BACKUP_META_FILE)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn write_backup_meta(backup_dir: &Path, meta: &BackupMeta) -> AppResult<()> {
+    let path = backup_dir.join(BACKUP_META_FILE);
+    let bytes = serde_json::to_vec_pretty(meta)?;
+    fs::write(&path, bytes).with_context(|| crate::tr!("无法写入备份信息"))?;
+    Ok(())
+}
+
+fn kind_from_id(name: &str) -> &'static str {
+    if name.ends_with("-auto") {
         "auto"
     } else {
         "manual"
-    };
+    }
+}
+
+fn backup_entry_from_dir(dir: &Path, name: &str) -> BackupEntry {
+    let path = dir.join(name);
+    let dir_metadata = fs::metadata(&path).ok();
+    let stored = read_backup_meta(&path);
+    // Older backups have no metadata: fall back to the id suffix and the
+    // directory timestamp so they keep listing normally.
+    let kind = stored
+        .as_ref()
+        .map(|meta| meta.kind.as_str())
+        .filter(|kind| *kind == "auto" || *kind == "manual")
+        .map(str::to_string)
+        .unwrap_or_else(|| kind_from_id(name).to_string());
+    let created_at = stored
+        .as_ref()
+        .map(|meta| meta.created_at)
+        .filter(|created_at| *created_at > 0)
+        .or_else(|| dir_metadata.as_ref().map(|meta| file_modified_ms(meta)))
+        .unwrap_or(0);
+    let label = stored.map(|meta| meta.name).unwrap_or_default();
     let mut file_count = 0usize;
     let mut size_bytes = 0u64;
     if let Ok(entries) = fs::read_dir(&path) {
         for entry in entries.flatten() {
+            if entry.file_name().to_string_lossy() == BACKUP_META_FILE {
+                continue;
+            }
             if let Ok(meta) = entry.metadata() {
                 if meta.is_file() {
                     file_count += 1;
@@ -152,8 +187,9 @@ fn backup_entry_from_dir(dir: &Path, name: &str) -> BackupEntry {
     }
     BackupEntry {
         id: name.to_string(),
-        created_at: metadata.as_ref().map(file_modified_ms).unwrap_or(0),
-        kind: kind.to_string(),
+        name: label,
+        created_at,
+        kind,
         file_count,
         size_bytes,
     }
@@ -176,29 +212,30 @@ pub fn list_backups(instance_dir: &Path) -> Vec<BackupEntry> {
     backups
 }
 
-fn prune_auto_backups(dir: &Path) {
+fn prune_auto_backups(dir: &Path, keep: usize) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut auto: Vec<(String, i64)> = entries
+    let mut auto: Vec<BackupEntry> = entries
         .flatten()
         .filter(|entry| entry.file_type().map(|t| t.is_dir()).unwrap_or(false))
-        .filter_map(|entry| {
+        .map(|entry| {
             let name = entry.file_name().to_string_lossy().to_string();
-            if !name.ends_with("-auto") {
-                return None;
-            }
-            let modified = entry.metadata().ok().map(|m| file_modified_ms(&m)).unwrap_or(0);
-            Some((name, modified))
+            backup_entry_from_dir(dir, &name)
         })
+        .filter(|entry| entry.kind == "auto")
         .collect();
-    auto.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
-    for (name, _) in auto.into_iter().skip(AUTO_BACKUP_KEEP) {
-        let _ = fs::remove_dir_all(dir.join(name));
+    auto.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
+    for entry in auto.into_iter().skip(keep.max(1)) {
+        let _ = fs::remove_dir_all(dir.join(&entry.id));
     }
 }
 
-pub fn backup_saves(instance_dir: &Path, kind: &str) -> AppResult<Option<BackupEntry>> {
+pub fn backup_saves(
+    instance_dir: &Path,
+    kind: &str,
+    keep_auto: usize,
+) -> AppResult<Option<BackupEntry>> {
     let kind = if kind == "auto" { "auto" } else { "manual" };
     let source = saves_dir(instance_dir);
     if !source.is_dir() {
@@ -206,10 +243,7 @@ pub fn backup_saves(instance_dir: &Path, kind: &str) -> AppResult<Option<BackupE
     }
     let files: Vec<_> = fs::read_dir(&source)
         .with_context(|| {
-            tr(
-                format!("无法读取存档目录 {}", source.display()),
-                format!("Failed to read the saves directory {}", source.display()),
-            )
+            crate::tr!("无法读取存档目录 {}", source.display())
         })?
         .flatten()
         .filter(|entry| entry.file_type().map(|t| t.is_file()).unwrap_or(false))
@@ -220,7 +254,7 @@ pub fn backup_saves(instance_dir: &Path, kind: &str) -> AppResult<Option<BackupE
     }
 
     let backups = backups_dir(instance_dir);
-    fs::create_dir_all(&backups).with_context(|| tr("无法创建备份目录", "Failed to create the backup directory"))?;
+    fs::create_dir_all(&backups).with_context(|| crate::tr!("无法创建备份目录"))?;
     let stamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
     let id = unique_backup_id(&backups, &stamp, kind);
     let target = backups.join(&id);
@@ -228,18 +262,155 @@ pub fn backup_saves(instance_dir: &Path, kind: &str) -> AppResult<Option<BackupE
     for file in &files {
         let name = file
             .file_name()
-            .ok_or_else(|| AppError::msg(tr("存档文件名无效", "Invalid save file name")))?;
+            .ok_or_else(|| AppError::msg(crate::tr!("存档文件名无效")))?;
         fs::copy(file, target.join(name)).with_context(|| {
-            tr(
-                format!("无法备份存档 {}", file.display()),
-                format!("Failed to back up save {}", file.display()),
-            )
+            crate::tr!("无法备份存档 {}", file.display())
         })?;
     }
+    let meta = BackupMeta {
+        name: String::new(),
+        kind: kind.to_string(),
+        created_at: now_ms(),
+    };
+    write_backup_meta(&target, &meta)?;
     if kind == "auto" {
-        prune_auto_backups(&backups);
+        prune_auto_backups(&backups, keep_auto);
     }
     Ok(Some(backup_entry_from_dir(&backups, &id)))
+}
+
+/// Rejects anything that is not a direct child directory of `backups/saves`.
+fn backup_dir_checked(instance_dir: &Path, backup_id: &str) -> AppResult<PathBuf> {
+    let path = Path::new(backup_id);
+    let mut components = path.components();
+    let single_normal = matches!(components.next(), Some(Component::Normal(_)))
+        && components.next().is_none();
+    if backup_id.is_empty()
+        || !single_normal
+        || backup_id.contains('/')
+        || backup_id.contains('\\')
+        || backup_id == "."
+        || backup_id == ".."
+        || backup_id == BACKUP_META_FILE
+    {
+        return Err(AppError::msg(crate::tr!("无效的备份标识")));
+    }
+    let target = backups_dir(instance_dir).join(backup_id);
+    if !target.is_dir() {
+        return Err(AppError::msg(crate::tr!("备份不存在，可能已经被删除")));
+    }
+    Ok(target)
+}
+
+/// Renames one backup. An empty (or whitespace-only) name restores the default
+/// label that the frontend derives from the kind and creation time.
+pub fn rename_backup(instance_dir: &Path, backup_id: &str, name: &str) -> AppResult<()> {
+    let target = backup_dir_checked(instance_dir, backup_id)?;
+    let trimmed = name.trim();
+    if trimmed.chars().count() > BACKUP_NAME_MAX {
+        return Err(AppError::msg(crate::tr!("备份名称不能超过 80 个字符")));
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err(AppError::msg(crate::tr!("备份名称中包含不可见的控制字符")));
+    }
+    let stored = read_backup_meta(&target);
+    let kind = stored
+        .as_ref()
+        .map(|meta| meta.kind.as_str())
+        .filter(|kind| *kind == "auto" || *kind == "manual")
+        .map(str::to_string)
+        .unwrap_or_else(|| kind_from_id(backup_id).to_string());
+    let created_at = stored
+        .as_ref()
+        .map(|meta| meta.created_at)
+        .filter(|created_at| *created_at > 0)
+        .or_else(|| fs::metadata(&target).ok().map(|meta| file_modified_ms(&meta)))
+        .unwrap_or_else(now_ms);
+    write_backup_meta(
+        &target,
+        &BackupMeta {
+            name: trimmed.to_string(),
+            kind,
+            created_at,
+        },
+    )
+}
+
+pub fn delete_backup(instance_dir: &Path, backup_id: &str) -> AppResult<()> {
+    let target = backup_dir_checked(instance_dir, backup_id)?;
+    fs::remove_dir_all(&target).with_context(|| crate::tr!("无法删除备份 {}", backup_id))
+}
+
+/// Replaces the whole saves folder with the contents of one backup, so saves
+/// made after the backup are dropped instead of being merged.
+pub fn restore_backup(instance_dir: &Path, backup_id: &str) -> AppResult<usize> {
+    let source = backup_dir_checked(instance_dir, backup_id)?;
+    let temp = instance_dir.join(format!(".saves-restore-{}", now_ms()));
+    if temp.exists() {
+        fs::remove_dir_all(&temp)
+            .with_context(|| crate::tr!("无法删除临时恢复目录 {}", temp.display()))?;
+    }
+    fs::create_dir_all(&temp)
+        .with_context(|| crate::tr!("无法创建临时恢复目录 {}", temp.display()))?;
+    let mut restored = 0usize;
+    let entries = fs::read_dir(&source)
+        .with_context(|| crate::tr!("无法读取备份目录 {}", source.display()))?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        if path
+            .file_name()
+            .map(|name| name.to_string_lossy() == BACKUP_META_FILE)
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let Some(name) = path.file_name() else {
+            continue;
+        };
+        fs::copy(&path, temp.join(name))
+            .with_context(|| crate::tr!("无法恢复备份 {}", backup_id))?;
+        restored += 1;
+    }
+    let saves = saves_dir(instance_dir);
+    if saves.exists() {
+        fs::remove_dir_all(&saves)
+            .with_context(|| crate::tr!("无法删除存档目录 {}", saves.display()))?;
+    }
+    fs::rename(&temp, &saves).with_context(|| crate::tr!("无法恢复备份 {}", backup_id))?;
+    Ok(restored)
+}
+
+/// Deletes every `.ess` save (including orphan `.skse` co-saves) of an
+/// instance and returns the number of removed `.ess` files. Backups stay.
+pub fn delete_all_saves(instance_dir: &Path) -> AppResult<usize> {
+    let dir = saves_dir(instance_dir);
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Ok(0);
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let extension = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.to_ascii_lowercase())
+            .unwrap_or_default();
+        let is_ess = extension == "ess";
+        if !is_ess && extension != "skse" {
+            continue;
+        }
+        fs::remove_file(&path).with_context(|| crate::tr!("无法删除存档 {}", path.display()))?;
+        if is_ess {
+            removed += 1;
+        }
+    }
+    Ok(removed)
 }
 
 pub fn count_saves(instance_dir: &Path) -> usize {
@@ -257,10 +428,7 @@ fn save_files_for(dir: &Path) -> AppResult<Vec<PathBuf>> {
     }
     for entry in fs::read_dir(dir)
         .with_context(|| {
-            tr(
-                format!("无法读取存档目录 {}", dir.display()),
-                format!("Failed to read the saves directory {}", dir.display()),
-            )
+            crate::tr!("无法读取存档目录 {}", dir.display())
         })?
     {
         let path = entry?.path();
@@ -285,16 +453,13 @@ fn save_files_for(dir: &Path) -> AppResult<Vec<PathBuf>> {
 fn copy_ess_with_cosave(ess: &Path, target: &Path, overwrite: bool) -> AppResult<bool> {
     let name = ess
         .file_name()
-        .ok_or_else(|| AppError::msg(tr("存档文件名无效", "Invalid save file name")))?;
+        .ok_or_else(|| AppError::msg(crate::tr!("存档文件名无效")))?;
     let destination = target.join(name);
     if destination.exists() && !overwrite {
         return Ok(false);
     }
     fs::copy(ess, &destination).with_context(|| {
-        tr(
-            format!("无法复制存档 {}", ess.display()),
-            format!("Failed to copy save {}", ess.display()),
-        )
+        crate::tr!("无法复制存档 {}", ess.display())
     })?;
     let co_save = ess.with_extension("skse");
     if co_save.is_file() {
@@ -303,10 +468,7 @@ fn copy_ess_with_cosave(ess: &Path, target: &Path, overwrite: bool) -> AppResult
             if overwrite || !co_destination.exists() {
                 fs::copy(&co_save, &co_destination)
                     .with_context(|| {
-                        tr(
-                            format!("无法复制存档 {}", co_save.display()),
-                            format!("Failed to copy save {}", co_save.display()),
-                        )
+                        crate::tr!("无法复制存档 {}", co_save.display())
                     })?;
             }
         }
@@ -318,36 +480,15 @@ fn copy_ess_with_cosave(ess: &Path, target: &Path, overwrite: bool) -> AppResult
 /// instance. The original saves are only read, never modified.
 pub fn import_steam_cloud_saves_from(source: &Path, instance_dir: &Path) -> AppResult<usize> {
     if !source.is_dir() {
-        return Err(AppError::msg(tr(
-            format!(
-                "未找到 Steam 云同步存档目录：{}。请先在 Steam 中启动一次游戏完成云同步，或选择“新存档”。",
-                source.display()
-            ),
-            format!(
-                "Steam Cloud save directory not found: {}. Launch the game once through Steam to finish cloud sync, or choose \"New saves\".",
-                source.display()
-            ),
-        )));
+        return Err(AppError::msg(crate::tr!("未找到 Steam 云同步存档目录：{}。请先在 Steam 中启动一次游戏完成云同步，或选择“新存档”。", source.display())));
     }
     let files = save_files_for(source)?;
     if files.is_empty() {
-        return Err(AppError::msg(tr(
-            format!(
-                "Steam 云同步存档目录里没有找到 .ess 存档：{}。请选择“新存档”，或先运行游戏完成云同步。",
-                source.display()
-            ),
-            format!(
-                "No .ess saves found in the Steam Cloud save directory: {}. Choose \"New saves\", or run the game first to finish cloud sync.",
-                source.display()
-            ),
-        )));
+        return Err(AppError::msg(crate::tr!("Steam 云同步存档目录里没有找到 .ess 存档：{}。请选择“新存档”，或先运行游戏完成云同步。", source.display())));
     }
     let target = saves_dir(instance_dir);
     fs::create_dir_all(&target).with_context(|| {
-        tr(
-            format!("无法创建存档目录 {}", target.display()),
-            format!("Failed to create the saves directory {}", target.display()),
-        )
+        crate::tr!("无法创建存档目录 {}", target.display())
     })?;
     let mut imported = 0usize;
     for file in files {
@@ -361,10 +502,7 @@ pub fn import_steam_cloud_saves_from(source: &Path, instance_dir: &Path) -> AppR
 pub fn import_steam_cloud_saves(instance_dir: &Path) -> AppResult<usize> {
     let source = steam_cloud_saves_dir()
         .ok_or_else(|| {
-            AppError::msg(tr(
-                "无法定位系统的“文档”目录",
-                "Failed to locate the system Documents folder",
-            ))
+            AppError::msg(crate::tr!("无法定位系统的“文档”目录"))
         })?;
     import_steam_cloud_saves_from(&source, instance_dir)
 }
@@ -374,17 +512,11 @@ pub fn import_steam_cloud_saves(instance_dir: &Path) -> AppResult<usize> {
 pub fn import_saves_between(source_instance_dir: &Path, target_instance_dir: &Path) -> AppResult<(usize, usize)> {
     let source = saves_dir(source_instance_dir);
     if !source.is_dir() {
-        return Err(AppError::msg(tr(
-            "来源实例没有存档目录，或它还没有任何存档",
-            "The source instance has no saves directory, or no saves yet",
-        )));
+        return Err(AppError::msg(crate::tr!("来源实例没有存档目录，或它还没有任何存档")));
     }
     let target = saves_dir(target_instance_dir);
     fs::create_dir_all(&target).with_context(|| {
-        tr(
-            format!("无法创建存档目录 {}", target.display()),
-            format!("Failed to create the saves directory {}", target.display()),
-        )
+        crate::tr!("无法创建存档目录 {}", target.display())
     })?;
     let files = save_files_for(&source)?;
     let mut imported = 0usize;
@@ -397,6 +529,94 @@ pub fn import_saves_between(source_instance_dir: &Path, target_instance_dir: &Pa
         }
     }
     Ok((imported, skipped))
+}
+
+/// Returns true when both files hold the same bytes, so the mirror never
+/// rewrites a file it already copied (which would flip the newer side forever).
+fn same_content(left: &Path, right: &Path) -> bool {
+    let (Ok(left_meta), Ok(right_meta)) = (fs::metadata(left), fs::metadata(right)) else {
+        return false;
+    };
+    if left_meta.len() != right_meta.len() {
+        return false;
+    }
+    match (fs::read(left), fs::read(right)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Copies every `.ess` / `.skse` file from `from` into `to` when the target is
+/// missing or the source is newer. Nothing is ever deleted. Returns the number
+/// of `.ess` files that were copied.
+fn sync_newer(from: &Path, to: &Path) -> AppResult<usize> {
+    if !from.is_dir() {
+        return Ok(0);
+    }
+    fs::create_dir_all(to).with_context(|| crate::tr!("无法创建存档目录 {}", to.display()))?;
+    let mut copied = 0usize;
+    for entry in fs::read_dir(from)
+        .with_context(|| crate::tr!("无法读取存档目录 {}", from.display()))?
+    {
+        let path = entry?.path();
+        if !path.is_file() {
+            continue;
+        }
+        let extension = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .map(|ext| ext.to_ascii_lowercase())
+            .unwrap_or_default();
+        if extension != "ess" && extension != "skse" {
+            continue;
+        }
+        let Some(name) = path.file_name() else {
+            continue;
+        };
+        let destination = to.join(name);
+        let should_copy = match fs::metadata(&destination) {
+            Ok(destination_meta) => {
+                let source_meta = fs::metadata(&path)?;
+                file_modified_ms(&source_meta) > file_modified_ms(&destination_meta)
+                    && !same_content(&path, &destination)
+            }
+            Err(_) => true,
+        };
+        if !should_copy {
+            continue;
+        }
+        fs::copy(&path, &destination).with_context(|| {
+            crate::tr!("无法复制存档 {}", path.display())
+        })?;
+        if extension == "ess" {
+            copied += 1;
+        }
+    }
+    Ok(copied)
+}
+
+/// Two-way mirror between an instance's saves and the Steam Cloud save folder.
+/// Newer files win on both sides and nothing is deleted: a save made here
+/// reaches Steam Cloud, a save downloaded by Steam reaches this instance, and
+/// a save deleted only from the instance is pulled back from the cloud on the
+/// next mirror. Returns (pulled, pushed) counts of `.ess` files.
+pub fn mirror_dirs(instance_dir: &Path, cloud: &Path) -> AppResult<(usize, usize)> {
+    let local = saves_dir(instance_dir);
+    fs::create_dir_all(&local).with_context(|| {
+        crate::tr!("无法创建存档目录 {}", local.display())
+    })?;
+    let pulled = sync_newer(cloud, &local)?;
+    let pushed = sync_newer(&local, cloud)?;
+    Ok((pulled, pushed))
+}
+
+/// Mirrors the instance saves with `Documents\My Games\...\Saves`, the folder
+/// Steam Cloud uploads from. Missing folders are treated as empty.
+pub fn mirror_with_steam(instance_dir: &Path) -> AppResult<(usize, usize)> {
+    let Some(cloud) = steam_cloud_saves_dir() else {
+        return Ok((0, 0));
+    };
+    mirror_dirs(instance_dir, &cloud)
 }
 
 #[cfg(test)]
@@ -414,7 +634,7 @@ mod tests {
         assert_eq!(listed.len(), 1);
         assert!(listed[0].has_co_save);
 
-        let backup = backup_saves(dir.path(), "auto").unwrap().unwrap();
+        let backup = backup_saves(dir.path(), "auto", 12).unwrap().unwrap();
         assert_eq!(backup.kind, "auto");
         assert_eq!(backup.file_count, 2);
         assert!(backups_dir(dir.path()).join(&backup.id).join("Save1.skse").is_file());
@@ -426,7 +646,7 @@ mod tests {
     fn backup_without_saves_returns_none() {
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(saves_dir(dir.path())).unwrap();
-        assert!(backup_saves(dir.path(), "manual").unwrap().is_none());
+        assert!(backup_saves(dir.path(), "manual", 12).unwrap().is_none());
     }
 
     #[test]
@@ -497,5 +717,30 @@ mod tests {
             assert!(delete_save(dir.path(), bad).is_err(), "{bad} should be rejected");
         }
         assert!(saves.join("Keep.ess").is_file());
+    }
+
+    #[test]
+    fn mirror_never_deletes_cloud_saves_and_pulls_a_deleted_one_back() {
+        let instance = tempfile::tempdir().unwrap();
+        let cloud = tempfile::tempdir().unwrap();
+        let local = saves_dir(instance.path());
+        fs::create_dir_all(&local).unwrap();
+        fs::write(local.join("Local.ess"), b"local").unwrap();
+        fs::write(cloud.path().join("Cloud.ess"), b"cloud").unwrap();
+
+        let (pulled, pushed) = mirror_dirs(instance.path(), cloud.path()).unwrap();
+        assert_eq!(pulled, 1);
+        assert_eq!(pushed, 1);
+        assert!(local.join("Cloud.ess").is_file());
+        assert!(cloud.path().join("Local.ess").is_file());
+
+        delete_save(instance.path(), "Cloud.ess").unwrap();
+        assert!(!local.join("Cloud.ess").exists());
+        assert!(cloud.path().join("Cloud.ess").is_file());
+
+        let (pulled_again, pushed_again) = mirror_dirs(instance.path(), cloud.path()).unwrap();
+        assert_eq!(pulled_again, 1);
+        assert_eq!(pushed_again, 0);
+        assert!(local.join("Cloud.ess").is_file());
     }
 }

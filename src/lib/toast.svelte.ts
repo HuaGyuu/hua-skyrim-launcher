@@ -20,15 +20,15 @@ class ToastStore {
     return id;
   }
 
-  success(message: string, title = t("完成", "Done")) {
+  success(message: string, title = t("完成")) {
     return this.push("success", message, title);
   }
 
-  error(message: string, title = t("出错了", "Something went wrong")) {
+  error(message: string, title = t("出错了")) {
     return this.push("error", message, title);
   }
 
-  info(message: string, title = t("提示", "Notice")) {
+  info(message: string, title = t("提示")) {
     return this.push("info", message, title);
   }
 

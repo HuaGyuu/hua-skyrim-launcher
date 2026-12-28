@@ -119,10 +119,7 @@ fn archive_format(path: &Path) -> AppResult<ArchiveFormat> {
     match ext.as_str() {
         "zip" => Ok(ArchiveFormat::Zip),
         "7z" => Ok(ArchiveFormat::SevenZ),
-        other => Err(AppError::msg(crate::i18n::tr(
-            format!("仅支持 .zip 和 .7z 格式的 Mod 压缩包（收到：.{other}）"),
-            format!("Only .zip and .7z mod archives are supported (received: .{other})"),
-        ))),
+        other => Err(AppError::msg(crate::tr!("仅支持 .zip 和 .7z 格式的 Mod 压缩包（收到：.{}）", other))),
     }
 }
 
@@ -350,10 +347,7 @@ fn build_choice_plan(
 ) -> AppResult<Plan> {
     let entries = prepare_entries(raw_files);
     if entries.is_empty() {
-        return Err(AppError::msg(crate::i18n::tr(
-            "压缩包中没有可安装的文件",
-            "The archive contains no installable files",
-        )));
+        return Err(AppError::msg(crate::tr!("压缩包中没有可安装的文件")));
     }
 
     let defaults = group_kinds(&entries);
@@ -410,10 +404,7 @@ fn build_choice_plan(
     }
 
     if targets.is_empty() {
-        return Err(AppError::msg(crate::i18n::tr(
-            "按当前分类没有可安装的文件，请至少保留一类",
-            "No installable files remain with the current grouping; keep at least one group",
-        )));
+        return Err(AppError::msg(crate::tr!("按当前分类没有可安装的文件，请至少保留一类")));
     }
     Ok(Plan { targets })
 }
@@ -422,26 +413,17 @@ fn list_archive_entries(path: &Path, format: ArchiveFormat) -> AppResult<Vec<(St
     match format {
         ArchiveFormat::Zip => {
             let file = File::open(path).with_context(|| {
-                crate::i18n::tr(
-                    format!("无法打开 {}", path.display()),
-                    format!("Failed to open {}", path.display()),
-                )
+                crate::tr!("无法打开 {}", path.display())
             })?;
             let mut archive = ZipArchive::new(file).with_context(|| {
-                crate::i18n::tr(
-                    format!("无法读取 ZIP：{}", path.display()),
-                    format!("Failed to read ZIP: {}", path.display()),
-                )
+                crate::tr!("无法读取 ZIP：{}", path.display())
             })?;
             let mut names = Vec::with_capacity(archive.len());
             for index in 0..archive.len() {
                 let entry = archive
                     .by_index_raw(index)
                     .with_context(|| {
-                        crate::i18n::tr(
-                            format!("ZIP 条目损坏（{}）", path.display()),
-                            format!("Corrupt ZIP entry ({})", path.display()),
-                        )
+                        crate::tr!("ZIP 条目损坏（{}）", path.display())
                     })?;
                 if entry.is_dir() {
                     continue;
@@ -449,10 +431,7 @@ fn list_archive_entries(path: &Path, format: ArchiveFormat) -> AppResult<Vec<(St
                 let name = entry
                     .name()
                     .with_context(|| {
-                        crate::i18n::tr(
-                            format!("ZIP 文件名无效（{}）", path.display()),
-                            format!("Invalid ZIP file name ({})", path.display()),
-                        )
+                        crate::tr!("ZIP 文件名无效（{}）", path.display())
                     })?;
                 names.push((name.to_string(), entry.size()));
             }
@@ -460,16 +439,10 @@ fn list_archive_entries(path: &Path, format: ArchiveFormat) -> AppResult<Vec<(St
         }
         ArchiveFormat::SevenZ => {
             let file = File::open(path).with_context(|| {
-                crate::i18n::tr(
-                    format!("无法打开 {}", path.display()),
-                    format!("Failed to open {}", path.display()),
-                )
+                crate::tr!("无法打开 {}", path.display())
             })?;
             let reader = ArchiveReader::new(file, Password::empty()).map_err(|e| {
-                AppError::msg(crate::i18n::tr(
-                    format!("无法读取 7z：{}（{e}）", path.display()),
-                    format!("Failed to read 7z: {} ({e})", path.display()),
-                ))
+                AppError::msg(crate::tr!("无法读取 7z：{}（{}）", path.display(), e))
             })?;
             Ok(reader
                 .archive()
@@ -492,7 +465,12 @@ fn list_archive_files(path: &Path, format: ArchiveFormat) -> AppResult<Vec<Strin
 const MAX_METADATA_BYTES: u64 = 4_000_000;
 
 /// Reads one small entry (FOMOD metadata) without unpacking the whole archive.
-fn read_entry(path: &Path, format: ArchiveFormat, wanted: &str) -> Option<Vec<u8>> {
+fn read_entry(
+    path: &Path,
+    format: ArchiveFormat,
+    wanted: &str,
+    max_bytes: u64,
+) -> Option<Vec<u8>> {
     match format {
         ArchiveFormat::Zip => {
             let file = File::open(path).ok()?;
@@ -501,7 +479,7 @@ fn read_entry(path: &Path, format: ArchiveFormat, wanted: &str) -> Option<Vec<u8
                 let mut entry = archive.by_index(index).ok()?;
                 let name_cow = entry.name().ok()?;
                 let name = normalize_raw(&name_cow)?;
-                if name == wanted && entry.size() <= MAX_METADATA_BYTES {
+                if name == wanted && entry.size() <= max_bytes {
                     let mut buffer = Vec::new();
                     entry.read_to_end(&mut buffer).ok()?;
                     return Some(buffer);
@@ -516,12 +494,88 @@ fn read_entry(path: &Path, format: ArchiveFormat, wanted: &str) -> Option<Vec<u8
                 .archive()
                 .files
                 .iter()
-                .filter(|entry| !entry.is_directory() && entry.size <= MAX_METADATA_BYTES)
+                .filter(|entry| !entry.is_directory() && entry.size <= max_bytes)
                 .find(|entry| normalize_raw(&entry.name).as_deref() == Some(wanted))
                 .map(|entry| entry.name.clone())?;
             reader.read_file(&actual).ok()
         }
     }
+}
+
+const MAX_FOMOD_IMAGE_BYTES: u64 = 32 * 1024 * 1024;
+
+fn image_mime(path: &str) -> &'static str {
+    match path
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "bmp" => "image/bmp",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Reads an image referenced by a FOMOD config straight from the archive, so
+/// the wizard can preview options before anything is extracted.
+pub fn read_fomod_image(
+    archive_path: &Path,
+    image_path: &str,
+) -> AppResult<(Vec<u8>, &'static str)> {
+    if !archive_path.is_file() {
+        return Err(AppError::msg(crate::tr!(
+            "找不到 Mod 压缩包：{}",
+            archive_path.display()
+        )));
+    }
+    let format = archive_format(archive_path)?;
+    let Some(normalized) = normalize_raw(image_path) else {
+        return Err(AppError::msg(crate::tr!(
+            "FOMOD 图片路径无效：{}",
+            image_path
+        )));
+    };
+    let raw_entries = list_archive_entries(archive_path, format)?;
+    let raw_files: Vec<String> = raw_entries.into_iter().map(|(name, _)| name).collect();
+    let prepared = prepare_entries(&raw_files);
+    let raw = prepared
+        .iter()
+        .find_map(|(raw, rel)| rel.eq_ignore_ascii_case(&normalized).then(|| raw.clone()))
+        .ok_or_else(|| {
+            AppError::msg(crate::tr!(
+                "压缩包里找不到 FOMOD 图片：{}",
+                image_path
+            ))
+        })?;
+    let bytes = read_entry(archive_path, format, &raw, MAX_FOMOD_IMAGE_BYTES)
+        .ok_or_else(|| {
+            AppError::msg(crate::tr!("无法读取 FOMOD 图片：{}", image_path))
+        })?;
+    Ok((bytes, image_mime(&normalized)))
+}
+
+/// Info-only FOMODs (for example a warning page made entirely of NotUsable
+/// entries) have no file mapping at all and must fall back to the regular
+/// archive classification. When mappings exist, always keep the FOMOD wizard
+/// so locked/NotUsable entries are not accidentally installed by a fallback.
+fn fomod_has_file_mappings(config: &crate::model::FomodConfig) -> bool {
+    config
+        .steps
+        .iter()
+        .flat_map(|step| step.groups.iter())
+        .flat_map(|group| group.plugins.iter())
+        .any(|plugin| {
+            plugin
+                .files
+                .iter()
+                .any(|mapping| !mapping.source.trim().is_empty())
+        })
 }
 
 /// Detects whether a FOMOD config actually selects between optional folders.
@@ -534,10 +588,7 @@ fn fomod_needs_choice(bytes: &[u8]) -> bool {
 /// installed, so the import wizard can show and adjust it before writing.
 pub fn scan_archive(archive_path: &Path) -> AppResult<ArchivePreview> {
     if !archive_path.is_file() {
-        return Err(AppError::msg(crate::i18n::tr(
-            format!("找不到 Mod 压缩包：{}", archive_path.display()),
-            format!("Mod archive not found: {}", archive_path.display()),
-        )));
+        return Err(AppError::msg(crate::tr!("找不到 Mod 压缩包：{}", archive_path.display())));
     }
     let format = archive_format(archive_path)?;
     let raw_entries = list_archive_entries(archive_path, format)?;
@@ -548,10 +599,7 @@ pub fn scan_archive(archive_path: &Path) -> AppResult<ArchivePreview> {
     let raw_files: Vec<String> = raw_entries.into_iter().map(|(name, _)| name).collect();
     let entries = prepare_entries(&raw_files);
     if entries.is_empty() {
-        return Err(AppError::msg(crate::i18n::tr(
-            "压缩包中没有可安装的文件",
-            "The archive contains no installable files",
-        )));
+        return Err(AppError::msg(crate::tr!("压缩包中没有可安装的文件")));
     }
 
     let fomod_raw = entries.iter().find_map(|(raw, rel)| {
@@ -566,11 +614,18 @@ pub fn scan_archive(archive_path: &Path) -> AppResult<ArchivePreview> {
         || entries
             .iter()
             .any(|(_, rel)| rel.to_ascii_lowercase().starts_with("fomod/"));
-    let fomod_requires_choice = fomod_raw
+    let fomod_bytes = fomod_raw
         .as_deref()
-        .and_then(|raw| read_entry(archive_path, format, raw))
-        .map(|bytes| fomod_needs_choice(&bytes))
+        .and_then(|raw| read_entry(archive_path, format, raw, MAX_METADATA_BYTES));
+    let fomod_requires_choice = fomod_bytes
+        .as_deref()
+        .map(fomod_needs_choice)
         .unwrap_or(false);
+    let fomod = fomod_bytes
+        .as_deref()
+        .and_then(crate::fomod::parse)
+        .filter(fomod_has_file_mappings);
+    let had_fomod_config = fomod_bytes.is_some();
 
     let kinds = group_kinds(&entries);
     let mut buckets: HashMap<String, (usize, u64, Vec<String>)> = HashMap::new();
@@ -605,10 +660,11 @@ pub fn scan_archive(archive_path: &Path) -> AppResult<ArchivePreview> {
     let total_files = entries.len();
     let total_bytes = groups.iter().map(|group| group.size_bytes).sum();
     let mut warnings: Vec<String> = Vec::new();
-    if fomod_present {
-        warnings.push(crate::i18n::tr(
-            "检测到 FOMOD 安装向导，导入时按文件类型自动分类，不会执行向导里的可选项。",
-            "A FOMOD installer was detected; files are grouped by type on import and the wizard options are not executed.",
+    if fomod.is_some() {
+        warnings.push(crate::tr!("检测到 FOMOD 安装向导：将按向导的步骤选择要安装的选项。"));
+    } else if had_fomod_config {
+        warnings.push(crate::tr!(
+            "该 FOMOD 只有说明或不可选的选项，将按压缩包目录结构自动分类安装。"
         ));
     }
     let overwrites_game = groups.iter().any(|group| {
@@ -619,20 +675,14 @@ pub fn scan_archive(archive_path: &Path) -> AppResult<ArchivePreview> {
                 .any(|sample| matches!(file_ext(sample).as_str(), "exe" | "dll"))
     });
     if overwrites_game {
-        warnings.push(crate::i18n::tr(
-            "根目录分类包含 exe/dll，只会在这个实例启动时覆盖游戏文件，其他实例不受影响。",
-            "The root group contains exe/dll files; they only override game files when this instance launches and do not affect other instances.",
-        ));
+        warnings.push(crate::tr!("根目录分类包含 exe/dll，只会在这个实例启动时覆盖游戏文件，其他实例不受影响。"));
     }
     let skipped = groups
         .iter()
         .filter(|group| group.kind == "skip")
         .count();
     if skipped > 0 {
-        warnings.push(crate::i18n::tr(
-            format!("有 {skipped} 个顶层目录默认跳过（源码、说明或工具），可在下方改成安装。"),
-            format!("Skipping {skipped} top-level folder(s) by default (source, docs or tools); you can install them below."),
-        ));
+        warnings.push(crate::tr!("有 {} 个顶层目录默认跳过（源码、说明或工具），可在下方改成安装。", skipped));
     }
 
     Ok(ArchivePreview {
@@ -647,6 +697,7 @@ pub fn scan_archive(archive_path: &Path) -> AppResult<ArchivePreview> {
         groups,
         fomod_present,
         fomod_requires_choice,
+        fomod,
         warnings,
     })
 }
@@ -655,10 +706,7 @@ fn safe_join(base: &Path, rel: &str) -> AppResult<PathBuf> {
     let mut path = base.to_path_buf();
     for part in rel.split('/') {
         if part.is_empty() || part == "." || part == ".." || part.contains(':') {
-            return Err(AppError::msg(crate::i18n::tr(
-                format!("压缩包包含不安全的路径：{rel}"),
-                format!("The archive contains an unsafe path: {rel}"),
-            )));
+            return Err(AppError::msg(crate::tr!("压缩包包含不安全的路径：{}", rel)));
         }
         path.push(part);
     }
@@ -680,16 +728,10 @@ fn write_target(
         fs::create_dir_all(parent)?;
     }
     let mut output = File::create(&destination).with_context(|| {
-        crate::i18n::tr(
-            format!("无法写入 {}", destination.display()),
-            format!("Failed to write {}", destination.display()),
-        )
+        crate::tr!("无法写入 {}", destination.display())
     })?;
     let bytes = io::copy(reader, &mut output).with_context(|| {
-        crate::i18n::tr(
-            format!("解压 {} 失败", destination.display()),
-            format!("Failed to extract {}", destination.display()),
-        )
+        crate::tr!("解压 {} 失败", destination.display())
     })?;
     stats.add(layer, bytes);
     Ok(())
@@ -700,27 +742,19 @@ fn extract_zip(
     temp_dir: &Path,
     plan: &Plan,
     stats: &mut Stats,
+    progress: Option<&Progress<'_>>,
 ) -> AppResult<()> {
     let file = File::open(archive_path).with_context(|| {
-        crate::i18n::tr(
-            format!("无法打开 {}", archive_path.display()),
-            format!("Failed to open {}", archive_path.display()),
-        )
+        crate::tr!("无法打开 {}", archive_path.display())
     })?;
     let mut archive = ZipArchive::new(file).with_context(|| {
-        crate::i18n::tr(
-            format!("无法读取 ZIP：{}", archive_path.display()),
-            format!("Failed to read ZIP: {}", archive_path.display()),
-        )
+        crate::tr!("无法读取 ZIP：{}", archive_path.display())
     })?;
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
             .with_context(|| {
-                crate::i18n::tr(
-                    format!("ZIP 条目损坏（{}）", archive_path.display()),
-                    format!("Corrupt ZIP entry ({})", archive_path.display()),
-                )
+                crate::tr!("ZIP 条目损坏（{}）", archive_path.display())
             })?;
         if entry.is_dir() {
             continue;
@@ -728,13 +762,13 @@ fn extract_zip(
         let name = entry
             .name()
             .with_context(|| {
-                crate::i18n::tr(
-                    format!("ZIP 文件名无效（{}）", archive_path.display()),
-                    format!("Invalid ZIP file name ({})", archive_path.display()),
-                )
+                crate::tr!("ZIP 文件名无效（{}）", archive_path.display())
             })?
             .to_string();
         write_target(temp_dir, plan, &name, &mut entry, stats)?;
+        if let Some(progress) = progress {
+            progress.report(stats);
+        }
     }
     Ok(())
 }
@@ -744,18 +778,13 @@ fn extract_7z(
     temp_dir: &Path,
     plan: &Plan,
     stats: &mut Stats,
+    progress: Option<&Progress<'_>>,
 ) -> AppResult<()> {
     let file = File::open(archive_path).with_context(|| {
-        crate::i18n::tr(
-            format!("无法打开 {}", archive_path.display()),
-            format!("Failed to open {}", archive_path.display()),
-        )
+        crate::tr!("无法打开 {}", archive_path.display())
     })?;
     let mut reader = ArchiveReader::new(file, Password::empty()).map_err(|e| {
-        AppError::msg(crate::i18n::tr(
-            format!("无法读取 7z：{}（{e}）", archive_path.display()),
-            format!("Failed to read 7z: {} ({e})", archive_path.display()),
-        ))
+        AppError::msg(crate::tr!("无法读取 7z：{}（{}）", archive_path.display(), e))
     })?;
     reader
         .for_each_entries(|entry, data| {
@@ -765,13 +794,13 @@ fn extract_7z(
             write_target(temp_dir, plan, entry.name(), data, stats).map_err(|e| {
                 sevenz_rust2::Error::Other(Cow::Owned(e.to_string()))
             })?;
+            if let Some(progress) = progress {
+                progress.report(stats);
+            }
             Ok(true)
         })
         .map_err(|e| {
-            AppError::msg(crate::i18n::tr(
-                format!("解压 7z 失败：{e}"),
-                format!("Failed to extract 7z: {e}"),
-            ))
+            AppError::msg(crate::tr!("解压 7z 失败：{}", e))
         })?;
     Ok(())
 }
@@ -813,10 +842,7 @@ pub fn install_archive(
     mods_dir: &Path,
     config_dir: &Path,
 ) -> AppResult<ModEntry> {
-    let format = archive_format(archive_path)?;
-    let raw_files = list_archive_files(archive_path, format)?;
-    let plan = build_plan(&raw_files)?;
-    extract_into_mod(archive_path, mods_dir, config_dir, format, &plan)
+    install_archive_with_progress(archive_path, mods_dir, config_dir, &[], None)
 }
 
 /// Installs an archive using the per-group classification chosen in the import
@@ -827,8 +853,23 @@ pub fn install_archive_with(
     config_dir: &Path,
     choices: &[ArchiveGroupChoice],
 ) -> AppResult<ModEntry> {
+    install_archive_with_progress(archive_path, mods_dir, config_dir, choices, None)
+}
+
+pub fn install_archive_with_progress(
+    archive_path: &Path,
+    mods_dir: &Path,
+    config_dir: &Path,
+    choices: &[ArchiveGroupChoice],
+    progress: Option<&dyn Fn(u64, u64, usize, usize)>,
+) -> AppResult<ModEntry> {
     let format = archive_format(archive_path)?;
-    let raw_files = list_archive_files(archive_path, format)?;
+    let entries = list_archive_entries(archive_path, format)?;
+    let sizes: HashMap<String, u64> = entries
+        .iter()
+        .filter_map(|(name, size)| normalize_raw(name).map(|key| (key, *size)))
+        .collect();
+    let raw_files: Vec<String> = entries.into_iter().map(|(name, _)| name).collect();
     let choice_map: HashMap<String, GroupKind> = choices
         .iter()
         .filter_map(|choice| {
@@ -836,7 +877,131 @@ pub fn install_archive_with(
         })
         .collect();
     let plan = build_choice_plan(&raw_files, &choice_map)?;
-    extract_into_mod(archive_path, mods_dir, config_dir, format, &plan)
+    let total_files = plan.targets.len();
+    let total_bytes: u64 = plan
+        .targets
+        .keys()
+        .map(|key| sizes.get(key).copied().unwrap_or(0))
+        .sum();
+    extract_into_mod(
+        archive_path,
+        mods_dir,
+        config_dir,
+        format,
+        &plan,
+        progress,
+        total_bytes,
+        total_files,
+    )
+}
+
+/// Installs an archive following its FOMOD `ModuleConfig.xml`: only the files
+/// of the selected plugins are written, each at the destination the FOMOD
+/// declares (relative to the game `Data` folder).
+pub fn install_archive_fomod(
+    archive_path: &Path,
+    mods_dir: &Path,
+    config_dir: &Path,
+    selected: &[String],
+    progress: Option<&dyn Fn(u64, u64, usize, usize)>,
+) -> AppResult<ModEntry> {
+    let format = archive_format(archive_path)?;
+    let entries = list_archive_entries(archive_path, format)?;
+    let sizes: HashMap<String, u64> = entries
+        .iter()
+        .filter_map(|(name, size)| normalize_raw(name).map(|key| (key, *size)))
+        .collect();
+    let raw_files: Vec<String> = entries.into_iter().map(|(name, _)| name).collect();
+    let prepared = prepare_entries(&raw_files);
+    let fomod_raw = prepared
+        .iter()
+        .find_map(|(raw, rel)| rel.eq_ignore_ascii_case("fomod/moduleconfig.xml").then(|| raw.clone()))
+        .ok_or_else(|| AppError::msg(crate::tr!("压缩包里没有找到 FOMOD 安装配置")))?;
+    let config = read_entry(archive_path, format, &fomod_raw, MAX_METADATA_BYTES)
+        .and_then(|bytes| crate::fomod::parse(&bytes))
+        .ok_or_else(|| AppError::msg(crate::tr!("无法读取 FOMOD 安装配置")))?;
+    if !fomod_has_file_mappings(&config) {
+        return install_archive_with_progress(archive_path, mods_dir, config_dir, &[], progress);
+    }
+    let plan = build_fomod_plan(&prepared, &config, selected)?;
+    let total_files = plan.targets.len();
+    let total_bytes: u64 = plan
+        .targets
+        .keys()
+        .map(|key| sizes.get(key).copied().unwrap_or(0))
+        .sum();
+    extract_into_mod(
+        archive_path,
+        mods_dir,
+        config_dir,
+        format,
+        &plan,
+        progress,
+        total_bytes,
+        total_files,
+    )
+}
+
+fn build_fomod_plan(
+    entries: &[(String, String)],
+    config: &crate::model::FomodConfig,
+    selected: &[String],
+) -> AppResult<Plan> {
+    let mut plugins = Vec::new();
+    for step in &config.steps {
+        for group in &step.groups {
+            for plugin in &group.plugins {
+                if selected.iter().any(|id| id == &plugin.id) {
+                    plugins.push(plugin);
+                }
+            }
+        }
+    }
+    if plugins.is_empty() {
+        return Err(AppError::msg(crate::tr!("还没有在 FOMOD 向导里选择要安装的选项")));
+    }
+    let mut targets: HashMap<String, (Layer, String)> = HashMap::new();
+    for plugin in plugins {
+        for mapping in &plugin.files {
+            let source = mapping.source.replace('\\', "/");
+            let source = source.trim_matches('/').to_ascii_lowercase();
+            if source.is_empty() {
+                continue;
+            }
+            let destination = mapping.destination.replace('\\', "/");
+            let destination = destination.trim_matches('/').to_string();
+            if mapping.is_folder {
+                let prefix = format!("{source}/");
+                for (raw, rel) in entries {
+                    let lower = rel.to_ascii_lowercase();
+                    if lower.starts_with(&prefix) {
+                        let rest = &rel[prefix.len()..];
+                        let target = if destination.is_empty() {
+                            rest.to_string()
+                        } else {
+                            format!("{destination}/{rest}")
+                        };
+                        targets.insert(raw.clone(), (Layer::Data, target));
+                    }
+                }
+            } else {
+                for (raw, rel) in entries {
+                    if rel.eq_ignore_ascii_case(&source) {
+                        let target = if destination.is_empty() {
+                            rel.clone()
+                        } else {
+                            destination.clone()
+                        };
+                        targets.insert(raw.clone(), (Layer::Data, target));
+                    }
+                }
+            }
+        }
+    }
+    if targets.is_empty() {
+        return Err(AppError::msg(crate::tr!("选中的 FOMOD 选项里没有可安装的文件")));
+    }
+    Ok(Plan { targets })
 }
 
 fn extract_into_mod(
@@ -845,31 +1010,33 @@ fn extract_into_mod(
     config_dir: &Path,
     format: ArchiveFormat,
     plan: &Plan,
+    progress: Option<&dyn Fn(u64, u64, usize, usize)>,
+    total_bytes: u64,
+    total_files: usize,
 ) -> AppResult<ModEntry> {
     if !archive_path.is_file() {
-        return Err(AppError::msg(crate::i18n::tr(
-            format!("找不到 Mod 压缩包：{}", archive_path.display()),
-            format!("Mod archive not found: {}", archive_path.display()),
-        )));
+        return Err(AppError::msg(crate::tr!("找不到 Mod 压缩包：{}", archive_path.display())));
     }
     fs::create_dir_all(mods_dir).with_context(|| {
-        crate::i18n::tr("无法创建 mods 目录", "Failed to create the mods directory")
+        crate::tr!("无法创建 mods 目录")
     })?;
     let mod_id = new_id("m");
     let temp_dir = mods_dir.join(format!("{mod_id}.partial"));
     let final_dir = mods_dir.join(&mod_id);
     if temp_dir.exists() || final_dir.exists() {
-        return Err(AppError::msg(crate::i18n::tr(
-            "生成的 Mod 标识发生冲突，请重试",
-            "Generated mod id collided; please try again",
-        )));
+        return Err(AppError::msg(crate::tr!("生成的 Mod 标识发生冲突，请重试")));
     }
     fs::create_dir_all(&temp_dir)?;
 
+    let progress = progress.map(|callback| Progress {
+        total_bytes,
+        total_files,
+        callback,
+    });
     let mut stats = Stats::default();
     let extraction = match format {
-        ArchiveFormat::Zip => extract_zip(archive_path, &temp_dir, plan, &mut stats),
-        ArchiveFormat::SevenZ => extract_7z(archive_path, &temp_dir, plan, &mut stats),
+        ArchiveFormat::Zip => extract_zip(archive_path, &temp_dir, plan, &mut stats, progress.as_ref()),
+        ArchiveFormat::SevenZ => extract_7z(archive_path, &temp_dir, plan, &mut stats, progress.as_ref()),
     };
     if let Err(error) = extraction {
         let _ = fs::remove_dir_all(&temp_dir);
@@ -887,15 +1054,9 @@ fn extract_into_mod(
     if stats.data_files == 0 && stats.root_files == 0 {
         let _ = fs::remove_dir_all(&temp_dir);
         if stats.config_files > 0 {
-            return Err(AppError::msg(crate::i18n::tr(
-                "这个压缩包只包含 INI 配置，配置已写入当前实例，没有需要安装的 Mod 文件",
-                "This archive only contains INI configuration; it was written into the current instance and there are no mod files to install",
-            )));
+            return Err(AppError::msg(crate::tr!("这个压缩包只包含 INI 配置，配置已写入当前实例，没有需要安装的 Mod 文件")));
         }
-        return Err(AppError::msg(crate::i18n::tr(
-            "压缩包中没有可安装的文件",
-            "The archive contains no installable files",
-        )));
+        return Err(AppError::msg(crate::tr!("压缩包中没有可安装的文件")));
     }
 
     if stats.data_files == 0 {
@@ -907,17 +1068,14 @@ fn extract_into_mod(
 
     let plugin_headers = collect_plugins(&temp_dir);
     fs::rename(&temp_dir, &final_dir).with_context(|| {
-        crate::i18n::tr(
-            format!("无法完成 Mod 安装：{}", final_dir.display()),
-            format!("Failed to finish the mod installation: {}", final_dir.display()),
-        )
+        crate::tr!("无法完成 Mod 安装：{}", final_dir.display())
     })?;
 
     let name = archive_path
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| crate::i18n::tr("未命名 Mod", "Unnamed Mod"));
+        .unwrap_or_else(|| crate::tr!("未命名 Mod"));
     Ok(ModEntry {
         id: mod_id,
         name,
@@ -933,6 +1091,19 @@ fn extract_into_mod(
         installed_at: now_ms(),
         plugin_headers,
     })
+}
+
+struct Progress<'a> {
+    total_bytes: u64,
+    total_files: usize,
+    callback: &'a dyn Fn(u64, u64, usize, usize),
+}
+
+impl Progress<'_> {
+    fn report(&self, stats: &Stats) {
+        let done_files = (stats.data_files + stats.root_files + stats.config_files) as usize;
+        (self.callback)(stats.size_bytes, self.total_bytes, done_files, self.total_files);
+    }
 }
 
 #[cfg(test)]
@@ -1113,5 +1284,102 @@ mod tests {
             .join(&installed.id)
             .join("data/textures/seven.dds")
             .is_file());
+    }
+
+    #[test]
+    fn info_only_fomod_falls_back_to_archive_classification() {
+        let dir = tempfile::tempdir().unwrap();
+        let archive_path = dir.path().join("Prereq.zip");
+        let xml = r#"<?xml version="1.0" encoding="utf-16"?>
+<config>
+  <moduleName>前置包</moduleName>
+  <installSteps><installStep name="说明"><optionalFileGroups>
+    <group name="错误" type="SelectAny"><plugins>
+      <plugin name="说明">
+        <description>仅说明</description>
+        <image path="fomod\pic.png" />
+        <typeDescriptor><type name="NotUsable" /></typeDescriptor>
+      </plugin>
+    </plugins></group>
+  </optionalFileGroups></installStep></installSteps>
+</config>"#;
+        let mut encoded = vec![0xFF, 0xFE];
+        for unit in xml.encode_utf16() {
+            encoded.extend_from_slice(&unit.to_le_bytes());
+        }
+        let mut plugin = Vec::new();
+        plugin.extend_from_slice(b"TES4");
+        plugin.extend_from_slice(&0u32.to_le_bytes());
+        plugin.extend_from_slice(&0u32.to_le_bytes());
+        plugin.extend_from_slice(&0u32.to_le_bytes());
+        plugin.extend_from_slice(&[0u8; 8]);
+        {
+            let file = File::create(&archive_path).unwrap();
+            let mut writer = zip::ZipWriter::new(file);
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Deflated);
+            writer.start_file("fomod/ModuleConfig.xml", options).unwrap();
+            writer.write_all(&encoded).unwrap();
+            writer.start_file("fomod/pic.png", options).unwrap();
+            writer.write_all(b"PNGDATA").unwrap();
+            writer.start_file("Data/Info.esp", options).unwrap();
+            writer.write_all(&plugin).unwrap();
+            writer.start_file("skse64_loader.exe", options).unwrap();
+            writer.write_all(b"loader").unwrap();
+            writer.finish().unwrap();
+        }
+
+        let preview = scan_archive(&archive_path).unwrap();
+        assert!(preview.fomod.is_none(), "info-only FOMOD must not open the choice wizard");
+        assert!(preview.fomod_present);
+        assert!(preview.warnings.iter().any(|warning| warning.contains("FOMOD")));
+        assert!(preview.groups.iter().any(|group| group.kind == "root"));
+
+        let (bytes, mime) = read_fomod_image(&archive_path, r"fomod\pic.png").unwrap();
+        assert_eq!(bytes, b"PNGDATA");
+        assert_eq!(mime, "image/png");
+
+        let mods_dir = dir.path().join("mods");
+        let config_dir = dir.path().join("config");
+        let installed = install_archive_fomod(&archive_path, &mods_dir, &config_dir, &[], None).unwrap();
+        assert_eq!(installed.file_count, 1);
+        assert_eq!(installed.root_file_count, 1);
+        assert!(mods_dir.join(&installed.id).join("data/Info.esp").is_file());
+        assert!(mods_dir.join(&installed.id).join("root/skse64_loader.exe").is_file());
+    }
+
+    #[test]
+    fn only_info_only_fomods_fall_back() {
+        let with_files = crate::fomod::parse(
+            br#"<config><moduleName>Mod</moduleName><installSteps><installStep name="Step">
+<optionalFileGroups><group name="Group" type="SelectAny"><plugins><plugin name="Patch">
+<files><folder source="Patch" destination="" /></files>
+<typeDescriptor><type name="Optional" /></typeDescriptor>
+</plugin></plugins></group></optionalFileGroups>
+</installStep></installSteps></config>"#,
+        )
+        .unwrap();
+        assert!(fomod_has_file_mappings(&with_files));
+
+        let locked_only = crate::fomod::parse(
+            br#"<config><moduleName>Info</moduleName><installSteps><installStep name="Step">
+<optionalFileGroups><group name="Group" type="SelectAny"><plugins><plugin name="Info">
+<files><folder source="Info" destination="" /></files>
+<typeDescriptor><type name="NotUsable" /></typeDescriptor>
+</plugin></plugins></group></optionalFileGroups>
+</installStep></installSteps></config>"#,
+        )
+        .unwrap();
+        assert!(fomod_has_file_mappings(&locked_only));
+
+        let info_only = crate::fomod::parse(
+            br#"<config><moduleName>Info</moduleName><installSteps><installStep name="Step">
+<optionalFileGroups><group name="Group" type="SelectAny"><plugins><plugin name="Info">
+<typeDescriptor><type name="NotUsable" /></typeDescriptor>
+</plugin></plugins></group></optionalFileGroups>
+</installStep></installSteps></config>"#,
+        )
+        .unwrap();
+        assert!(!fomod_has_file_mappings(&info_only));
     }
 }

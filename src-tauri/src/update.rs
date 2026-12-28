@@ -73,24 +73,15 @@ fn fetch_latest_json() -> AppResult<Value> {
     ])
     .output()
     .map_err(|error| {
-        AppError::msg(crate::i18n::tr(
-            format!("无法启动系统组件 curl.exe 检查更新（{error}）"),
-            format!("Failed to start the system component curl.exe to check for updates ({error})"),
-        ))
+        AppError::msg(crate::tr!("无法启动系统组件 curl.exe 检查更新（{}）", error))
     })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(AppError::msg(crate::i18n::tr(
-            format!("无法连接 GitHub 检查更新：{}", clean_error(&stderr)),
-            format!("Failed to reach GitHub to check for updates: {}", clean_error(&stderr)),
-        )));
+        return Err(AppError::msg(crate::tr!("无法连接 GitHub 检查更新：{}", clean_error(&stderr))));
     }
     let text = String::from_utf8_lossy(&output.stdout);
     let value: Value = serde_json::from_str(&text).map_err(|_| {
-        AppError::msg(crate::i18n::tr(
-            "GitHub 返回了无法解析的更新信息",
-            "GitHub returned update information that could not be parsed",
-        ))
+        AppError::msg(crate::tr!("GitHub 返回了无法解析的更新信息"))
     })?;
     if value.get("tag_name").and_then(Value::as_str).is_none() {
         let message = value
@@ -98,15 +89,9 @@ fn fetch_latest_json() -> AppResult<Value> {
             .and_then(Value::as_str)
             .map(clean_error)
             .unwrap_or_else(|| {
-                crate::i18n::tr(
-                    "仓库还没有发布任何 Release",
-                    "the repository has not published any release yet",
-                )
+                crate::tr!("仓库还没有发布任何 Release")
             });
-        return Err(AppError::msg(crate::i18n::tr(
-            format!("GitHub 仓库暂无可用 Release：{message}"),
-            format!("No usable release is available on GitHub: {message}"),
-        )));
+        return Err(AppError::msg(crate::tr!("GitHub 仓库暂无可用 Release：{}", message)));
     }
     Ok(value)
 }
@@ -198,10 +183,7 @@ fn select_asset(assets: &[AssetInfo]) -> Option<&AssetInfo> {
 pub fn check_update() -> AppResult<UpdateInfo> {
     let value = fetch_latest_json()?;
     let release = parse_release(&value).ok_or_else(|| {
-        AppError::msg(crate::i18n::tr(
-            "GitHub 返回的 Release 信息不完整",
-            "The release information returned by GitHub is incomplete",
-        ))
+        AppError::msg(crate::tr!("GitHub 返回的 Release 信息不完整"))
     })?;
     let current = env!("CARGO_PKG_VERSION").to_string();
     let latest = normalize_tag(&release.tag);
@@ -262,30 +244,18 @@ pub fn download_update(app: &AppHandle, version: &str) -> AppResult<DownloadedUp
 fn download_update_inner(app: Option<&AppHandle>, version: &str) -> AppResult<DownloadedUpdate> {
     let value = fetch_latest_json()?;
     let release = parse_release(&value).ok_or_else(|| {
-        AppError::msg(crate::i18n::tr(
-            "GitHub 返回的 Release 信息不完整",
-            "The release information returned by GitHub is incomplete",
-        ))
+        AppError::msg(crate::tr!("GitHub 返回的 Release 信息不完整"))
     })?;
     let latest = normalize_tag(&release.tag);
     if !version.trim().is_empty() && normalize_tag(version) != latest {
-        return Err(AppError::msg(crate::i18n::tr(
-            format!("GitHub 上的最新版本已变为 v{latest}，请重新检查更新后再下载"),
-            format!("The latest version on GitHub is now v{latest}; check for updates again before downloading"),
-        )));
+        return Err(AppError::msg(crate::tr!("GitHub 上的最新版本已变为 v{}，请重新检查更新后再下载", latest)));
     }
     let asset = select_asset(&release.assets).ok_or_else(|| {
-        AppError::msg(crate::i18n::tr(
-            "这个 Release 没有提供 Windows 安装包",
-            "This release does not provide a Windows installer",
-        ))
+        AppError::msg(crate::tr!("这个 Release 没有提供 Windows 安装包"))
     })?;
     let dir = update_temp_dir();
     fs::create_dir_all(&dir).with_context(|| {
-        crate::i18n::tr(
-            format!("无法创建更新缓存目录 {}", dir.display()),
-            format!("Failed to create the update cache directory {}", dir.display()),
-        )
+        crate::tr!("无法创建更新缓存目录 {}", dir.display())
     })?;
     let file_name = safe_file_name(&asset.name);
     let final_path = dir.join(&file_name);
@@ -325,10 +295,7 @@ fn download_update_inner(app: Option<&AppHandle>, version: &str) -> AppResult<Do
     .stderr(Stdio::piped())
     .spawn()
     .map_err(|error| {
-        AppError::msg(crate::i18n::tr(
-            format!("无法启动下载（{error}）"),
-            format!("Failed to start the download ({error})"),
-        ))
+        AppError::msg(crate::tr!("无法启动下载（{}）", error))
     })?;
 
     let mut stderr_pipe = child.stderr.take();
@@ -346,10 +313,7 @@ fn download_update_inner(app: Option<&AppHandle>, version: &str) -> AppResult<Do
             Err(error) => {
                 let _ = child.kill();
                 let _ = fs::remove_file(&part_path);
-                return Err(AppError::msg(crate::i18n::tr(
-                    format!("下载更新失败：{error}"),
-                    format!("Failed to download the update: {error}"),
-                )));
+                return Err(AppError::msg(crate::tr!("下载更新失败：{}", error)));
             }
         }
     };
@@ -359,42 +323,27 @@ fn download_update_inner(app: Option<&AppHandle>, version: &str) -> AppResult<Do
     }
     if !status.success() {
         let _ = fs::remove_file(&part_path);
-        return Err(AppError::msg(crate::i18n::tr(
-            format!("下载更新失败：{}", clean_error(&stderr_text)),
-            format!("Failed to download the update: {}", clean_error(&stderr_text)),
-        )));
+        return Err(AppError::msg(crate::tr!("下载更新失败：{}", clean_error(&stderr_text))));
     }
     let size = fs::metadata(&part_path)
         .map(|m| m.len())
         .with_context(|| {
-            crate::i18n::tr(
-                "下载完成但找不到安装包",
-                "The download finished but the installer could not be found",
-            )
+            crate::tr!("下载完成但找不到安装包")
         })?;
     if size == 0 {
         let _ = fs::remove_file(&part_path);
-        return Err(AppError::msg(crate::i18n::tr(
-            "下载的更新包为空，请稍后重试",
-            "The downloaded update package is empty; try again later",
-        )));
+        return Err(AppError::msg(crate::tr!("下载的更新包为空，请稍后重试")));
     }
     if total > 0 && size != total {
         let _ = fs::remove_file(&part_path);
-        return Err(AppError::msg(crate::i18n::tr(
-            format!("下载的更新包大小不一致（预期 {total} 字节，实际 {size} 字节），请重试"),
-            format!("The downloaded update package size does not match (expected {total} bytes, got {size} bytes); try again"),
-        )));
+        return Err(AppError::msg(crate::tr!("下载的更新包大小不一致（预期 {} 字节，实际 {} 字节），请重试", total, size)));
     }
     if final_path.exists() {
         let _ = fs::remove_file(&final_path);
     }
     fs::rename(&part_path, &final_path)
         .with_context(|| {
-            crate::i18n::tr(
-                format!("无法保存更新包 {}", final_path.display()),
-                format!("Failed to save the update package {}", final_path.display()),
-            )
+            crate::tr!("无法保存更新包 {}", final_path.display())
         })?;
     emit(total.max(size));
     Ok(DownloadedUpdate {
@@ -408,22 +357,13 @@ fn download_update_inner(app: Option<&AppHandle>, version: &str) -> AppResult<Do
 /// launcher so the installer can replace its files.
 pub fn install_update(app: &AppHandle, path: &str) -> AppResult<()> {
     let dir = fs::canonicalize(update_temp_dir()).map_err(|_| {
-        AppError::msg(crate::i18n::tr(
-            "还没有下载更新，请先下载",
-            "No update has been downloaded yet; download it first",
-        ))
+        AppError::msg(crate::tr!("还没有下载更新，请先下载"))
     })?;
     let file = fs::canonicalize(Path::new(path)).map_err(|_| {
-        AppError::msg(crate::i18n::tr(
-            "找不到已下载的更新包，请重新下载",
-            "The downloaded update package could not be found; download it again",
-        ))
+        AppError::msg(crate::tr!("找不到已下载的更新包，请重新下载"))
     })?;
     if !file.starts_with(&dir) {
-        return Err(AppError::msg(crate::i18n::tr(
-            "只能安装通过本应用下载的更新包",
-            "Only update packages downloaded through this application can be installed",
-        )));
+        return Err(AppError::msg(crate::tr!("只能安装通过本应用下载的更新包")));
     }
     let is_exe = file
         .extension()
@@ -431,10 +371,7 @@ pub fn install_update(app: &AppHandle, path: &str) -> AppResult<()> {
         .map(|ext| ext.eq_ignore_ascii_case("exe"))
         .unwrap_or(false);
     if !is_exe || !file.is_file() {
-        return Err(AppError::msg(crate::i18n::tr(
-            "更新包格式不正确，请重新下载",
-            "The update package format is invalid; download it again",
-        )));
+        return Err(AppError::msg(crate::tr!("更新包格式不正确，请重新下载")));
     }
     let mut command = Command::new(&file);
     command
@@ -450,10 +387,7 @@ pub fn install_update(app: &AppHandle, path: &str) -> AppResult<()> {
     command
         .spawn()
         .with_context(|| {
-            crate::i18n::tr(
-                "无法启动更新安装程序",
-                "Failed to start the update installer",
-            )
+            crate::tr!("无法启动更新安装程序")
         })?;
     let handle = app.clone();
     thread::spawn(move || {
@@ -477,7 +411,7 @@ pub fn open_release_page() -> AppResult<()> {
     }
     command
         .spawn()
-        .with_context(|| crate::i18n::tr("无法打开浏览器", "Failed to open the browser"))?;
+        .with_context(|| crate::tr!("无法打开浏览器"))?;
     Ok(())
 }
 

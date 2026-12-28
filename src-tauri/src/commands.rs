@@ -1,15 +1,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
-use tauri::State;
+use base64::Engine as _;
+use tauri::{Emitter, State};
 
 use crate::error::AppResult;
-use crate::i18n::tr;
 use crate::launch;
 use crate::model::{
     ArchiveGroupChoice, BaseInfo, Dashboard, DataDirChangeResult, DataDirInfo, DownloadedUpdate,
     ErrorCenterReport, InstanceDetail, LaunchResult, PreflightReport, RepairResult,
-    SaveImportResult, RuntimeStatus, UpdateInfo,
+    SaveBackupSettings, SaveImportResult, RuntimeStatus, UpdateInfo,
 };
 use crate::report;
 use crate::store::Store;
@@ -57,10 +57,7 @@ pub fn get_dashboard(state: State<'_, AppState>) -> Result<Dashboard, String> {
 #[tauri::command]
 pub fn pick_folder() -> Option<String> {
     rfd::FileDialog::new()
-        .set_title(tr(
-            "选择 Skyrim Special Edition 游戏目录",
-            "Select the Skyrim Special Edition directory",
-        ))
+        .set_title(crate::tr!("选择 Skyrim Special Edition 游戏目录"))
         .pick_folder()
         .map(|path| path.to_string_lossy().to_string())
 }
@@ -68,11 +65,8 @@ pub fn pick_folder() -> Option<String> {
 #[tauri::command]
 pub fn pick_archives() -> Vec<String> {
     rfd::FileDialog::new()
-        .set_title(tr(
-            "选择要导入的 Mod 压缩包",
-            "Select mod archives to import",
-        ))
-        .add_filter(tr("Mod 压缩包", "Mod archives"), &["zip", "7z"])
+        .set_title(crate::tr!("选择要导入的 Mod 压缩包"))
+        .add_filter(crate::tr!("Mod 压缩包"), &["zip", "7z"])
         .pick_files()
         .unwrap_or_default()
         .into_iter()
@@ -95,9 +89,9 @@ pub fn create_instance(
     state: State<'_, AppState>,
     name: String,
     accent: String,
-    steam_saves: bool,
+    save_mode: String,
 ) -> Result<InstanceDetail, String> {
-    cmd(store(&state).create_instance(&name, &accent, steam_saves))
+    cmd(store(&state).create_instance(&name, &accent, &save_mode))
 }
 
 #[tauri::command(async)]
@@ -140,13 +134,74 @@ pub fn scan_archive(archive_path: String) -> Result<crate::model::ArchivePreview
 }
 
 #[tauri::command(async)]
+pub fn read_fomod_image(archive_path: String, image_path: String) -> Result<String, String> {
+    cmd((|| {
+        let (bytes, mime) =
+            crate::archive::read_fomod_image(Path::new(&archive_path), &image_path)?;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+        Ok(format!("data:{mime};base64,{encoded}"))
+    })())
+}
+
+#[tauri::command(async)]
 pub fn install_mod_with(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     instance_id: String,
     archive_path: String,
     choices: Vec<ArchiveGroupChoice>,
 ) -> Result<InstanceDetail, String> {
-    cmd(store(&state).install_mod_with(&instance_id, Path::new(&archive_path), &choices))
+    let progress = mod_install_progress(app, archive_path.clone());
+    cmd(store(&state).install_mod_with(
+        &instance_id,
+        Path::new(&archive_path),
+        &choices,
+        Some(&progress),
+    ))
+}
+
+#[tauri::command(async)]
+pub fn install_mod_fomod(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    instance_id: String,
+    archive_path: String,
+    selected: Vec<String>,
+) -> Result<InstanceDetail, String> {
+    let progress = mod_install_progress(app, archive_path.clone());
+    cmd(store(&state).install_mod_fomod(
+        &instance_id,
+        Path::new(&archive_path),
+        &selected,
+        Some(&progress),
+    ))
+}
+
+/// Emits `mod-install-progress` for the import progress bar. Events are
+/// throttled to one per 120 ms (plus the final one) so a 25 000 file pack does
+/// not flood the webview.
+fn mod_install_progress(
+    app: tauri::AppHandle,
+    archive_path: String,
+) -> impl Fn(u64, u64, usize, usize) {
+    let last = std::cell::Cell::new(0i64);
+    move |done: u64, total: u64, done_files: usize, total_files: usize| {
+        let now = crate::util::now_ms();
+        if done < total && now.saturating_sub(last.get()) < 120 {
+            return;
+        }
+        last.set(now);
+        let _ = app.emit(
+            "mod-install-progress",
+            crate::model::ModInstallProgress {
+                archive_path: archive_path.clone(),
+                done_bytes: done,
+                total_bytes: total,
+                done_files,
+                total_files,
+            },
+        );
+    }
 }
 
 #[tauri::command(async)]
@@ -167,6 +222,15 @@ pub fn move_mod(
     direction: i32,
 ) -> Result<InstanceDetail, String> {
     cmd(store(&state).move_mod(&instance_id, &mod_id, direction))
+}
+
+#[tauri::command(async)]
+pub fn reorder_mods(
+    state: State<'_, AppState>,
+    instance_id: String,
+    ordered_ids: Vec<String>,
+) -> Result<InstanceDetail, String> {
+    cmd(store(&state).reorder_mods(&instance_id, ordered_ids))
 }
 
 #[tauri::command(async)]
@@ -207,6 +271,48 @@ pub fn delete_save(
 }
 
 #[tauri::command(async)]
+pub fn delete_all_saves(state: State<'_, AppState>, id: String) -> Result<InstanceDetail, String> {
+    cmd(store(&state).delete_all_saves(&id))
+}
+
+#[tauri::command(async)]
+pub fn update_save_backup_settings(
+    state: State<'_, AppState>,
+    id: String,
+    settings: SaveBackupSettings,
+) -> Result<InstanceDetail, String> {
+    cmd(store(&state).update_save_backup_settings(&id, settings))
+}
+
+#[tauri::command(async)]
+pub fn rename_backup(
+    state: State<'_, AppState>,
+    id: String,
+    backup_id: String,
+    name: String,
+) -> Result<InstanceDetail, String> {
+    cmd(store(&state).rename_backup(&id, &backup_id, &name))
+}
+
+#[tauri::command(async)]
+pub fn delete_backup(
+    state: State<'_, AppState>,
+    id: String,
+    backup_id: String,
+) -> Result<InstanceDetail, String> {
+    cmd(store(&state).delete_backup(&id, &backup_id))
+}
+
+#[tauri::command(async)]
+pub fn restore_backup(
+    state: State<'_, AppState>,
+    id: String,
+    backup_id: String,
+) -> Result<InstanceDetail, String> {
+    cmd(store(&state).restore_backup(&id, &backup_id))
+}
+
+#[tauri::command(async)]
 pub fn repair_missing_masters(
     state: State<'_, AppState>,
     id: String,
@@ -225,18 +331,15 @@ pub fn export_error_report(
     let report_text = report::build_error_report(&store, id.as_deref(), &title, &message);
     let default_name = report::default_error_file_name();
     let Some(path) = rfd::FileDialog::new()
-        .set_title(tr("导出错误信息", "Export error report"))
+        .set_title(crate::tr!("导出错误信息"))
         .set_file_name(default_name.as_str())
-        .add_filter(tr("文本文件", "Text files"), &["txt"])
+        .add_filter(crate::tr!("文本文件"), &["txt"])
         .save_file()
     else {
         return Ok(None);
     };
     report::write_report(&path, &report_text).map_err(|error| {
-        tr(
-            format!("无法写入错误报告：{error}"),
-            format!("Failed to write the error report: {error}"),
-        )
+        crate::tr!("无法写入错误报告：{}", error)
     })?;
     Ok(Some(path.to_string_lossy().to_string()))
 }
@@ -246,7 +349,7 @@ pub fn open_report_folder(path: String) -> Result<(), String> {
     let report_path = Path::new(&path);
     let parent = report_path
         .parent()
-        .ok_or_else(|| tr("无效的报告路径", "Invalid report path"))?;
+        .ok_or_else(|| crate::tr!("无效的报告路径"))?;
     cmd(open_in_explorer(parent))
 }
 
@@ -277,7 +380,7 @@ pub fn open_data_folder(state: State<'_, AppState>) -> Result<(), String> {
 pub fn open_base_folder(state: State<'_, AppState>) -> Result<(), String> {
     let path = store(&state)
         .config_base_path()
-        .ok_or_else(|| tr("尚未登记游戏本体", "No shared game base registered yet"))?;
+        .ok_or_else(|| crate::tr!("尚未登记游戏本体"))?;
     cmd(open_in_explorer(&path))
 }
 
@@ -320,7 +423,7 @@ pub fn get_data_dir_info(state: State<'_, AppState>) -> Result<DataDirInfo, Stri
 #[tauri::command]
 pub fn pick_data_dir() -> Option<String> {
     rfd::FileDialog::new()
-        .set_title(tr("选择启动器数据目录", "Select the launcher data directory"))
+        .set_title(crate::tr!("选择启动器数据目录"))
         .pick_folder()
         .map(|path| path.to_string_lossy().to_string())
 }

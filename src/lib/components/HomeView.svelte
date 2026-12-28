@@ -38,7 +38,11 @@
 
   const base = $derived(dashboard.base);
   const accentClass = (accent: string) => `accent-${accent || "frost"}`;
-  const warningText = $derived(base && base.warnings.length ? base.warnings.join("  ·  ") : "");
+  // SKSE 警告不再在主页横幅里重复：实例自己的 Mod 也可以提供 skse64_loader.exe，
+  // 本体的 SKSE 状态已经由上方横幅里的标签单独表示。
+  const warningText = $derived(
+    (base?.warnings ?? []).filter((warning) => !warning.toLowerCase().includes("skse64")).join("  ·  ")
+  );
   const runningById = $derived(
     new Map<string, RunningGame>(running.map((game) => [game.instanceId, game]))
   );
@@ -56,33 +60,27 @@
     <div class="welcome-mark">
       <BrandMark size={98} />
     </div>
-    <div class="eyebrow welcome-eyebrow">{t("花际启动器", "Hua Skyrim Launcher")}</div>
+    <div class="eyebrow welcome-eyebrow">{t("花际启动器")}</div>
     <h1>
-      {t("把每一段天际，", "Keep every Skyrim journey")}<br />
-      {t("留在自己的世界。", "in a world of its own.")}
+      {t("把每一段天际，")}<br />
+      {t("留在自己的世界。")}
     </h1>
     <p>
-      {t(
-        "选择一份已经准备好的《上古卷轴5：天际特别版》本体，启动器会以它为共同底座，为你生成互不打扰的实例。每个实例都有独立的 mod、存档、INI 与根目录层。",
-        "Choose a ready-to-use Skyrim Special Edition game base. The launcher uses it as a shared foundation and creates isolated instances for you. Each instance has its own mods, saves, INI files and root-layer files."
-      )}
+      {t("选择一份已经准备好的《上古卷轴5：天际特别版》本体，启动器会以它为共同底座，为你生成互不打扰的实例。每个实例都有独立的 mod、存档、INI 与根目录层。")}
     </p>
     <div class="welcome-actions">
       <BaseScanButton onregistered={onBaseRegistered} />
       <button class="btn btn-lg" onclick={onPickBase}>
         <Icon name="folder" size={17} />
-        {t("手动选择目录", "Choose folder manually")}
+        {t("手动选择目录")}
       </button>
       <button class="btn btn-lg" onclick={onOpenData}>
         <Icon name="database" size={17} />
-        {t("打开数据目录", "Open data directory")}
+        {t("打开数据目录")}
       </button>
     </div>
     <p class="welcome-note">
-      {t(
-        "启动器不提供游戏下载。建议选择干净的 Skyrim Special Edition 本体，并提前安装对应版本的 SKSE。",
-        "The launcher does not provide game downloads. Use a clean Skyrim Special Edition game base and install the matching SKSE version beforehand."
-      )}
+      {t("启动器不提供游戏下载。建议选择干净的 Skyrim Special Edition 本体，并提前安装对应版本的 SKSE。")}
     </p>
   </section>
 {:else}
@@ -90,17 +88,14 @@
     <div class="page-head">
       <div>
         <div class="eyebrow">YOUR WORLDS</div>
-        <h1 class="page-title">{t("我的实例", "My Instances")}</h1>
+        <h1 class="page-title">{t("我的实例")}</h1>
         <p class="page-subtitle">
-          {t(
-            "每个实例都是一段独立的天际旅程，共享同一份游戏本体。",
-            "Every instance is a separate Skyrim journey that shares the same game base."
-          )}
+          {t("每个实例都是一段独立的天际旅程，共享同一份游戏本体。")}
         </p>
       </div>
       <button class="btn btn-primary btn-lg" onclick={onCreate} disabled={!base.valid}>
         <Icon name="plus" size={17} />
-        {t("新建实例", "New Instance")}
+        {t("新建实例")}
       </button>
     </div>
 
@@ -118,21 +113,21 @@
       <div class="base-tags">
         {#if base.gameVersion}<span class="tag">{base.gameVersion}</span>{/if}
         <span class={`tag ${base.sksePresent ? "success" : "danger"}`}>
-          {base.sksePresent ? "SKSE ✓" : t("缺少 SKSE", "SKSE missing")}
+          {base.sksePresent ? "SKSE ✓" : t("缺少 SKSE")}
         </span>
-        <span class="tag">{t(`${base.pluginCount} 个本体插件`, `${base.pluginCount} base plugins`)}</span>
+        <span class="tag">{t("{0} 个本体插件", [base.pluginCount])}</span>
         <button class="btn btn-sm" onclick={onOpenBase}>
           <Icon name="folder" size={14} />
-          {t("打开", "Open")}
+          {t("打开")}
         </button>
-        <button class="btn btn-sm" onclick={onPickBase}>{t("更换", "Change")}</button>
+        <button class="btn btn-sm" onclick={onPickBase}>{t("更换")}</button>
       </div>
     </div>
 
     {#if !base.valid}
       <div class="notice-strip danger">
         <Icon name="alert" size={17} />
-        <span>{base.errors.join(t("；", "; ")) || t("游戏本体不可用，请重新选择。", "The game base is unavailable. Please choose it again.")}</span>
+        <span>{base.errors.join(t("；")) || t("游戏本体不可用，请重新选择。")}</span>
       </div>
     {:else if warningText}
       <div class="notice-strip">
@@ -154,21 +149,25 @@
           </div>
           <h2 class="card-name">{instance.name}</h2>
           <div class="card-meta">
-            <span class={`tag${instance.steamSaves ? " gold" : ""}`}>
-              {instance.steamSaves ? t("Steam 存档", "Steam saves") : t("新存档", "New saves")}
+            <span class={`tag${instance.saveMode !== "new" || instance.steamSaves ? " gold" : ""}`}>
+              {instance.saveMode === "mirror"
+                ? t("Steam 云同步")
+                : instance.saveMode === "copy" || instance.steamSaves
+                  ? t("Steam 存档")
+                  : t("新存档")}
             </span>
             <span class="tag">{instance.modCount} Mod</span>
-            <span class="tag">{t(`${instance.saveCount} 存档`, `${instance.saveCount} saves`)}</span>
+            <span class="tag">{t("{0} 存档", [instance.saveCount])}</span>
             {#if instance.missingMasterCount > 0}
               <span class="tag danger">
-                {t(`缺前置 ${instance.missingMasterCount}`, `Missing masters ${instance.missingMasterCount}`)}
+                {t("缺前置 {0}", [instance.missingMasterCount])}
               </span>
             {/if}
           </div>
           <div class="card-bottom">
             <span class="card-last">
               {#if game}
-                <span class="running-dot"></span>{t("运行中", "Running")} · {formatDurationShort(game.elapsedMs)}
+                <span class="running-dot"></span>{t("运行中")} · {formatDurationShort(game.elapsedMs)}
               {:else}
                 {relativeTime(instance.lastPlayedAt)}
               {/if}
@@ -186,16 +185,16 @@
             >
               {#if game && stoppingId === instance.id}
                 <span class="spinner" style="width: 14px; height: 14px;"></span>
-                {t("停止中", "Stopping")}
+                {t("停止中")}
               {:else if game}
                 <Icon name="stop" size={13} />
-                {t("停止", "Stop")}
+                {t("停止")}
               {:else if busyId === instance.id}
                 <span class="spinner" style="width: 14px; height: 14px;"></span>
-                {t("启动中", "Starting")}
+                {t("启动中")}
               {:else}
                 <Icon name="play" size={13} />
-                {t("启动", "Launch")}
+                {t("启动")}
               {/if}
             </button>
           </div>
@@ -203,7 +202,7 @@
       {/each}
       <button class="create-card" onclick={onCreate} disabled={!base.valid}>
         <span class="create-plus"><Icon name="plus" size={19} /></span>
-        <span>{t("创建新的实例", "Create a new instance")}</span>
+        <span>{t("创建新的实例")}</span>
       </button>
     </div>
   </div>

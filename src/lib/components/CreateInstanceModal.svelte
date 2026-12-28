@@ -9,13 +9,13 @@
   type Props = {
     open: boolean;
     onClose: () => void;
-    onCreated: (detail: InstanceDetail, steamSaves: boolean) => void;
+    onCreated: (detail: InstanceDetail, saveMode: string) => void;
   };
   let { open, onClose, onCreated }: Props = $props();
 
   let name = $state("");
   let accent = $state<Accent>("frost");
-  let steamSaves = $state(false);
+  let saveMode = $state<"new" | "copy" | "mirror">("new");
   let busy = $state(false);
   let error = $state("");
 
@@ -23,7 +23,7 @@
     if (open) {
       name = "";
       accent = "frost";
-      steamSaves = false;
+      saveMode = "new";
       busy = false;
       error = "";
     }
@@ -32,14 +32,14 @@
   async function submit(event?: SubmitEvent) {
     event?.preventDefault();
     if (!name.trim()) {
-      error = t("给这个实例起个名字吧", "Give this instance a name first");
+      error = t("给这个实例起个名字吧");
       return;
     }
     busy = true;
     error = "";
     try {
-      const detail = await api.createInstance(name.trim(), accent, steamSaves);
-      onCreated(detail, steamSaves);
+      const detail = await api.createInstance(name.trim(), accent, saveMode);
+      onCreated(detail, saveMode);
     } catch (cause) {
       error = errorText(cause);
     } finally {
@@ -50,11 +50,8 @@
 
 <Modal
   {open}
-  title={t("新建实例", "New Instance")}
-  subtitle={t(
-    "每个实例都会拥有独立的 mods、存档、INI 与根目录层。",
-    "Each instance gets its own mods, saves, INI files and root-layer files."
-  )}
+  title={t("新建实例")}
+  subtitle={t("每个实例都会拥有独立的 mods、存档、INI 与根目录层。")}
   width="540px"
   {onClose}
 >
@@ -62,30 +59,32 @@
     <div class={`create-preview accent-${accent}`}>
       <div class="preview-emblem"><Icon name="spark" size={21} /></div>
       <div>
-        <strong>{name.trim() || t("未命名实例", "Untitled instance")}</strong>
+        <strong>{name.trim() || t("未命名实例")}</strong>
         <span>
-          {steamSaves
-            ? t("沿用 Steam 云存档 · 独立 Mod · 独立配置", "Steam cloud saves · Isolated mods · Isolated config")
-            : t("从新存档开始 · 独立 Mod · 独立配置", "Start with new saves · Isolated mods · Isolated config")}
+          {saveMode === "mirror"
+            ? t("Steam 云同步 · 独立 Mod · 独立配置")
+            : saveMode === "copy"
+              ? t("沿用 Steam 云存档 · 独立 Mod · 独立配置")
+              : t("从新存档开始 · 独立 Mod · 独立配置")}
         </span>
       </div>
       <div class="preview-art"><RuneArt size={140} /></div>
     </div>
 
     <div class="form-row">
-      <label class="field-label" for="instance-name">{t("实例名称", "Instance name")}</label>
+      <label class="field-label" for="instance-name">{t("实例名称")}</label>
       <input
         id="instance-name"
         class="input"
         bind:value={name}
         maxlength="48"
-        placeholder={t("例如：纯净档、整合包、测试环境", "e.g. Vanilla, Modpack, Testing")}
+        placeholder={t("例如：纯净档、整合包、测试环境")}
         autofocus
       />
     </div>
 
     <div class="form-row">
-      <span class="field-label">{t("主题色", "Accent color")}</span>
+      <span class="field-label">{t("主题色")}</span>
       <div class="accent-picker">
         {#each ACCENTS as item}
           <button
@@ -101,42 +100,57 @@
     </div>
 
     <div class="form-row">
-      <span class="field-label">{t("存档来源", "Save source")}</span>
-      <div class="save-choices" role="radiogroup" aria-label={t("存档来源", "Save source")}>
+      <span class="field-label">{t("存档来源")}</span>
+      <div class="save-choices" role="radiogroup" aria-label={t("存档来源")}>
         <button
           type="button"
-          class={`save-choice${!steamSaves ? " selected" : ""}`}
+          class={`save-choice${saveMode === "new" ? " selected" : ""}`}
           role="radio"
-          aria-checked={!steamSaves}
-          onclick={() => (steamSaves = false)}
+          aria-checked={saveMode === "new"}
+          onclick={() => (saveMode = "new")}
         >
           <span class="save-choice-icon"><Icon name="file" size={17} /></span>
           <span class="save-choice-copy">
-            <strong>{t("新存档", "New saves")}</strong>
-            <small>{t("从空存档开始，适合全新角色或纯净体验。", "Start with no saves, ideal for a new character or a clean playthrough.")}</small>
+            <strong>{t("新存档")}</strong>
+            <small>{t("从空存档开始，适合全新角色或纯净体验。")}</small>
           </span>
-          <span class={`save-choice-radio${!steamSaves ? " on" : ""}`}></span>
+          <span class={`save-choice-radio${saveMode === "new" ? " on" : ""}`}></span>
         </button>
         <button
           type="button"
-          class={`save-choice${steamSaves ? " selected" : ""}`}
+          class={`save-choice${saveMode === "copy" ? " selected" : ""}`}
           role="radio"
-          aria-checked={steamSaves}
-          onclick={() => (steamSaves = true)}
+          aria-checked={saveMode === "copy"}
+          onclick={() => (saveMode = "copy")}
         >
           <span class="save-choice-icon"><Icon name="database" size={17} /></span>
           <span class="save-choice-copy">
-            <strong>{t("沿用 Steam 云存档", "Reuse Steam cloud saves")}</strong>
-            <small>{t("在创建时复制本机已与 Steam 云同步的 Skyrim SE 存档到新实例，不修改原存档。", "Copy Skyrim SE saves that are already synced with Steam on this PC into the new instance. The original saves are not modified.")}</small>
+            <strong>{t("沿用 Steam 云存档")}</strong>
+            <small>{t("在创建时复制本机已与 Steam 云同步的 Skyrim SE 存档到新实例，不修改原存档。")}</small>
           </span>
-          <span class={`save-choice-radio${steamSaves ? " on" : ""}`}></span>
+          <span class={`save-choice-radio${saveMode === "copy" ? " on" : ""}`}></span>
+        </button>
+        <button
+          type="button"
+          class={`save-choice${saveMode === "mirror" ? " selected" : ""}`}
+          role="radio"
+          aria-checked={saveMode === "mirror"}
+          onclick={() => (saveMode = "mirror")}
+        >
+          <span class="save-choice-icon"><Icon name="globe" size={17} /></span>
+          <span class="save-choice-copy">
+            <strong>{t("使用 Steam 云同步")}</strong>
+            <small>{t("实例存档与 Steam 云存档双向镜像，会改写 Steam 云存档：启动前拉取，退出后写回。")}</small>
+          </span>
+          <span class={`save-choice-radio${saveMode === "mirror" ? " on" : ""}`}></span>
         </button>
       </div>
       <p class="save-source-hint">
-        {t(
-          "“沿用 Steam 云存档”只会在创建实例时把本机 Documents\\My Games\\Skyrim Special Edition\\Saves 中已同步的存档复制到该实例，原存档不会被修改；之后实例的存档独立保存在本地，不会自动回写 Steam 云。",
-          "“Reuse Steam cloud saves” only copies already-synced saves from Documents\\My Games\\Skyrim Special Edition\\Saves on this PC into the instance when it is created; the originals are not modified. After that, the instance keeps its own saves locally and never writes back to Steam Cloud."
-        )}
+        {saveMode === "mirror"
+          ? t("“使用 Steam 云同步”会实际改写 Steam 云存档：启动前用云端较新的存档覆盖实例同名存档，退出后用实例较新的存档覆盖云端同名存档。在实例中删除存档不会删除云存档，下次启动会重新拉回。")
+          : saveMode === "copy"
+            ? t("“沿用 Steam 云存档”只会在创建实例时把本机 Documents\\My Games\\Skyrim Special Edition\\Saves 中已同步的存档复制到该实例，原存档不会被修改；之后实例的存档独立保存在本地，不会自动回写 Steam 云。")
+            : t("“新存档”从空存档开始；实例的存档独立保存在本地，不会读写 Steam 云存档目录。")}
       </p>
     </div>
 
@@ -147,10 +161,10 @@
     {/if}
 
     <div class="form-actions">
-      <button type="button" class="btn" onclick={onClose} disabled={busy}>{t("取消", "Cancel")}</button>
+      <button type="button" class="btn" onclick={onClose} disabled={busy}>{t("取消")}</button>
       <button type="submit" class="btn btn-primary" disabled={busy}>
         {#if busy}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
-        {t("创建实例", "Create Instance")}
+        {t("创建实例")}
       </button>
     </div>
   </form>

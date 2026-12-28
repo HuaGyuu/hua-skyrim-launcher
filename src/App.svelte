@@ -109,7 +109,7 @@
       loadError = "";
     } catch (error) {
       loadError = errorText(error);
-      if (dashboard) toast.error(loadError, t("读取数据失败", "Failed to load data"));
+      if (dashboard) toast.error(loadError, t("读取数据失败"));
     } finally {
       loading = false;
     }
@@ -125,7 +125,7 @@
     } catch (error) {
       detailError = errorText(error);
       errorDialog.show({
-        title: t("无法打开实例", "Cannot open instance"),
+        title: t("无法打开实例"),
         message: detailError,
         instanceId: id
       });
@@ -161,28 +161,28 @@
       const info = await api.registerBase(path);
       toast.success(
         info.gameVersion
-          ? t(`已登记游戏本体（${info.gameVersion}）`, `Game base registered (${info.gameVersion})`)
-          : t("已登记游戏本体", "Game base registered")
+          ? t("已登记游戏本体（{0}）", [info.gameVersion])
+          : t("已登记游戏本体")
       );
       await loadDashboard();
     } catch (error) {
-      toast.error(errorText(error), t("本体登记失败", "Failed to register game base"));
+      toast.error(errorText(error), t("本体登记失败"));
     }
   }
 
   function handleBaseRegistered(info: BaseInfo) {
     if (!info.valid) {
       toast.error(
-        info.errors[0] ?? t("所选目录不是有效的游戏本体目录。", "The selected folder is not a valid game base."),
-        t("本体校验未通过", "Game base check failed")
+        info.errors[0] ?? t("所选目录不是有效的游戏本体目录。"),
+        t("本体校验未通过")
       );
       void loadDashboard();
       return;
     }
     toast.success(
       info.gameVersion
-        ? t(`已登记游戏本体（${info.gameVersion}）`, `Game base registered (${info.gameVersion})`)
-        : t("已登记游戏本体", "Game base registered")
+        ? t("已登记游戏本体（{0}）", [info.gameVersion])
+        : t("已登记游戏本体")
     );
     void loadDashboard();
   }
@@ -209,7 +209,7 @@
     try {
       report = await api.preflightInstance(id);
     } catch (error) {
-      toast.error(errorText(error), t("兼容性预检失败", "Compatibility check failed"));
+      toast.error(errorText(error), t("兼容性预检失败"));
     }
     if (report && report.errorCount + report.warningCount > 0) {
       preflightReport = report;
@@ -224,9 +224,9 @@
     busyId = id;
     try {
       const result = await api.launchInstance(id);
-      const logName = result.logPath.split(/[\\/]/).pop();
+      const logName = result.logPath.split(/[\\/]/).pop() ?? result.logPath;
       toast.success(
-        t(`游戏已通过 SKSE 启动。日志：${logName}`, `Game launched through SKSE. Log: ${logName}`)
+        t("游戏已通过 SKSE 启动。日志：{0}", [logName])
       );
       await refreshRuntime();
       if (view === "instance" && detail) {
@@ -236,7 +236,7 @@
       }
     } catch (error) {
       errorDialog.show({
-        title: t("启动失败", "Launch failed"),
+        title: t("启动失败"),
         message: errorText(error),
         instanceId: id
       });
@@ -265,39 +265,41 @@
     stoppingId = id;
     try {
       await api.stopGame(id);
-      toast.success(t("已停止游戏", "Game stopped"));
+      toast.success(t("已停止游戏"));
       await refreshRuntime();
       await loadDashboard();
       if (view === "instance" && detail?.summary.id === id) {
         detail = await api.getInstance(id).catch(() => detail);
       }
     } catch (error) {
-      toast.error(errorText(error), t("停止游戏失败", "Failed to stop the game"));
+      toast.error(errorText(error), t("停止游戏失败"));
     } finally {
       stoppingId = null;
     }
   }
 
-  function handleCreated(created: InstanceDetail, steamSaves: boolean) {
+  function handleCreated(created: InstanceDetail, saveMode: string) {
     showCreate = false;
     detail = created;
     view = "instance";
-    if (steamSaves) {
+    if (saveMode === "copy") {
       const count = created.saves.length;
       if (count > 0) {
         toast.success(
-          t(`已沿用 ${count} 个 Steam 云存档`, `Reused ${count} Steam cloud saves`),
-          t("实例已创建", "Instance created")
+          t("已沿用 {0} 个 Steam 云存档", [count]),
+          t("实例已创建")
         );
       } else {
         toast.info(
-          t(
-            "本机没有可沿用的 Steam 云存档，已从新存档开始",
-            "No Steam cloud saves were found on this PC; starting with a new save"
-          ),
-          t("实例已创建", "Instance created")
+          t("本机没有可沿用的 Steam 云存档，已从新存档开始"),
+          t("实例已创建")
         );
       }
+    } else if (saveMode === "mirror") {
+      toast.info(
+        t("已启用 Steam 云同步：启动前拉取云存档，退出后写回 Steam 云存档目录"),
+        t("实例已创建")
+      );
     }
     void loadDashboard();
   }
@@ -314,7 +316,7 @@
   function handleDeleted() {
     detail = null;
     view = "home";
-    toast.success(t("实例已删除", "Instance deleted"));
+    toast.success(t("实例已删除"));
     void loadDashboard();
   }
 </script>
@@ -338,15 +340,15 @@
           <span class="spin-ring"></span>
           <BrandMark size={54} />
         </div>
-        <div class="loading-copy">{t("正在唤醒天际…", "Awakening Skyrim…")}</div>
+        <div class="loading-copy">{t("正在唤醒天际…")}</div>
       </div>
     {:else if loadError && !dashboard}
       <div class="loading-screen">
         <div class="loading-error">
-          <h2>{t("启动器没能读取数据", "The launcher could not load data")}</h2>
+          <h2>{t("启动器没能读取数据")}</h2>
           <p>{loadError}</p>
           <button class="btn btn-primary" onclick={() => void loadDashboard()}>
-            {t("重试", "Retry")}
+            {t("重试")}
           </button>
         </div>
       </div>
@@ -357,7 +359,7 @@
             <span class="spin-ring"></span>
             <BrandMark size={48} />
           </div>
-          <div class="loading-copy">{t("正在读取实例…", "Loading instance…")}</div>
+          <div class="loading-copy">{t("正在读取实例…")}</div>
         </div>
       {:else if detail}
         <InstanceView
@@ -370,9 +372,9 @@
       {:else}
         <div class="loading-screen">
           <div class="loading-error">
-            <h2>{t("无法打开这个实例", "Cannot open this instance")}</h2>
-            <p>{detailError || t("实例可能已经被删除。", "The instance may have been deleted.")}</p>
-            <button class="btn" onclick={backHome}>{t("返回实例列表", "Back to instances")}</button>
+            <h2>{t("无法打开这个实例")}</h2>
+            <p>{detailError || t("实例可能已经被删除。")}</p>
+            <button class="btn" onclick={backHome}>{t("返回实例列表")}</button>
           </div>
         </div>
       {/if}

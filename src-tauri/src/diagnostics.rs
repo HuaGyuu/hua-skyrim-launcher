@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 
 use crate::base::documents_my_games_dir;
 use crate::error::AppResult;
-use crate::i18n::tr;
 use crate::inifile::papyrus_logging_enabled;
 use crate::model::{
     CompatibilityIssue, DiagnosticFinding, DiagnosticLogFile, ErrorCenterReport, InstanceMeta,
@@ -223,24 +222,9 @@ fn analyze_mods(
                 issues.push(CompatibilityIssue {
                     id: format!("racemenu-ae-{}", entry.id),
                     severity: "error".to_string(),
-                    title: tr(
-                        "启用了周年年版 RaceMenu（AE），与 1.5.97 本体不兼容",
-                        "RaceMenu Anniversary Edition (AE) is enabled but the game base is 1.5.97",
-                    ),
-                    detail: tr(
-                        format!(
-                            "Mod「{}」是 RaceMenu Anniversary Edition，面向 1.6.x 周年版；当前游戏本体为 {}。它通常要求 AE 版 SKSE 与脚本，混用会导致游戏内报错。",
-                            entry.name, game_version
-                        ),
-                        format!(
-                            "Mod \"{}\" is RaceMenu Anniversary Edition, built for 1.6.x; the current game base is {}. It usually requires the AE SKSE runtime and scripts, and mixing versions causes in-game errors.",
-                            entry.name, game_version
-                        ),
-                    ),
-                    suggestion: tr(
-                        "在 Mod 页停用该 Mod，改用 RaceMenu Special Edition（例如 0.4.16）。",
-                        "Disable this mod on the Mods page and use RaceMenu Special Edition instead (for example 0.4.16).",
-                    ),
+                    title: crate::tr!("启用了周年年版 RaceMenu（AE），与 1.5.97 本体不兼容"),
+                    detail: crate::tr!("Mod「{}」是 RaceMenu Anniversary Edition，面向 1.6.x 周年版；当前游戏本体为 {}。它通常要求 AE 版 SKSE 与脚本，混用会导致游戏内报错。", entry.name, game_version),
+                    suggestion: crate::tr!("在 Mod 页停用该 Mod，改用 RaceMenu Special Edition（例如 0.4.16）。"),
                     mod_name: Some(entry.name.clone()),
                 });
             }
@@ -250,24 +234,9 @@ fn analyze_mods(
                 issues.push(CompatibilityIssue {
                     id: format!("racemenu-se-{}", entry.id),
                     severity: "warning".to_string(),
-                    title: tr(
-                        "启用了 Special Edition 版 RaceMenu，但本体是 1.6.x / 1.7.x",
-                        "RaceMenu Special Edition is enabled but the game base is 1.6.x / 1.7.x",
-                    ),
-                    detail: tr(
-                        format!(
-                            "Mod「{}」是 RaceMenu Special Edition（面向 1.5.97）；当前游戏本体为 {}，通常需要 RaceMenu Anniversary Edition。",
-                            entry.name, game_version
-                        ),
-                        format!(
-                            "Mod \"{}\" is RaceMenu Special Edition (built for 1.5.97); the current game base is {}, which usually requires RaceMenu Anniversary Edition.",
-                            entry.name, game_version
-                        ),
-                    ),
-                    suggestion: tr(
-                        "停用 SE 版 RaceMenu，改用与本体匹配的 Anniversary Edition。",
-                        "Disable the SE RaceMenu and use the Anniversary Edition that matches the game base.",
-                    ),
+                    title: crate::tr!("启用了 Special Edition 版 RaceMenu，但本体是 1.6.x / 1.7.x"),
+                    detail: crate::tr!("Mod「{}」是 RaceMenu Special Edition（面向 1.5.97）；当前游戏本体为 {}，通常需要 RaceMenu Anniversary Edition。", entry.name, game_version),
+                    suggestion: crate::tr!("停用 SE 版 RaceMenu，改用与本体匹配的 Anniversary Edition。"),
                     mod_name: Some(entry.name.clone()),
                 });
             }
@@ -277,18 +246,9 @@ fn analyze_mods(
         issues.push(CompatibilityIssue {
             id: "racemenu-both".to_string(),
             severity: "warning".to_string(),
-            title: tr(
-                "同时启用了 RaceMenu 的 SE 与 AE 两个版本",
-                "Both the SE and AE versions of RaceMenu are enabled",
-            ),
-            detail: tr(
-                "两个版本都会提供 skee64.dll / 脚本，按 Mod 优先级只会有一个生效，但很容易出现版本混用。",
-                "Both versions ship skee64.dll and scripts; only one wins by mod priority, but mixing versions is easy to get wrong.",
-            ),
-            suggestion: tr(
-                "只保留与游戏本体版本匹配的那一个 RaceMenu，停用另一个。",
-                "Keep only the RaceMenu that matches the game base version and disable the other one.",
-            ),
+            title: crate::tr!("同时启用了 RaceMenu 的 SE 与 AE 两个版本"),
+            detail: crate::tr!("两个版本都会提供 skee64.dll / 脚本，按 Mod 优先级只会有一个生效，但很容易出现版本混用。"),
+            suggestion: crate::tr!("只保留与游戏本体版本匹配的那一个 RaceMenu，停用另一个。"),
             mod_name: None,
         });
     }
@@ -308,30 +268,9 @@ fn analyze_mods(
                 issues.push(CompatibilityIssue {
                     id: format!("skse-runtime-{}", entry.id),
                     severity: "error".to_string(),
-                    title: tr(
-                        format!("SKSE 运行时与游戏本体不匹配（{dll}）"),
-                        format!("SKSE runtime does not match the game base ({dll})"),
-                    ),
-                    detail: tr(
-                        format!(
-                            "Mod「{}」在根目录层提供了 {}（对应游戏 {}），而当前游戏本体是 {}。不同版本的 SKSE 自带不同的 Papyrus 脚本；它覆盖本体脚本后，SE 版插件（如 RaceMenu Special Edition）会在游戏内报 \"SKSE script version mismatch\"。",
-                            entry.name, dll, dll_version, game_version
-                        ),
-                        format!(
-                            "Mod \"{}\" provides {} in its root layer (targeting game {}), but the current game base is {}. SKSE versions ship different Papyrus scripts; once it overrides the base scripts, SE-only plugins such as RaceMenu Special Edition report \"SKSE script version mismatch\" in game.",
-                            entry.name, dll, dll_version, game_version
-                        ),
-                    ),
-                    suggestion: tr(
-                        format!(
-                            "在 Mod 页停用「{}」，改用与本体 {} 匹配的 SKSE（1.5.97 对应 SKSE 2.0.20；根目录已有 skse64_1_5_97.dll 即可）。",
-                            entry.name, game_version
-                        ),
-                        format!(
-                            "Disable \"{}\" on the Mods page and use the SKSE build that matches base {} (1.5.97 uses SKSE 2.0.20; having skse64_1_5_97.dll in the game root is enough).",
-                            entry.name, game_version
-                        ),
-                    ),
+                    title: crate::tr!("SKSE 运行时与游戏本体不匹配（{}）", dll),
+                    detail: crate::tr!("Mod「{}」在根目录层提供了 {}（对应游戏 {}），而当前游戏本体是 {}。不同版本的 SKSE 自带不同的 Papyrus 脚本；它覆盖本体脚本后，SE 版插件（如 RaceMenu Special Edition）会在游戏内报 \"SKSE script version mismatch\"。", entry.name, dll, dll_version, game_version),
+                    suggestion: crate::tr!("在 Mod 页停用「{}」，改用与本体 {} 匹配的 SKSE（1.5.97 对应 SKSE 2.0.20；根目录已有 skse64_1_5_97.dll 即可）。", entry.name, game_version),
                     mod_name: Some(entry.name.clone()),
                 });
             }
@@ -359,54 +298,48 @@ fn analyze_mods(
         };
         let detail = if mismatched_runtime {
             let race_hint = if racemenu_se_enabled {
-                tr(
-                    "当前同时启用了 RaceMenu Special Edition（期望 SKSE 脚本版本 65），游戏内会出现 \"RaceMenu Error(s): SKSE script version mismatch detected (75) expected (65)\"。",
-                    "RaceMenu Special Edition is also enabled (it expects SKSE script version 65), so the game shows \"RaceMenu Error(s): SKSE script version mismatch detected (75) expected (65)\".",
-                )
+                crate::tr!("当前同时启用了 RaceMenu Special Edition（期望 SKSE 脚本版本 65），游戏内会出现 \"RaceMenu Error(s): SKSE script version mismatch detected (75) expected (65)\"。")
             } else {
-                tr(
-                    "启用 SE 版 RaceMenu 等插件时，游戏内会出现 \"SKSE script version mismatch\" 提示。",
-                    "With SE-only plugins such as RaceMenu enabled, the game reports \"SKSE script version mismatch\".",
-                )
+                crate::tr!("启用 SE 版 RaceMenu 等插件时，游戏内会出现 \"SKSE script version mismatch\" 提示。")
             };
-            tr(
-                format!(
-                    "Mod「{}」的 Data\\Scripts 含 {} 个 .pex，会覆盖本体的 SKSE 脚本；而同一 Mod 携带的 SKSE 运行时与本体不匹配（见上一条）。{}",
-                    entry.name, pex_count, race_hint
-                ),
-                format!(
-                    "Data\\Scripts in mod \"{}\" contains {} .pex files that override the base SKSE scripts, and the SKSE runtime shipped with the same mod does not match the base (see the issue above). {}",
-                    entry.name, pex_count, race_hint
-                ),
-            )
+            crate::tr!("Mod「{}」的 Data\\Scripts 含 {} 个 .pex，会覆盖本体的 SKSE 脚本；而同一 Mod 携带的 SKSE 运行时与本体不匹配（见上一条）。{}", entry.name, pex_count, race_hint)
         } else {
-            tr(
-                format!(
-                    "Mod「{}」的 Data\\Scripts 含 {} 个 .pex，疑似 SKSE 脚本包，会覆盖本体的 Data\\Scripts。若脚本版本与当前 SKSE 不一致，RaceMenu 等插件会在游戏内报 \"SKSE script version mismatch\"。",
-                    entry.name, pex_count
-                ),
-                format!(
-                    "Data\\Scripts in mod \"{}\" contains {} .pex files and looks like an SKSE script pack that overrides the base Data\\Scripts. If the script version does not match the current SKSE, plugins such as RaceMenu report \"SKSE script version mismatch\" in game.",
-                    entry.name, pex_count
-                ),
-            )
+            crate::tr!("Mod「{}」的 Data\\Scripts 含 {} 个 .pex，疑似 SKSE 脚本包，会覆盖本体的 Data\\Scripts。若脚本版本与当前 SKSE 不一致，RaceMenu 等插件会在游戏内报 \"SKSE script version mismatch\"。", entry.name, pex_count)
         };
         issues.push(CompatibilityIssue {
             id: format!("scripts-pack-{}", entry.id),
             severity: severity.to_string(),
-            title: tr(
-                format!("Mod「{}」覆盖了 Data\\Scripts（{} 个脚本）", entry.name, pex_count),
-                format!(
-                    "Mod \"{}\" overrides Data\\Scripts ({} scripts)",
-                    entry.name, pex_count
-                ),
-            ),
+            title: crate::tr!("Mod「{}」覆盖了 Data\\Scripts（{} 个脚本）", entry.name, pex_count),
             detail,
-            suggestion: tr(
-                "在 Mod 页停用该 Mod，或确保与本体匹配的 SKSE 版本（1.5.97 对应 SKSE 2.0.20）提供的脚本位于更高优先级。",
-                "Disable this mod on the Mods page, or make sure the scripts shipped with the SKSE build that matches the base (1.5.97 uses SKSE 2.0.20) have higher priority.",
-            ),
+            suggestion: crate::tr!("在 Mod 页停用该 Mod，或确保与本体匹配的 SKSE 版本（1.5.97 对应 SKSE 2.0.20）提供的脚本位于更高优先级。"),
             mod_name: Some(entry.name.clone()),
+        });
+    }
+
+    // Multiple mods providing the same SKSE plugin DLL: only the highest
+    // priority one is loaded. EngineFixes is a common trap because an old
+    // 5.x DLL fails at startup with a trampoline allocation error even though
+    // a newer matching copy is installed lower in the list.
+    let enginefixes_providers: Vec<&ModSnapshot> = mods
+        .iter()
+        .filter(|entry| entry.plugin_files.iter().any(|file| file == "enginefixes.dll"))
+        .collect();
+    if enginefixes_providers.len() > 1 {
+        let winner = enginefixes_providers.last().copied();
+        let winner_name = winner.map(|entry| entry.name.as_str()).unwrap_or("");
+        issues.push(CompatibilityIssue {
+            id: "duplicate-enginefixes".to_string(),
+            severity: "warning".to_string(),
+            title: crate::tr!("多个 Mod 提供 EngineFixes.dll，只有最高优先级的版本会生效"),
+            detail: crate::tr!(
+                "检测到 {} 个启用的 Mod 都提供 Data\\SKSE\\Plugins\\EngineFixes.dll；按当前 Mod 优先级，生效的是「{}」。旧版 EngineFixes 可能与当前游戏版本不匹配，并在启动时弹出 \"SKSE/Trampoline.h(187): Failed to handle allocation request\"。",
+                enginefixes_providers.len(),
+                winner_name
+            ),
+            suggestion: crate::tr!(
+                "把提供与当前游戏版本匹配的 EngineFixes 的 Mod 调到更高优先级；如果是整合包，通常应让后面的整合包覆盖前置包。"
+            ),
+            mod_name: winner.map(|entry| entry.name.clone()),
         });
     }
 
@@ -436,37 +369,9 @@ fn analyze_mods(
                 issues.push(CompatibilityIssue {
                     id: "address-library-mismatch".to_string(),
                     severity: "warning".to_string(),
-                    title: tr(
-                        format!("Address Library 没有提供与本体 {} 匹配的数据库", game_version),
-                        format!(
-                            "Address Library has no database matching game base {}",
-                            game_version
-                        ),
-                    ),
-                    detail: tr(
-                        format!(
-                            "已检测到 Address Library 文件：{}；其中没有匹配本体 {} 的数据库（{}）。依赖 Address Library 的 SKSE 插件可能报 \"failed to open address library file\"。",
-                            sample.join("、"),
-                            game_version,
-                            token
-                        ),
-                        format!(
-                            "Address Library files were found: {}; none of them has a database matching base {} ({}). SKSE plugins that depend on Address Library may report \"failed to open address library file\".",
-                            sample.join(", "),
-                            game_version,
-                            token
-                        ),
-                    ),
-                    suggestion: tr(
-                        format!(
-                            "启用包含 {} 的 Address Library（如 Address Library for SKSE Plugins 或 All in One），并确保它的优先级高于其它版本。",
-                            token
-                        ),
-                        format!(
-                            "Enable an Address Library that contains {} (such as Address Library for SKSE Plugins or All in One) and make sure it has higher priority than other versions.",
-                            token
-                        ),
-                    ),
+                    title: crate::tr!("Address Library 没有提供与本体 {} 匹配的数据库", game_version),
+                    detail: crate::tr!("已检测到 Address Library 文件：{}；其中没有匹配本体 {} 的数据库（{}）。依赖 Address Library 的 SKSE 插件可能报 \"failed to open address library file\"。", sample.join("、"), game_version, token),
+                    suggestion: crate::tr!("启用包含 {} 的 Address Library（如 Address Library for SKSE Plugins 或 All in One），并确保它的优先级高于其它版本。", token),
                     mod_name: None,
                 });
             }
@@ -484,46 +389,38 @@ fn analyze_mods(
 pub fn preflight(store: &Store, id: &str) -> AppResult<PreflightReport> {
     let meta = store.load_meta(id)?;
     let base = store.base_info();
-    let game_version = base.as_ref().and_then(|info| info.game_version.clone());
+    let base_game_version = base.as_ref().and_then(|info| info.game_version.clone());
+    let game_version = effective_game_version(store, id, &meta, base_game_version.as_deref());
+    // An enabled instance Mod may ship its own SKSE (root Mod), which is used
+    // before the shared game root; only report missing SKSE when neither has it.
+    let instance_skse = store
+        .instance_dir(id)
+        .ok()
+        .and_then(|dir| crate::store::skse_from_mods(&meta, &dir));
     let mut issues: Vec<CompatibilityIssue> = Vec::new();
     match &base {
         None => issues.push(CompatibilityIssue {
             id: "base-missing".to_string(),
             severity: "error".to_string(),
-            title: tr("尚未登记游戏本体", "No shared game base registered"),
-            detail: tr(
-                "启动器还没有登记 Skyrim Special Edition 游戏本体，无法启动游戏。",
-                "The launcher has no registered Skyrim Special Edition game base, so the game cannot be launched.",
-            ),
-            suggestion: tr(
-                "到设置页登记或自动扫描游戏本体。",
-                "Register the game base on the settings page, or scan for it automatically.",
-            ),
+            title: crate::tr!("尚未登记游戏本体"),
+            detail: crate::tr!("启动器还没有登记 Skyrim Special Edition 游戏本体，无法启动游戏。"),
+            suggestion: crate::tr!("到设置页登记或自动扫描游戏本体。"),
             mod_name: None,
         }),
         Some(info) if !info.valid => issues.push(CompatibilityIssue {
             id: "base-invalid".to_string(),
             severity: "error".to_string(),
-            title: tr("游戏本体不可用", "The shared game base is unavailable"),
-            detail: info.errors.join(tr("；", "; ").as_str()),
-            suggestion: tr(
-                "到设置页重新登记有效的游戏本体目录。",
-                "Register a valid game base directory again on the settings page.",
-            ),
+            title: crate::tr!("游戏本体不可用"),
+            detail: info.errors.join(crate::tr!("；").as_str()),
+            suggestion: crate::tr!("到设置页重新登记有效的游戏本体目录。"),
             mod_name: None,
         }),
-        Some(info) if !info.skse_present => issues.push(CompatibilityIssue {
+        Some(info) if !info.skse_present && instance_skse.is_none() => issues.push(CompatibilityIssue {
             id: "skse-missing".to_string(),
             severity: "error".to_string(),
-            title: tr("未找到 SKSE", "SKSE was not found"),
-            detail: tr(
-                "游戏本体目录中未找到 skse64_loader.exe，无法通过 SKSE 启动。",
-                "skse64_loader.exe was not found in the game base directory, so the game cannot launch through SKSE.",
-            ),
-            suggestion: tr(
-                "为游戏安装与本体版本匹配的 SKSE（1.5.97 对应 SKSE 2.0.20）。",
-                "Install the SKSE build that matches the game base (1.5.97 uses SKSE 2.0.20).",
-            ),
+            title: crate::tr!("未找到 SKSE"),
+            detail: crate::tr!("游戏根目录与当前实例的 Mod 中都没有 skse64_loader.exe，无法通过 SKSE 启动。"),
+            suggestion: crate::tr!("把与本体版本匹配的 SKSE 放到游戏根目录，或作为“根目录 Mod”导入该实例（实例内的 SKSE 优先）。"),
             mod_name: None,
         }),
         _ => {}
@@ -552,6 +449,38 @@ pub fn preflight(store: &Store, id: &str) -> AppResult<PreflightReport> {
         warning_count,
         ok: error_count == 0 && warning_count == 0,
     })
+}
+
+/// An instance can provide its own game executable at `root/SkyrimSE.exe`
+/// (for example a 1.5.97 downgrade prerequisite pack). It is mapped over the
+/// shared base executable, so compatibility checks must use its version.
+fn effective_game_version(
+    store: &Store,
+    id: &str,
+    meta: &InstanceMeta,
+    base_version: Option<&str>,
+) -> Option<String> {
+    let mut version = base_version.map(str::to_string);
+    let Ok(dir) = store.instance_dir(id) else {
+        return version;
+    };
+    // meta.mods is lowest to highest priority: later files override earlier.
+    for entry in meta.mods.iter().filter(|entry| entry.enabled) {
+        let exe = dir
+            .join("mods")
+            .join(&entry.id)
+            .join("root")
+            .join("SkyrimSE.exe");
+        if let Some(value) = crate::base::file_version(&exe) {
+            version = Some(value);
+        }
+    }
+    if let Some(value) = crate::base::file_version(
+        &dir.join("overwrite").join("root").join("SkyrimSE.exe"),
+    ) {
+        version = Some(value);
+    }
+    version
 }
 
 fn tail_chars(text: &str, max_chars: usize) -> String {
@@ -616,18 +545,7 @@ fn scan_log(
         }
     }
     if total > listed {
-        notes.push(tr(
-            format!(
-                "{source} 中还有 {} 条错误行未列出（仅显示前 {} 条）",
-                total - listed,
-                MAX_FINDINGS_PER_LOG
-            ),
-            format!(
-                "{source} has {} more error lines that are not listed (only the first {} are shown)",
-                total - listed,
-                MAX_FINDINGS_PER_LOG
-            ),
-        ));
+        notes.push(crate::tr!("{} 中还有 {} 条错误行未列出（仅显示前 {} 条）", source, total - listed, MAX_FINDINGS_PER_LOG));
     }
 }
 
@@ -758,44 +676,35 @@ pub fn error_center(store: &Store, id: &str) -> AppResult<ErrorCenterReport> {
         (live_skse, live_papyrus, true)
     };
     if using_live && skse_dir.as_ref().is_some_and(|path| path.is_dir()) {
-        notes.push(tr(
-            "当前显示的是共享文档目录中的实时 SKSE 日志（可能来自最近一次运行）；游戏会话结束后会按实例保存日志快照。",
-            "Showing the live SKSE logs from the shared Documents folder (possibly from the most recent run); a per-instance log snapshot is saved when the game session ends.",
-        ));
+        notes.push(crate::tr!("当前显示的是共享文档目录中的实时 SKSE 日志（可能来自最近一次运行）；游戏会话结束后会按实例保存日志快照。"));
     }
 
     if let Some(skse_dir) = &skse_dir {
         let specs: [(&str, String, &str, &[&str], &[&str]); 4] = [
             (
                 "skse64",
-                tr("SKSE 日志（skse64.log）", "SKSE log (skse64.log)"),
+                crate::tr!("SKSE 日志（skse64.log）"),
                 "skse64.log",
                 SKSE_PATTERNS,
                 SKSE_EXCLUDES,
             ),
             (
                 "skee64",
-                tr("RaceMenu 日志（skee64.log）", "RaceMenu log (skee64.log)"),
+                crate::tr!("RaceMenu 日志（skee64.log）"),
                 "skee64.log",
                 SKEE_PATTERNS,
                 SKEE_EXCLUDES,
             ),
             (
                 "skse-loader",
-                tr(
-                    "SKSE 加载日志（skse64_loader.log）",
-                    "SKSE loader log (skse64_loader.log)",
-                ),
+                crate::tr!("SKSE 加载日志（skse64_loader.log）"),
                 "skse64_loader.log",
                 LOADER_PATTERNS,
                 &[],
             ),
             (
                 "skse-steam-loader",
-                tr(
-                    "SKSE Steam 加载日志（skse64_steam_loader.log）",
-                    "SKSE Steam loader log (skse64_steam_loader.log)",
-                ),
+                crate::tr!("SKSE Steam 加载日志（skse64_steam_loader.log）"),
                 "skse64_steam_loader.log",
                 LOADER_PATTERNS,
                 &[],
@@ -833,18 +742,12 @@ pub fn error_center(store: &Store, id: &str) -> AppResult<ErrorCenterReport> {
                 findings.push(DiagnosticFinding {
                     source: "CrashLogger".to_string(),
                     severity: "error".to_string(),
-                    message: tr(
-                        format!("检测到游戏崩溃日志：{name}"),
-                        format!("Game crash log detected: {name}"),
-                    ),
+                    message: crate::tr!("检测到游戏崩溃日志：{}", name),
                     line: None,
                 });
                 logs.push(DiagnosticLogFile {
                     key: "crash".to_string(),
-                    label: tr(
-                        format!("最近崩溃日志（{name}）"),
-                        format!("Latest crash log ({name})"),
-                    ),
+                    label: crate::tr!("最近崩溃日志（{}）", name),
                     path: crash_path.to_string_lossy().to_string(),
                     modified_at,
                     size_bytes: size,
@@ -867,10 +770,7 @@ pub fn error_center(store: &Store, id: &str) -> AppResult<ErrorCenterReport> {
             );
             logs.push(DiagnosticLogFile {
                 key: "papyrus".to_string(),
-                label: tr(
-                    "Papyrus 脚本日志（Papyrus.0.log）",
-                    "Papyrus script log (Papyrus.0.log)",
-                ),
+                label: crate::tr!("Papyrus 脚本日志（Papyrus.0.log）"),
                 path: path.to_string_lossy().to_string(),
                 modified_at,
                 size_bytes: size,
@@ -879,15 +779,9 @@ pub fn error_center(store: &Store, id: &str) -> AppResult<ErrorCenterReport> {
         }
     }
     if !papyrus_enabled {
-        notes.push(tr(
-            "Papyrus 日志未启用（实例 Skyrim.ini 中 [Papyrus] bEnableLogging=0）；可在错误中心开启后，下次运行游戏时记录脚本报错。",
-            "Papyrus logging is disabled ([Papyrus] bEnableLogging=0 in the instance Skyrim.ini); enable it in the error center to record script errors on the next game run.",
-        ));
+        notes.push(crate::tr!("Papyrus 日志未启用（实例 Skyrim.ini 中 [Papyrus] bEnableLogging=0）；可在错误中心开启后，下次运行游戏时记录脚本报错。"));
     } else if papyrus_path.is_none() {
-        notes.push(tr(
-            "已启用 Papyrus 日志，但还没有找到 Papyrus.0.log（需要运行一次游戏后才会生成）。",
-            "Papyrus logging is enabled, but Papyrus.0.log was not found yet (it is created after running the game once).",
-        ));
+        notes.push(crate::tr!("已启用 Papyrus 日志，但还没有找到 Papyrus.0.log（需要运行一次游戏后才会生成）。"));
     }
 
     if let Some(launch_path) = newest_launch_log(&dir) {
@@ -907,10 +801,7 @@ pub fn error_center(store: &Store, id: &str) -> AppResult<ErrorCenterReport> {
             );
             logs.push(DiagnosticLogFile {
                 key: "launch".to_string(),
-                label: tr(
-                    format!("最近启动日志（{name}）"),
-                    format!("Latest launch log ({name})"),
-                ),
+                label: crate::tr!("最近启动日志（{}）", name),
                 path: launch_path.to_string_lossy().to_string(),
                 modified_at,
                 size_bytes: size,
@@ -929,10 +820,7 @@ pub fn error_center(store: &Store, id: &str) -> AppResult<ErrorCenterReport> {
             .unwrap_or_else(|| "game-error.log".to_string());
         let (title, message) = parse_game_error(&content);
         let summary = if title.is_empty() && message.is_empty() {
-            tr(
-                "游戏运行期间检测到系统错误对话框（详见日志）",
-                "A system error dialog was detected while the game was running (see the log for details)",
-            )
+            crate::tr!("游戏运行期间检测到系统错误对话框（详见日志）")
         } else if message.is_empty() {
             title
         } else if title.is_empty() {
@@ -941,17 +829,14 @@ pub fn error_center(store: &Store, id: &str) -> AppResult<ErrorCenterReport> {
             format!("{title} — {message}")
         };
         findings.push(DiagnosticFinding {
-            source: tr("系统弹窗", "System dialog"),
+            source: crate::tr!("系统弹窗"),
             severity: "error".to_string(),
             message: summary,
             line: None,
         });
         logs.push(DiagnosticLogFile {
             key: format!("game-error-{index}"),
-            label: tr(
-                format!("系统弹窗记录（{name}）"),
-                format!("System dialog record ({name})"),
-            ),
+            label: crate::tr!("系统弹窗记录（{}）", name),
             path: path.to_string_lossy().to_string(),
             modified_at,
             size_bytes: size,
@@ -1166,6 +1051,31 @@ mod tests {
             ],
         );
         assert!(!ok.iter().any(|issue| issue.id == "address-library-mismatch"));
+    }
+
+    #[test]
+    fn flags_duplicate_enginefixes_and_names_the_highest_priority_provider() {
+        let mods = vec![
+            ModSnapshot {
+                id: "m_old".to_string(),
+                name: "前置包".to_string(),
+                plugin_files: vec!["enginefixes.dll".to_string()],
+                ..Default::default()
+            },
+            ModSnapshot {
+                id: "m_new".to_string(),
+                name: "上篇".to_string(),
+                plugin_files: vec!["enginefixes.dll".to_string()],
+                ..Default::default()
+            },
+        ];
+        let issues = analyze_mods(Some("1.5.97"), &mods, &[]);
+        let issue = issues
+            .iter()
+            .find(|issue| issue.id == "duplicate-enginefixes")
+            .expect("duplicate EngineFixes should be flagged");
+        assert_eq!(issue.severity, "warning");
+        assert!(issue.detail.contains("上篇"), "{}", issue.detail);
     }
 
     #[test]

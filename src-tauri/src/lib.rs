@@ -4,6 +4,7 @@ mod commands;
 mod datadir;
 mod diagnostics;
 mod error;
+mod fomod;
 mod i18n;
 mod inifile;
 mod launch;
@@ -26,7 +27,7 @@ pub fn run() {
     if let Err(error) = Store::new(root.clone()).ensure_root() {
         eprintln!(
             "{} {}: {error}",
-            crate::i18n::tr("无法创建启动器数据目录", "Failed to create the launcher data directory"),
+            crate::tr!("无法创建启动器数据目录"),
             root.display()
         );
     }
@@ -62,14 +63,22 @@ pub fn run() {
             commands::delete_instance,
             commands::install_mod,
             commands::scan_archive,
+            commands::read_fomod_image,
             commands::install_mod_with,
+            commands::install_mod_fomod,
             commands::set_mod_enabled,
             commands::move_mod,
+            commands::reorder_mods,
             commands::remove_mod,
             commands::launch_instance,
             commands::backup_saves,
             commands::import_saves,
             commands::delete_save,
+            commands::delete_all_saves,
+            commands::update_save_backup_settings,
+            commands::rename_backup,
+            commands::delete_backup,
+            commands::restore_backup,
             commands::repair_missing_masters,
             commands::export_error_report,
             commands::open_report_folder,

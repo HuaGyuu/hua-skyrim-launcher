@@ -27,10 +27,10 @@
   let { detail, instances, onBack, onUpdate, onDeleted }: Props = $props();
 
   const tabs = $derived<{ id: Tab; label: string }[]>([
-    { id: "overview", label: t("概览", "Overview") },
+    { id: "overview", label: t("概览") },
     { id: "mods", label: "Mod" },
-    { id: "saves", label: t("存档", "Saves") },
-    { id: "settings", label: t("设置", "Settings") }
+    { id: "saves", label: t("存档") },
+    { id: "settings", label: t("设置") }
   ]);
   let activeTab = $state<Tab>("overview");
   let launching = $state(false);
@@ -81,7 +81,7 @@
     try {
       report = await api.preflightInstance(detail.summary.id);
     } catch (error) {
-      toast.error(errorText(error), t("兼容性预检失败", "Compatibility check failed"));
+      toast.error(errorText(error), t("兼容性预检失败"));
     } finally {
       launching = false;
     }
@@ -97,9 +97,9 @@
     launching = true;
     try {
       const result = await api.launchInstance(detail.summary.id);
-      const logName = result.logPath.split(/[\\/]/).pop();
+      const logName = result.logPath.split(/[\\/]/).pop() ?? result.logPath;
       toast.success(
-        t(`已通过 SKSE 启动游戏。日志：${logName}`, `Game launched through SKSE. Log: ${logName}`)
+        t("已通过 SKSE 启动游戏。日志：{0}", [logName])
       );
       await refreshRuntime();
       try {
@@ -110,7 +110,7 @@
       }
     } catch (error) {
       errorDialog.show({
-        title: t("启动失败", "Launch failed"),
+        title: t("启动失败"),
         message: errorText(error),
         instanceId: detail.summary.id
       });
@@ -135,7 +135,7 @@
     stopping = true;
     try {
       await api.stopGame(detail.summary.id);
-      toast.success(t("已停止游戏", "Game stopped"));
+      toast.success(t("已停止游戏"));
       await refreshRuntime();
       try {
         const fresh = await api.getInstance(detail.summary.id);
@@ -145,7 +145,7 @@
       }
     } catch (error) {
       errorDialog.show({
-        title: t("停止游戏失败", "Failed to stop the game"),
+        title: t("停止游戏失败"),
         message: errorText(error),
         instanceId: detail.summary.id
       });
@@ -165,34 +165,25 @@
       if (enabled === 0 && moved === 0) {
         toast.info(
           result.remainingCount > 0
-            ? t(
-                `没有可自动修复的缺失前置（仍有 ${result.remainingCount} 个缺失前置）`,
-                `No missing masters can be fixed automatically (${result.remainingCount} still missing)`
-              )
-            : t("没有可自动修复的缺失前置", "No missing masters can be fixed automatically"),
-          t("自动修复前置", "Auto-fix masters")
+            ? t("没有可自动修复的缺失前置（仍有 {0} 个缺失前置）", [result.remainingCount])
+            : t("没有可自动修复的缺失前置"),
+          t("自动修复前置")
         );
         return;
       }
       if (result.remainingCount > 0) {
         toast.info(
-          t(
-            `${enabled > 0 ? `已启用 ${enabled} 个前置 Mod` : ""}${enabled > 0 && moved > 0 ? "、" : ""}${moved > 0 ? `调整 ${moved} 个 Mod 顺序` : ""}，仍有 ${result.remainingCount} 个缺失前置`,
-            `${enabled > 0 ? `Enabled ${enabled} master mod(s)` : ""}${enabled > 0 && moved > 0 ? ", " : ""}${moved > 0 ? `reordered ${moved} mod(s)` : ""}; ${result.remainingCount} master(s) are still missing`
-          ),
-          t("自动修复完成", "Auto-fix finished")
+          t("{0}{1}{2}，仍有 {3} 个缺失前置", [enabled > 0 ? `已启用 ${enabled} 个前置 Mod` : "", enabled > 0 && moved > 0 ? "、" : "", moved > 0 ? `调整 ${moved} 个 Mod 顺序` : "", result.remainingCount]),
+          t("自动修复完成")
         );
       } else {
         toast.success(
-          t(
-            `${enabled > 0 ? `已启用 ${enabled} 个前置 Mod` : ""}${enabled > 0 && moved > 0 ? "、" : ""}${moved > 0 ? `调整 ${moved} 个 Mod 顺序` : ""}，缺失前置已全部解决`,
-            `${enabled > 0 ? `Enabled ${enabled} master mod(s)` : ""}${enabled > 0 && moved > 0 ? ", " : ""}${moved > 0 ? `reordered ${moved} mod(s)` : ""}; all missing masters are resolved`
-          ),
-          t("自动修复完成", "Auto-fix finished")
+          t("{0}{1}{2}，缺失前置已全部解决", [enabled > 0 ? `已启用 ${enabled} 个前置 Mod` : "", enabled > 0 && moved > 0 ? "、" : "", moved > 0 ? `调整 ${moved} 个 Mod 顺序` : ""]),
+          t("自动修复完成")
         );
       }
     } catch (error) {
-      toast.error(errorText(error), t("自动修复失败", "Auto-fix failed"));
+      toast.error(errorText(error), t("自动修复失败"));
     } finally {
       repairing = false;
     }
@@ -204,18 +195,18 @@
     try {
       const path = await api.exportErrorReport(
         detail.summary.id,
-        t("诊断信息", "Diagnostics"),
-        t("用户主动导出的诊断信息", "Diagnostics exported by the user")
+        t("诊断信息"),
+        t("用户主动导出的诊断信息")
       );
       if (path) {
         diagnosticsPath = path;
         toast.success(
-          t(`诊断信息已导出：${path}`, `Diagnostics exported: ${path}`),
-          t("导出成功", "Export complete")
+          t("诊断信息已导出：{0}", [path]),
+          t("导出成功")
         );
       }
     } catch (error) {
-      toast.error(errorText(error), t("导出诊断信息失败", "Failed to export diagnostics"));
+      toast.error(errorText(error), t("导出诊断信息失败"));
     } finally {
       diagnosticsBusy = false;
     }
@@ -226,7 +217,7 @@
     try {
       await api.openReportFolder(diagnosticsPath);
     } catch (error) {
-      toast.error(errorText(error), t("无法打开文件夹", "Cannot open folder"));
+      toast.error(errorText(error), t("无法打开文件夹"));
     }
   }
 
@@ -234,9 +225,9 @@
     try {
       const updated = await api.backupSaves(detail.summary.id);
       onUpdate(updated);
-      toast.success(t("存档备份完成", "Save backup complete"));
+      toast.success(t("存档备份完成"));
     } catch (error) {
-      toast.error(errorText(error), t("备份失败", "Backup failed"));
+      toast.error(errorText(error), t("备份失败"));
     }
   }
 
@@ -256,12 +247,9 @@
       const text = await api.readLatestLog(detail.summary.id);
       logText =
         text?.trim() ||
-        t(
-          "暂无启动日志。第一次启动游戏后会生成。",
-          "No launch log yet. One will be created after the first launch."
-        );
+        t("暂无启动日志。第一次启动游戏后会生成。");
     } catch (error) {
-      logText = t(`无法读取日志：${errorText(error)}`, `Cannot read log: ${errorText(error)}`);
+      logText = t("无法读取日志：{0}", [errorText(error)]);
     } finally {
       logLoading = false;
     }
@@ -274,7 +262,7 @@
       <div class="back-row">
         <button class="back-button" onclick={onBack}>
           <Icon name="back" size={15} />
-          {t("返回实例", "Back to instances")}
+          {t("返回实例")}
         </button>
       </div>
       <div class="instance-title-row">
@@ -282,10 +270,7 @@
         <div class="instance-title">
           <h1>{detail.summary.name}</h1>
           <p>
-            {t(
-              `${detail.summary.modCount} 个 Mod · ${detail.summary.saveCount} 个存档 · ${detail.summary.steamSaves ? "Steam 存档" : "新存档"} · 已游玩 ${formatDuration(detail.summary.playTimeMs)} · 上次游玩 ${relativeTime(detail.summary.lastPlayedAt)}`,
-              `${detail.summary.modCount} mods · ${detail.summary.saveCount} saves · ${detail.summary.steamSaves ? "Steam saves" : "New saves"} · Playtime ${formatDuration(detail.summary.playTimeMs)} · Last played ${relativeTime(detail.summary.lastPlayedAt)}`
-            )}
+            {t("{0} 个 Mod · {1} 个存档 · {2} · 已游玩 {3} · 上次游玩 {4}", [detail.summary.modCount, detail.summary.saveCount, detail.summary.saveMode === "mirror" ? "Steam 云同步" : detail.summary.steamSaves ? "Steam 存档" : "新存档", formatDuration(detail.summary.playTimeMs), relativeTime(detail.summary.lastPlayedAt)])}
           </p>
         </div>
       </div>
@@ -294,31 +279,31 @@
       {#if runningGame}
         <span class="running-pill">
           <span class="running-pill-dot"></span>
-          {t("运行中", "Running")} · {formatDurationShort(runningGame.elapsedMs)}
+          {t("运行中")} · {formatDurationShort(runningGame.elapsedMs)}
         </span>
       {/if}
-      <button class="btn" onclick={openInstanceFolder} title={t("打开实例目录", "Open instance folder")}>
+      <button class="btn" onclick={openInstanceFolder} title={t("打开实例目录")}>
         <Icon name="folder" size={16} />
-        {t("目录", "Folder")}
+        {t("目录")}
       </button>
       {#if runningGame}
         <button class="play-main stop" onclick={stop} disabled={stopping}>
           {#if stopping}
             <span class="spinner" style="width: 15px; height: 15px;"></span>
-            {t("正在停止", "Stopping")}
+            {t("正在停止")}
           {:else}
             <Icon name="stop" size={16} />
-            {t("停止游戏", "Stop Game")}
+            {t("停止游戏")}
           {/if}
         </button>
       {:else}
         <button class="play-main" onclick={launch} disabled={launching}>
           {#if launching}
             <span class="spinner" style="width: 15px; height: 15px;"></span>
-            {t("正在启动", "Launching")}
+            {t("正在启动")}
           {:else}
             <Icon name="play" size={16} />
-            {t("启动游戏", "Launch Game")}
+            {t("启动游戏")}
           {/if}
         </button>
       {/if}
@@ -370,21 +355,21 @@
 
 <Modal
   open={showLog}
-  title={t("最近启动日志", "Latest launch log")}
-  subtitle={detail.latestLog?.fileName ?? t("尚无日志文件", "No log file yet")}
+  title={t("最近启动日志")}
+  subtitle={detail.latestLog?.fileName ?? t("尚无日志文件")}
   width="760px"
   onClose={() => (showLog = false)}
 >
   {#if logLoading}
     <div style="display:flex;align-items:center;gap:10px;color:var(--muted);padding:24px 0;">
       <span class="spinner" style="width:16px;height:16px;"></span>
-      {t("正在读取日志…", "Reading log…")}
+      {t("正在读取日志…")}
     </div>
   {:else}
     <pre class="log-view">{logText}</pre>
   {/if}
   <div class="form-actions" style="margin-top:16px;">
-    <button class="btn" onclick={() => (showLog = false)}>{t("关闭", "Close")}</button>
+    <button class="btn" onclick={() => (showLog = false)}>{t("关闭")}</button>
   </div>
 </Modal>
 

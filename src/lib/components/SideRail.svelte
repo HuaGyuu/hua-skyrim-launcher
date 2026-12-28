@@ -15,7 +15,7 @@
   const active = $derived(view === "instance" ? "home" : view);
 </script>
 
-<nav class="side-rail" aria-label={t("主导航", "Main navigation")}>
+<nav class="side-rail" aria-label={t("主导航")}>
   <div class="rail-mark">
     <BrandMark size={28} />
   </div>
@@ -23,26 +23,26 @@
     <button
       class={`rail-item${active === "home" ? " active" : ""}`}
       onclick={() => onNavigate("home")}
-      title={t("实例", "Instances")}
+      title={t("实例")}
     >
       <Icon name="home" size={21} />
-      <span>{t("实例", "Instances")}</span>
+      <span>{t("实例")}</span>
     </button>
     <button
       class={`rail-item${active === "stats" ? " active" : ""}`}
       onclick={() => onNavigate("stats")}
-      title={t("游玩统计", "Playtime")}
+      title={t("游玩统计")}
     >
       <Icon name="chart" size={21} />
-      <span>{t("统计", "Stats")}</span>
+      <span>{t("统计")}</span>
     </button>
     <button
       class={`rail-item${active === "settings" ? " active" : ""}`}
       onclick={() => onNavigate("settings")}
-      title={t("设置", "Settings")}
+      title={t("设置")}
     >
       <Icon name="settings" size={21} />
-      <span>{t("设置", "Settings")}</span>
+      <span>{t("设置")}</span>
     </button>
   </div>
 </nav>
