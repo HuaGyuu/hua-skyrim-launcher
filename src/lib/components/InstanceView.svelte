@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { fade, fly } from "svelte/transition";
   import type { InstanceDetail, InstanceSummary } from "../types";
   import { api, errorText } from "../api";
-  import { relativeTime } from "../format";
+  import { formatDuration, formatDurationShort, relativeTime } from "../format";
+  import { gameFor, refreshRuntime } from "../runtime.svelte";
   import { toast } from "../toast.svelte";
   import { errorDialog } from "../errorDialog.svelte";
   import Icon from "./Icon.svelte";
@@ -31,6 +31,7 @@
   ];
   let activeTab = $state<Tab>("overview");
   let launching = $state(false);
+  let stopping = $state(false);
   let repairing = $state(false);
   let diagnosticsBusy = $state(false);
   let diagnosticsPath = $state("");
@@ -41,12 +42,14 @@
 
   const tabIndex = $derived(tabs.findIndex((tab) => tab.id === activeTab));
   const accentClass = $derived(`accent-${detail.summary.accent || "frost"}`);
+  const runningGame = $derived(gameFor(detail.summary.id));
 
   async function launch() {
     launching = true;
     try {
       const result = await api.launchInstance(detail.summary.id);
       toast.success(`已通过 SKSE 启动游戏。日志：${result.logPath.split(/[\\/]/).pop()}`);
+      await refreshRuntime();
       try {
         const fresh = await api.getInstance(detail.summary.id);
         onUpdate(fresh);
@@ -57,6 +60,30 @@
       errorDialog.show({ title: "启动失败", message: errorText(error), instanceId: detail.summary.id });
     } finally {
       launching = false;
+    }
+  }
+
+  async function stop() {
+    if (stopping || !runningGame) return;
+    stopping = true;
+    try {
+      await api.stopGame(detail.summary.id);
+      toast.success("已停止游戏");
+      await refreshRuntime();
+      try {
+        const fresh = await api.getInstance(detail.summary.id);
+        onUpdate(fresh);
+      } catch {
+        // 停止成功后的刷新失败只影响“上次游玩/游玩时长”的即时显示。
+      }
+    } catch (error) {
+      errorDialog.show({
+        title: "停止游戏失败",
+        message: errorText(error),
+        instanceId: detail.summary.id
+      });
+    } finally {
+      stopping = false;
     }
   }
 
@@ -168,25 +195,43 @@
         <div class="instance-title">
           <h1>{detail.summary.name}</h1>
           <p>
-            {detail.summary.modCount} 个 Mod · {detail.summary.saveCount} 个存档 · {detail.summary.steamSaves ? "Steam 存档" : "新存档"} · 上次游玩 {relativeTime(detail.summary.lastPlayedAt)}
+            {detail.summary.modCount} 个 Mod · {detail.summary.saveCount} 个存档 · {detail.summary.steamSaves ? "Steam 存档" : "新存档"} · 已游玩 {formatDuration(detail.summary.playTimeMs)} · 上次游玩 {relativeTime(detail.summary.lastPlayedAt)}
           </p>
         </div>
       </div>
     </div>
     <div class="instance-head-actions">
+      {#if runningGame}
+        <span class="running-pill">
+          <span class="running-pill-dot"></span>
+          运行中 · {formatDurationShort(runningGame.elapsedMs)}
+        </span>
+      {/if}
       <button class="btn" onclick={openInstanceFolder} title="打开实例目录">
         <Icon name="folder" size={16} />
         目录
       </button>
-      <button class="play-main" onclick={launch} disabled={launching}>
-        {#if launching}
-          <span class="spinner" style="width: 15px; height: 15px;"></span>
-          正在启动
-        {:else}
-          <Icon name="play" size={16} />
-          启动游戏
-        {/if}
-      </button>
+      {#if runningGame}
+        <button class="play-main stop" onclick={stop} disabled={stopping}>
+          {#if stopping}
+            <span class="spinner" style="width: 15px; height: 15px;"></span>
+            正在停止
+          {:else}
+            <Icon name="stop" size={16} />
+            停止游戏
+          {/if}
+        </button>
+      {:else}
+        <button class="play-main" onclick={launch} disabled={launching}>
+          {#if launching}
+            <span class="spinner" style="width: 15px; height: 15px;"></span>
+            正在启动
+          {:else}
+            <Icon name="play" size={16} />
+            启动游戏
+          {/if}
+        </button>
+      {/if}
     </div>
   </div>
 
@@ -204,7 +249,7 @@
   </div>
 
   {#key activeTab}
-    <div class="tab-panel" in:fly={{ y: 8, duration: 220 }} out:fade={{ duration: 100 }}>
+    <div class="tab-panel">
       {#if activeTab === "overview"}
         <OverviewTab
           {detail}
@@ -249,3 +294,40 @@
     <button class="btn" onclick={() => (showLog = false)}>关闭</button>
   </div>
 </Modal>
+
+<style>
+  .running-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 30px;
+    padding: 0 11px;
+    border: 1px solid rgba(76, 195, 138, 0.34);
+    border-radius: 99px;
+    background: rgba(76, 195, 138, 0.1);
+    color: var(--text);
+    font-size: 11.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .running-pill-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #4cc38a;
+    box-shadow: 0 0 8px rgba(76, 195, 138, 0.8);
+    animation: running-pulse 1.6s ease-in-out infinite;
+  }
+
+  @keyframes running-pulse {
+    0%,
+    100% {
+      opacity: 0.55;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+</style>

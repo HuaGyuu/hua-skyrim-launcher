@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { InstanceDetail } from "../types";
-  import { formatDateTime, relativeTime } from "../format";
+  import { formatDateTime, formatDuration, relativeTime } from "../format";
   import Icon from "./Icon.svelte";
 
   type Props = {
@@ -90,6 +90,10 @@
   <div class="stat-card">
     <div class="stat-label">存档</div>
     <div class="stat-value">{detail.summary.saveCount}<small>个</small></div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-label">游玩时长</div>
+    <div class="stat-value time">{formatDuration(detail.summary.playTimeMs)}</div>
   </div>
 </div>
 
@@ -223,5 +227,11 @@
     font-family: "Cascadia Code", Consolas, monospace;
     font-size: 10.5px;
     word-break: break-all;
+  }
+
+  .stat-value.time {
+    font-size: 17px;
+    letter-spacing: -0.02em;
+    line-height: 1.5;
   }
 </style>

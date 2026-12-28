@@ -1,5 +1,13 @@
 # 第三方声明 / Third-party notices
 
+## 项目许可
+
+Hua Skyrim Launcher  
+Copyright (C) 2026 HuaGyuu
+
+本项目以 **GNU GPL v3 或更高版本** 发布；完整条款见仓库根目录 `LICENSE`（GNU GPL v3 标准文本）。  
+本程序是自由软件：你可以依据自由软件基金会发布的 GNU 通用公共许可证（第 3 版或你选择的任何更新版本）条款重新分发和/或修改它。本程序按“现状”提供，不附带任何明示或暗示的担保。
+
 ## USVFS
 
 **usvfs - User-Space Virtual File System, Copyright (C) Sebastian Herbord**

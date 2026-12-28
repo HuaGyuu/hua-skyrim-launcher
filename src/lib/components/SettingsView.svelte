@@ -1,23 +1,83 @@
 <script lang="ts">
-  import type { BaseInfo, Dashboard } from "../types";
+  import { onDestroy, onMount } from "svelte";
+  import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+  import type {
+    BaseInfo,
+    Dashboard,
+    DataDirInfo,
+    DownloadedUpdate,
+    UpdateInfo,
+    UpdateProgress
+  } from "../types";
   import { api, errorText } from "../api";
+  import { formatBytes, formatDateTime } from "../format";
+  import { runtime } from "../runtime.svelte";
   import { toast } from "../toast.svelte";
   import { theme, THEME_MODES, THEME_ACCENTS } from "../theme.svelte";
   import Icon from "./Icon.svelte";
+  import Modal from "./Modal.svelte";
   import BaseScanButton from "./BaseScanButton.svelte";
 
   type Props = {
     dashboard: Dashboard;
     onBaseChanged: () => void;
     onBaseRegistered: (info: BaseInfo) => void;
+    onDataDirChanged: (dashboard: Dashboard) => void;
   };
-  let { dashboard, onBaseChanged, onBaseRegistered }: Props = $props();
+  let { dashboard, onBaseChanged, onBaseRegistered, onDataDirChanged }: Props = $props();
 
   let busy = $state(false);
   const base = $derived(dashboard.base);
   const accentLabel = $derived(
     THEME_ACCENTS.find((item) => item.id === theme.accent)?.label ?? "天际蓝",
   );
+
+  // ---------- 数据目录 ----------
+  let dataDirInfo = $state<DataDirInfo | null>(null);
+  let dataDirError = $state("");
+  let pendingDataDir = $state("");
+  let showDataDirConfirm = $state(false);
+  let migrating = $state(false);
+  const currentDataDir = $derived(dataDirInfo?.root ?? dashboard.dataRoot);
+  const dataDirIsCustom = $derived(dataDirInfo?.isCustom ?? false);
+  const anyRunning = $derived(runtime.status.running.length > 0);
+
+  // ---------- 软件更新 ----------
+  let checking = $state(false);
+  let updateInfo = $state<UpdateInfo | null>(null);
+  let updateError = $state("");
+  let downloading = $state(false);
+  let downloadProgress = $state<UpdateProgress | null>(null);
+  let downloaded = $state<DownloadedUpdate | null>(null);
+  let installing = $state(false);
+  let disposed = false;
+  let unlistenProgress: UnlistenFn | null = null;
+
+  const downloadPercent = $derived(
+    downloadProgress && downloadProgress.total > 0
+      ? Math.min(100, Math.round((downloadProgress.downloaded / downloadProgress.total) * 100))
+      : null
+  );
+
+  onMount(() => {
+    void loadDataDirInfo();
+    void listen<UpdateProgress>("update-download-progress", (event) => {
+      downloadProgress = event.payload;
+    })
+      .then((unlisten) => {
+        if (disposed) unlisten();
+        else unlistenProgress = unlisten;
+      })
+      .catch(() => {
+        // 进度事件监听失败不影响下载本身；界面仍会在下载完成后刷新。
+      });
+  });
+
+  onDestroy(() => {
+    disposed = true;
+    unlistenProgress?.();
+    unlistenProgress = null;
+  });
 
   async function changeBase() {
     try {
@@ -47,6 +107,153 @@
       await api.openDataFolder();
     } catch (error) {
       toast.error(errorText(error));
+    }
+  }
+
+  async function loadDataDirInfo() {
+    try {
+      dataDirInfo = await api.getDataDirInfo();
+      dataDirError = "";
+    } catch (error) {
+      dataDirError = errorText(error);
+    }
+  }
+
+  async function chooseDataDir() {
+    if (anyRunning) {
+      toast.info("有游戏正在运行，请先停止后再更改数据目录。", "无法更改");
+      return;
+    }
+    try {
+      const path = await api.pickDataDir();
+      if (!path) return;
+      if (path === currentDataDir) {
+        toast.info("所选目录与当前数据目录相同。", "无需更改");
+        return;
+      }
+      dataDirError = "";
+      pendingDataDir = path;
+      showDataDirConfirm = true;
+    } catch (error) {
+      toast.error(errorText(error), "无法选择目录");
+    }
+  }
+
+  function resetDataDir() {
+    if (anyRunning) {
+      toast.info("有游戏正在运行，请先停止后再更改数据目录。", "无法更改");
+      return;
+    }
+    const fallback = dataDirInfo?.defaultRoot ?? "";
+    if (!fallback) {
+      toast.error("暂时无法确定默认数据目录。", "无法恢复");
+      return;
+    }
+    if (fallback === currentDataDir) {
+      toast.info("当前已经位于默认数据目录。", "无需更改");
+      return;
+    }
+    dataDirError = "";
+    pendingDataDir = fallback;
+    showDataDirConfirm = true;
+  }
+
+  async function confirmDataDirChange() {
+    if (migrating || !pendingDataDir) return;
+    migrating = true;
+    dataDirError = "";
+    try {
+      const result = await api.changeDataDir(pendingDataDir);
+      showDataDirConfirm = false;
+      pendingDataDir = "";
+      await loadDataDirInfo();
+      onDataDirChanged(result.dashboard);
+      const extra = result.copied
+        ? `已复制 ${formatBytes(result.copiedBytes)}。旧目录仍保留在 ${result.previousRoot}，确认无误后可手动删除。`
+        : `目标目录中已有启动器数据，已直接切换。原目录 ${result.previousRoot} 未被修改。`;
+      toast.success(`数据目录已切换到 ${result.dashboard.dataRoot}。${extra}`, "数据目录已更改");
+    } catch (error) {
+      dataDirError = errorText(error);
+      toast.error(dataDirError, "更改数据目录失败");
+    } finally {
+      migrating = false;
+    }
+  }
+
+  function closeDataDirConfirm() {
+    if (migrating) return;
+    showDataDirConfirm = false;
+    pendingDataDir = "";
+  }
+
+  function formatPublished(value: string): string {
+    const time = Date.parse(value);
+    return Number.isFinite(time) ? formatDateTime(time) : value || "未知时间";
+  }
+
+  async function checkUpdate() {
+    if (checking || downloading) return;
+    checking = true;
+    updateError = "";
+    downloaded = null;
+    downloadProgress = null;
+    try {
+      updateInfo = await api.checkUpdate();
+      if (!updateInfo.hasUpdate) {
+        toast.success(`当前已是最新版本 v${updateInfo.currentVersion}`, "检查更新");
+      }
+    } catch (error) {
+      updateError = errorText(error);
+      updateInfo = null;
+      toast.error(updateError, "检查更新失败");
+    } finally {
+      checking = false;
+    }
+  }
+
+  async function startDownload() {
+    if (!updateInfo?.hasUpdate || downloading || !updateInfo.downloadUrl) return;
+    if (!downloaded) {
+      downloading = true;
+      updateError = "";
+      downloadProgress = { downloaded: 0, total: updateInfo.assetSize ?? 0 };
+      try {
+        const result = await api.downloadUpdate(updateInfo.latestVersion);
+        downloaded = result;
+        downloadProgress = {
+          downloaded: result.sizeBytes,
+          total: result.sizeBytes || (updateInfo.assetSize ?? 0)
+        };
+        toast.success(`更新安装包已下载完成（${formatBytes(result.sizeBytes)}）`, "下载完成");
+      } catch (error) {
+        updateError = errorText(error);
+        toast.error(updateError, "下载更新失败");
+        downloadProgress = null;
+      } finally {
+        downloading = false;
+      }
+    }
+  }
+
+  async function installDownloaded() {
+    if (!downloaded || installing) return;
+    installing = true;
+    updateError = "";
+    try {
+      await api.installUpdate(downloaded.path);
+      toast.info("安装程序已启动，启动器即将退出，请按安装向导完成更新。", "正在安装更新");
+    } catch (error) {
+      installing = false;
+      updateError = errorText(error);
+      toast.error(updateError, "无法启动安装程序");
+    }
+  }
+
+  async function openReleasePage() {
+    try {
+      await api.openReleasePage();
+    } catch (error) {
+      toast.error(errorText(error), "无法打开浏览器");
     }
   }
 </script>
@@ -184,16 +391,154 @@
 
     <div style="display:flex; flex-direction:column; gap:16px;">
       <section class="panel panel-pad">
-        <div class="section-title"><h3>数据目录</h3></div>
-        <p class="modal-copy" style="margin-bottom:12px; word-break:break-all;">{dashboard.dataRoot}</p>
-        <button class="btn btn-sm" onclick={openData}><Icon name="database" size={14} />打开数据目录</button>
+        <div class="section-title">
+          <h3>数据目录</h3>
+          <span class={`tag${dataDirIsCustom ? " gold" : ""}`}>
+            {dataDirIsCustom ? "自定义" : "默认位置"}
+          </span>
+        </div>
+        <p class="modal-copy data-dir-path" title={currentDataDir}>{currentDataDir}</p>
+        {#if anyRunning}
+          <p class="inline-hint">
+            <Icon name="info" size={13} />
+            有游戏正在运行，停止后才能更改数据目录。
+          </p>
+        {/if}
+        {#if dataDirError}
+          <p class="inline-error">{dataDirError}</p>
+        {/if}
+        <div class="data-dir-actions">
+          <button class="btn btn-sm" onclick={openData}>
+            <Icon name="database" size={14} />打开数据目录
+          </button>
+          <button class="btn btn-sm" onclick={chooseDataDir} disabled={anyRunning || migrating}>
+            <Icon name="folder" size={14} />更改数据目录
+          </button>
+          {#if dataDirIsCustom}
+            <button class="btn btn-sm" onclick={resetDataDir} disabled={anyRunning || migrating}>
+              <Icon name="refresh" size={14} />恢复默认
+            </button>
+          {/if}
+        </div>
+      </section>
+
+      <section class="panel panel-pad update-card">
+        <div class="section-title">
+          <h3>软件更新</h3>
+          <span class="tag">v{updateInfo?.currentVersion ?? dashboard.version}</span>
+        </div>
+        <p class="update-hint">从 GitHub 最新 Release 检查更新，并可在应用内直接下载安装。</p>
+        <div class="update-actions">
+          <button
+            class="btn btn-sm btn-primary"
+            onclick={checkUpdate}
+            disabled={checking || downloading}
+          >
+            {#if checking}
+              <span class="spinner" style="width:13px;height:13px;"></span>
+              正在检查…
+            {:else}
+              <Icon name="refresh" size={14} />检查更新
+            {/if}
+          </button>
+          <button class="btn btn-sm" onclick={openReleasePage}>
+            <Icon name="globe" size={14} />打开发布页面
+          </button>
+        </div>
+
+        {#if updateInfo}
+          {#if updateInfo.hasUpdate}
+            <div class="update-result">
+              <div class="update-headline">
+                <span class="tag success">发现新版本 v{updateInfo.latestVersion}</span>
+                {#if updateInfo.assetSize}
+                  <span class="tag">{formatBytes(updateInfo.assetSize)}</span>
+                {/if}
+              </div>
+              <strong class="update-name">{updateInfo.releaseName || `v${updateInfo.latestVersion}`}</strong>
+              <span class="update-date">发布于 {formatPublished(updateInfo.publishedAt)}</span>
+              {#if updateInfo.releaseNotes?.trim()}
+                <div class="release-notes">{updateInfo.releaseNotes.trim()}</div>
+              {/if}
+
+              {#if downloaded}
+                <div class="update-done">
+                  <Icon name="check" size={14} />
+                  <span>下载完成：{downloaded.fileName}（{formatBytes(downloaded.sizeBytes)}）</span>
+                </div>
+                <button
+                  class="btn btn-primary btn-sm"
+                  onclick={installDownloaded}
+                  disabled={installing}
+                >
+                  {#if installing}
+                    <span class="spinner" style="width:13px;height:13px;"></span>
+                    正在启动安装程序…
+                  {:else}
+                    <Icon name="download" size={14} />安装更新并退出启动器
+                  {/if}
+                </button>
+              {:else if updateInfo.downloadUrl}
+                <button
+                  class="btn btn-primary btn-sm"
+                  onclick={startDownload}
+                  disabled={downloading}
+                >
+                  {#if downloading}
+                    <span class="spinner" style="width:13px;height:13px;"></span>
+                    正在下载…
+                  {:else}
+                    <Icon name="download" size={14} />下载更新
+                  {/if}
+                </button>
+                {#if downloading}
+                  <div class="update-progress" aria-label="下载进度">
+                    <div class="update-progress-track">
+                      <span
+                        class={`update-progress-fill${downloadPercent === null ? " indeterminate" : ""}`}
+                        style={downloadPercent === null ? "" : `width: ${downloadPercent}%;`}
+                      ></span>
+                    </div>
+                    <span class="update-progress-copy">
+                      {#if downloadProgress}
+                        {formatBytes(downloadProgress.downloaded)}{#if downloadProgress.total > 0}
+                          / {formatBytes(downloadProgress.total)}{/if}
+                        {#if downloadPercent !== null} · {downloadPercent}%{/if}
+                      {:else}
+                        等待下载开始…
+                      {/if}
+                    </span>
+                  </div>
+                {/if}
+              {:else}
+                <p class="update-note">该版本没有可下载的安装包，请前往发布页面手动下载。</p>
+                <button class="btn btn-sm" onclick={openReleasePage}>
+                  <Icon name="globe" size={14} />前往发布页面
+                </button>
+              {/if}
+              {#if downloading}
+                <p class="update-note">下载完成后可在应用内直接启动安装程序，启动器会自动退出。</p>
+              {/if}
+            </div>
+          {:else}
+            <p class="update-latest">
+              <Icon name="check" size={14} />
+              已是最新版本
+            </p>
+          {/if}
+        {/if}
+
+        {#if updateError}
+          <div class="inline-error">{updateError}</div>
+        {/if}
+        <p class="update-repo">GitHub：github.com/HuaGyuu/hua-skyrim-launcher</p>
       </section>
 
       <section class="panel panel-pad">
         <div class="section-title"><h3>关于</h3><span class="tag">v{dashboard.version}</span></div>
         <div class="about-box">
           <p><strong>Hua Skyrim Launcher</strong> 是一个基于共享本体、按实例隔离 mod 与存档的 Skyrim Special Edition 启动器。</p>
-          <p style="margin-top:8px;">本项目以 <strong>GPL-3.0-or-later</strong> 开源。</p>
+          <p style="margin-top:8px;">本项目以 <strong>GPL-3.0-or-later</strong> 开源，源码位于 github.com/HuaGyuu/hua-skyrim-launcher。</p>
           <p style="margin-top:8px;">
             <strong>usvfs - User-Space Virtual File System, Copyright (C) Sebastian Herbord</strong><br />
             USVFS 以 GPLv3 及第 7 条附加许可授权，源码：github.com/ModOrganizer2/usvfs
@@ -204,6 +549,46 @@
     </div>
   </div>
 </div>
+
+<Modal
+  open={showDataDirConfirm}
+  title="更改数据目录"
+  subtitle="复制现有数据并切换到新位置"
+  width="580px"
+  onClose={closeDataDirConfirm}
+>
+  <div class="data-dir-confirm">
+    <div class="dir-compare">
+      <span class="field-label">当前目录</span>
+      <code>{currentDataDir}</code>
+      <span class="field-label">新目录</span>
+      <code>{pendingDataDir}</code>
+    </div>
+    <ul class="data-dir-notes">
+      <li>会把当前数据目录中的所有实例、Mod、存档、日志与设置复制到新目录并切换。</li>
+      <li>旧目录会<strong>原样保留</strong>，确认新目录的数据无误后再自行删除。</li>
+      <li>请选择空目录，或已有启动器数据的目录；不要在数据目录内部选择。</li>
+      <li>游戏正在运行时不能更改数据目录。</li>
+    </ul>
+    {#if dataDirError}
+      <div class="notice-strip danger" style="margin:10px 0 0;">
+        <Icon name="alert" size={16} />
+        <span>{dataDirError}</span>
+      </div>
+    {/if}
+  </div>
+  <div class="form-actions" style="margin-top:16px;">
+    <button class="btn" onclick={closeDataDirConfirm} disabled={migrating}>取消</button>
+    <button class="btn btn-primary" onclick={confirmDataDirChange} disabled={migrating}>
+      {#if migrating}
+        <span class="spinner" style="width:14px;height:14px;"></span>
+        正在迁移…
+      {:else}
+        开始迁移
+      {/if}
+    </button>
+  </div>
+</Modal>
 
 <style>
   .appearance-panel {
@@ -403,5 +788,227 @@
     .appearance-row {
       grid-template-columns: 1fr;
     }
+  }
+
+  /* ---------- 数据目录 ---------- */
+  .data-dir-path {
+    margin-bottom: 10px;
+    color: var(--muted);
+    font-size: 11.5px;
+    word-break: break-all;
+  }
+
+  .data-dir-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .inline-hint {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 10px;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.5;
+  }
+
+  .inline-error {
+    margin: 8px 0 0;
+    padding: 8px 10px;
+    border: 1px solid rgba(240, 123, 123, 0.25);
+    border-radius: 9px;
+    background: rgba(240, 123, 123, 0.07);
+    color: var(--danger);
+    font-size: 11.5px;
+    line-height: 1.55;
+    word-break: break-word;
+  }
+
+  .data-dir-confirm {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .dir-compare {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .dir-compare code {
+    display: block;
+    margin-bottom: 6px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--surface-soft);
+    color: var(--text);
+    font-family: "Cascadia Code", Consolas, monospace;
+    font-size: 11px;
+    word-break: break-all;
+  }
+
+  .data-dir-notes {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin: 0;
+    padding-left: 18px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.6;
+  }
+
+  .data-dir-notes strong {
+    color: var(--text);
+  }
+
+  /* ---------- 软件更新 ---------- */
+  .update-card {
+    min-width: 0;
+  }
+
+  .update-hint {
+    margin: -2px 0 11px;
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.55;
+  }
+
+  .update-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .update-result {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+
+  .update-headline {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .update-name {
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 620;
+    word-break: break-word;
+  }
+
+  .update-date {
+    color: var(--muted-2);
+    font-size: 10.5px;
+  }
+
+  .release-notes {
+    width: 100%;
+    max-height: 156px;
+    overflow-y: auto;
+    padding: 10px 11px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-soft);
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.65;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+
+  .update-done {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    color: var(--text);
+    font-size: 11.5px;
+    line-height: 1.5;
+    word-break: break-word;
+  }
+
+  .update-done :global(svg) {
+    flex: 0 0 auto;
+    margin-top: 2px;
+    color: var(--success);
+  }
+
+  .update-progress {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    width: 100%;
+  }
+
+  .update-progress-track {
+    height: 6px;
+    overflow: hidden;
+    border-radius: 99px;
+    background: rgba(var(--gold-rgb), 0.14);
+  }
+
+  .update-progress-fill {
+    display: block;
+    height: 100%;
+    width: 0;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--gold-strong), var(--gold));
+    transition: width 0.25s ease;
+  }
+
+  .update-progress-fill.indeterminate {
+    width: 36% !important;
+    animation: update-indeterminate 1.2s ease-in-out infinite;
+  }
+
+  @keyframes update-indeterminate {
+    0% {
+      transform: translateX(-110%);
+    }
+    100% {
+      transform: translateX(310%);
+    }
+  }
+
+  .update-progress-copy {
+    color: var(--muted-2);
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .update-note {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.55;
+  }
+
+  .update-latest {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 12px;
+    color: var(--success);
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+
+  .update-repo {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+    color: var(--muted-2);
+    font-size: 10.5px;
+    word-break: break-all;
   }
 </style>

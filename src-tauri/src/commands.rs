@@ -1,23 +1,46 @@
 use std::path::{Path, PathBuf};
+use std::sync::RwLock;
 
 use tauri::State;
 
 use crate::error::AppResult;
 use crate::launch;
 use crate::model::{
-    ArchiveGroupChoice, BaseInfo, Dashboard, InstanceDetail, LaunchResult, RepairResult,
-    SaveImportResult,
+    ArchiveGroupChoice, BaseInfo, Dashboard, DataDirChangeResult, DataDirInfo, DownloadedUpdate,
+    InstanceDetail, LaunchResult, RepairResult, SaveImportResult, RuntimeStatus, UpdateInfo,
 };
 use crate::report;
 use crate::store::Store;
 use crate::util::open_in_explorer;
 
 pub struct AppState {
-    pub root: PathBuf,
+    root: RwLock<PathBuf>,
+}
+
+impl AppState {
+    pub fn new(root: PathBuf) -> Self {
+        Self {
+            root: RwLock::new(root),
+        }
+    }
+
+    pub fn root(&self) -> PathBuf {
+        self.root
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn set_root(&self, root: PathBuf) {
+        *self
+            .root
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = root;
+    }
 }
 
 fn store(state: &State<'_, AppState>) -> Store {
-    Store::new(state.root.clone())
+    Store::new(state.root())
 }
 
 fn cmd<T>(result: AppResult<T>) -> Result<T, String> {
@@ -224,7 +247,8 @@ pub fn open_saves_folder(state: State<'_, AppState>, id: String) -> Result<(), S
 
 #[tauri::command(async)]
 pub fn open_data_folder(state: State<'_, AppState>) -> Result<(), String> {
-    cmd(open_in_explorer(state.root.as_path()))
+    let root = state.root();
+    cmd(open_in_explorer(root.as_path()))
 }
 
 #[tauri::command(async)]
@@ -233,4 +257,59 @@ pub fn open_base_folder(state: State<'_, AppState>) -> Result<(), String> {
         .config_base_path()
         .ok_or_else(|| "尚未登记游戏本体".to_string())?;
     cmd(open_in_explorer(&path))
+}
+
+#[tauri::command(async)]
+pub fn get_runtime_status() -> RuntimeStatus {
+    crate::runtime::status()
+}
+
+#[tauri::command(async)]
+pub fn stop_game(id: String) -> Result<(), String> {
+    cmd(crate::runtime::stop_game(&id))
+}
+
+#[tauri::command(async)]
+pub fn check_update() -> Result<UpdateInfo, String> {
+    cmd(crate::update::check_update())
+}
+
+#[tauri::command(async)]
+pub fn download_update(app: tauri::AppHandle, version: String) -> Result<DownloadedUpdate, String> {
+    cmd(crate::update::download_update(&app, &version))
+}
+
+#[tauri::command(async)]
+pub fn install_update(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    cmd(crate::update::install_update(&app, &path))
+}
+
+#[tauri::command(async)]
+pub fn open_release_page() -> Result<(), String> {
+    cmd(crate::update::open_release_page())
+}
+
+#[tauri::command(async)]
+pub fn get_data_dir_info(state: State<'_, AppState>) -> Result<DataDirInfo, String> {
+    let root = state.root();
+    Ok(crate::datadir::info(&root))
+}
+
+#[tauri::command]
+pub fn pick_data_dir() -> Option<String> {
+    rfd::FileDialog::new()
+        .set_title("选择启动器数据目录")
+        .pick_folder()
+        .map(|path| path.to_string_lossy().to_string())
+}
+
+#[tauri::command(async)]
+pub fn change_data_dir(
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<DataDirChangeResult, String> {
+    let current = state.root();
+    let result = cmd(crate::datadir::change(&current, &path))?;
+    state.set_root(PathBuf::from(&result.dashboard.data_root));
+    Ok(result)
 }

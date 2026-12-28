@@ -40,7 +40,12 @@
     save: "M5 3h11l3 3v15H5zM8 3v6h8V3M8 21v-7h8v7",
     copy: "M8 8h11v11H8zM5 16V5h11",
     eye: "M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
-    file: "M6 3h8l4 4v14H6zM14 3v5h5"
+    file: "M6 3h8l4 4v14H6zM14 3v5h5",
+    stop: "M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z",
+    chart: "M4 20V4M4 20h16M8 16v-5M12 16V8M16 16v-3",
+    download: "M12 4v11m0 0 4-4m-4 4-4-4M5 20h14",
+    globe: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z",
+    arrowRight: "M4 12h15m0 0-5-5m5 5-5 5"
   };
 </script>
 
@@ -49,8 +54,8 @@
   width={size}
   height={size}
   viewBox="0 0 24 24"
-  fill={name === "play" ? "currentColor" : "none"}
-  stroke={name === "play" ? "none" : "currentColor"}
+  fill={name === "play" || name === "stop" ? "currentColor" : "none"}
+  stroke={name === "play" || name === "stop" ? "none" : "currentColor"}
   stroke-width={stroke}
   stroke-linecap="round"
   stroke-linejoin="round"

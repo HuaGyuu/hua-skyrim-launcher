@@ -3,11 +3,16 @@ import type {
   ArchiveGroupChoice,
   ArchivePreview,
   BaseInfo,
+  DataDirChangeResult,
+  DataDirInfo,
   Dashboard,
+  DownloadedUpdate,
   ImportSavesResult,
   InstanceDetail,
   LaunchResult,
-  RepairResult
+  RepairResult,
+  RuntimeStatus,
+  UpdateInfo
 } from "./types";
 
 function cleanError(error: unknown): Error {
@@ -61,7 +66,16 @@ export const api = {
   openInstanceFolder: (id: string) => call<void>("open_instance_folder", { id }),
   openSavesFolder: (id: string) => call<void>("open_saves_folder", { id }),
   openDataFolder: () => call<void>("open_data_folder"),
-  openBaseFolder: () => call<void>("open_base_folder")
+  openBaseFolder: () => call<void>("open_base_folder"),
+  getRuntimeStatus: () => call<RuntimeStatus>("get_runtime_status"),
+  stopGame: (id: string) => call<void>("stop_game", { id }),
+  getDataDirInfo: () => call<DataDirInfo>("get_data_dir_info"),
+  pickDataDir: () => call<string | null>("pick_data_dir"),
+  changeDataDir: (path: string) => call<DataDirChangeResult>("change_data_dir", { path }),
+  checkUpdate: () => call<UpdateInfo>("check_update"),
+  downloadUpdate: (version: string) => call<DownloadedUpdate>("download_update", { version }),
+  installUpdate: (path: string) => call<void>("install_update", { path }),
+  openReleasePage: () => call<void>("open_release_page")
 };
 
 export function errorText(error: unknown): string {

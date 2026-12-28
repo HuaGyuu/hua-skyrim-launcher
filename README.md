@@ -1,12 +1,19 @@
 # HSL · 天际启动器
 
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.html)
+[![GitHub release](https://img.shields.io/github/v/release/HuaGyuu/hua-skyrim-launcher)](https://github.com/HuaGyuu/hua-skyrim-launcher/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-2f7ff0.svg)](#)
+[![GitHub stars](https://img.shields.io/github/stars/HuaGyuu/hua-skyrim-launcher)](https://github.com/HuaGyuu/hua-skyrim-launcher)
+
 **HSL**（**Hua Skyrim Launcher**）是一个面向《The Elder Scrolls V: Skyrim Special Edition》的轻量实例启动器。
 
 它不提供游戏下载，而是使用你自己准备好的游戏本体；在这个共享本体之上创建多个互相隔离的实例，
 每个实例拥有独立的 Mod、存档、INI、插件列表和根目录层。启动时通过 SKSE 进入对应的实例，
 不会把当前实例的 Mod 文件写回共享本体，也不会与其他实例共用存档。
 
-> 当前版本：`0.1.3` · 许可证：GPL-3.0-or-later · 平台：Windows 10/11 x64
+> 当前版本：`0.1.4` · 许可证：GPL-3.0-or-later · 平台：Windows 10/11 x64
+>
+> 发布页与安装包：[github.com/HuaGyuu/hua-skyrim-launcher/releases](https://github.com/HuaGyuu/hua-skyrim-launcher/releases)
 
 ## 界面预览
 
@@ -29,6 +36,11 @@
 - **共享本体，实例隔离**：一份 Skyrim SE 本体可以挂载多个实例；每个实例单独保存 `mods`、`saves`、`config`、`plugins.txt` 与 `overwrite`。
 - **自动扫描游戏本体**：自动检查 Steam 注册表、Steam 库目录、Bethesda 注册表项与常见安装位置，也可以随时手动指定目录。
 - **新建实例时选择存档来源**：可以选择“新存档”从空存档开始，或选择“沿用 Steam 云存档”，把本机 `文档\My Games\Skyrim Special Edition\Saves` 中已与 Steam 云同步的存档复制进新实例（原存档不会被修改）。
+- **运行状态与停止游戏**：启动器通过 USVFS 助手的进程存活状态监视游戏会话。游戏运行期间，主页卡片与实例页的“启动游戏”按钮会变为“停止游戏”并显示已运行时长；停止时会结束该实例的游戏进程树，不影响其他实例。关闭启动器后重新打开，也会尽量重新接管仍在运行的游戏会话（记录保存在数据目录的 `runtime/sessions/`）。
+- **游戏内错误弹窗捕获**：监视游戏进程弹出的错误对话框（例如 `skee64.dll` 插件报错、版本不匹配、缺少 Address Library），在启动器内即时弹出错误提示，同时把弹窗内容写入实例 `logs/game-error-*.log`，并纳入“导出诊断信息”报告，不再“静默无日志”。
+- **游玩时长统计**：自动累计每个实例的游玩时长（游戏退出或停止时结算），在“统计”页查看总游玩时长、各实例时长排名与占比、上次游玩时间与当前运行中的游戏。
+- **应用内检查与下载更新**：设置页“软件更新”可检查 GitHub 最新 Release；发现新版本后展示更新说明与安装包大小，在应用内下载（带进度条）并启动安装程序（以 `/UPDATE` 模式保留现有数据与安装位置）。
+- **可更改数据目录**：设置页可把数据目录迁移到任意空目录：自动复制已有实例、Mod、存档与设置（旧目录原样保留作为备份），并写入 `%APPDATA%\HuaSkyrimLauncher\data-root.txt` 记住位置；也可恢复默认目录。游戏运行期间禁止迁移。
 - **实例间导入存档**：在实例的“存档”页可以把另一个实例的存档导入当前实例；导入前会自动备份当前存档，同名 `.ess` 不会覆盖。
 - **缺失前置自动修复**：如果某个插件的缺失前置恰好由已导入（但未启用）的 Mod 提供，启动器会在导入 Mod 和启动游戏时自动启用该 Mod，并把它调整到依赖它的 Mod 之前；概览里也提供“自动修复前置”按钮。
 - **错误详情与导出**：启动失败等错误会弹出完整错误信息，可复制或导出为诊断报告；报告包含实例 Mod/插件列表、缺失前置、最近启动日志、SKSE 日志和崩溃日志。实例页还提供“导出诊断信息”按钮，游戏内插件报错时也能导出排查材料。
@@ -47,6 +59,9 @@
 - 加载顺序使用“官方 master 优先 + 插件 master 依赖 + Mod 优先级”的确定性排序，尚未接入 LOOT 规则库，也没有冲突补丁生成。
 - 暂未提供单独禁用某个插件、恢复历史备份的界面。
 - 根目录里已经存在的 ENB / ReShade / 游戏本体文件属于共享层；要让它们按实例隔离，请把这类文件作为根目录 Mod 导入实例，并保持共享本体干净。
+- 游玩时长只统计**由启动器启动**的游戏会话：在游戏退出或被停止时结算。若启动器在游戏运行中被关闭，会在下次启动启动器时按最后心跳时间补记；直接在 Steam 启动游戏的时长不会计入。
+- 游戏内错误弹窗捕获只针对由启动器启动、且弹窗由游戏进程树创建的 Windows 标准对话框（`#32770`）；不会捕获游戏内渲染界面（如 SkyUI 提示）或其他工具进程的弹窗。
+- 检查更新需要能访问 GitHub；若网络受限会给出失败提示，不影响其它功能。
 - 一个实例绑定一个已登记的本体；如果同时管理 1.5.97 和 1.6.x，请分别登记两个本体。
 - “沿用 Steam 云存档”只会在创建实例时把本机已有的云同步存档复制到实例；之后实例存档独立保存在本地，启动器不会把实例存档回写或同步到 Steam 云。
 - **Mod 与 SKSE 插件必须匹配本体版本**：例如 1.5.97 本体应使用 SE 版 SKSE 2.0.20、SE 版 RaceMenu 和对应的 Address Library；RaceMenu Anniversary Edition 0.5.x、OpenRaceMenu 的 AE 构建和 SKSE64 2.3.1（`skse64_1_7_104.dll`）等 AE 构建不能用于 1.5.97，否则会出现 `skee64.dll ... failed to open address library file` 之类的插件错误。
@@ -58,7 +73,8 @@
 2. 启动 HSL（Hua Skyrim Launcher），点击“自动扫描游戏本体”；也可以手动选择包含 `SkyrimSE.exe` 与 `Data\Skyrim.esm` 的目录。
 3. 新建实例，设置名称与主题色，并选择使用“新存档”或“沿用 Steam 云存档”。
 4. 在实例的“Mod”页点击“导入 Mod”选择 `.zip` / `.7z`，在导入向导里确认预扫描的顶层分类（游戏 Data / 游戏根目录 / 实例配置 INI / 跳过）后开始导入；导入后可调整启用状态和优先级。在“存档”页可从其他实例导入存档。
-5. 点击“启动游戏”，启动器会准备 USVFS 映射并通过 `skse64_loader.exe` 启动。
+5. 点击“启动游戏”，启动器会准备 USVFS 映射并通过 `skse64_loader.exe` 启动；运行期间按钮会变为“停止游戏”，可随时结束该实例的游戏并自动结算游玩时长。若游戏弹出插件错误对话框，启动器会捕获并提示。
+6. 在左侧“统计”页查看总游玩时长与各实例时长；在“设置”页可检查更新、更改数据目录与主题外观。
 
 启动器数据默认位于：
 
@@ -107,7 +123,9 @@ pnpm tauri build
 ```
 
 NSIS 安装包输出在 `src-tauri\target\release\bundle\nsis\`，文件名形如
-`Hua Skyrim Launcher_0.1.3_x64-setup.exe`。
+`Hua Skyrim Launcher_0.1.4_x64-setup.exe`。
+
+> 应用内更新检查依赖 Windows 自带的 `curl.exe` 访问 GitHub API 与 Release 资源；`/UPDATE` 安装模式会保留数据目录、快捷方式与已记住的安装位置。
 
 安装包会独立记住上次选择的安装目录（即使卸载注册信息丢失也能恢复），升级时不会重置到默认位置。
 
@@ -139,6 +157,14 @@ C++ USVFS 助手（只在游戏进程树内可见的虚拟文件系统）
 - 存档通过每实例唯一的 `sLocalSavePath=Saves\__HSL_<id>__\` 重定向，并把该虚拟目录映射到实例 `saves`。
 - `Skyrim.ini`、`SkyrimPrefs.ini`、`plugins.txt`、`loadorder.txt` 使用文件级映射重定向到实例目录。
 - 游戏或工具在 `Data` / 游戏根目录创建的新文件写入实例的 `overwrite`，不会污染共享本体。
+
+## 许可证
+
+本项目以 **GNU General Public License v3.0 or later**（GPL-3.0-or-later）发布：
+
+- 完整条款：[LICENSE](LICENSE)（GNU GPL v3 标准文本，未作修改）
+- Copyright (C) 2026 HuaGyuu
+- 第三方组件与对应源码说明见 [NOTICE.md](NOTICE.md)
 
 ## 第三方与许可
 

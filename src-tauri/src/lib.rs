@@ -1,18 +1,22 @@
 mod archive;
 mod base;
 mod commands;
+mod datadir;
 mod error;
 mod inifile;
 mod launch;
 mod model;
 mod plugins;
 mod report;
+mod runtime;
 mod saves;
 mod store;
+mod update;
 mod util;
 
 use commands::AppState;
 use store::Store;
+use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -22,7 +26,12 @@ pub fn run() {
     }
 
     tauri::Builder::default()
-        .manage(AppState { root })
+        .setup(|app| {
+            let state = app.state::<AppState>();
+            crate::runtime::recover_sessions(&state.root());
+            Ok(())
+        })
+        .manage(AppState::new(root))
         .invoke_handler(tauri::generate_handler![
             commands::get_dashboard,
             commands::pick_folder,
@@ -51,6 +60,15 @@ pub fn run() {
             commands::open_saves_folder,
             commands::open_data_folder,
             commands::open_base_folder,
+            commands::get_runtime_status,
+            commands::stop_game,
+            commands::check_update,
+            commands::download_update,
+            commands::install_update,
+            commands::open_release_page,
+            commands::get_data_dir_info,
+            commands::pick_data_dir,
+            commands::change_data_dir,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

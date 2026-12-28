@@ -2,14 +2,14 @@
   import BrandMark from "./BrandMark.svelte";
   import Icon from "./Icon.svelte";
 
-  type View = "home" | "settings" | "instance";
+  type View = "home" | "settings" | "instance" | "stats";
   let {
     view,
     onNavigate,
     onOpenData
   }: {
     view: View;
-    onNavigate: (view: "home" | "settings") => void;
+    onNavigate: (view: "home" | "stats" | "settings") => void;
     onOpenData: () => void;
   } = $props();
 
@@ -22,8 +22,7 @@
   </div>
   <div class="rail-items">
     <button
-      class="rail-item"
-      class:active={active === "home"}
+      class={`rail-item${active === "home" ? " active" : ""}`}
       onclick={() => onNavigate("home")}
       title="实例"
     >
@@ -31,8 +30,15 @@
       <span>实例</span>
     </button>
     <button
-      class="rail-item"
-      class:active={active === "settings"}
+      class={`rail-item${active === "stats" ? " active" : ""}`}
+      onclick={() => onNavigate("stats")}
+      title="游玩统计"
+    >
+      <Icon name="chart" size={21} />
+      <span>统计</span>
+    </button>
+    <button
+      class={`rail-item${active === "settings" ? " active" : ""}`}
       onclick={() => onNavigate("settings")}
       title="设置"
     >

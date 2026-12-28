@@ -159,6 +159,9 @@ fn read_log_tail(path: &Path) -> String {
 }
 
 pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
+    if crate::runtime::is_instance_running(id) {
+        return Err(AppError::msg("这个实例的游戏已经在运行中，请先停止它"));
+    }
     // If an installed (possibly disabled) mod provides a missing master, enable
     // it and put it before its dependents instead of blocking the launch.
     let _ = store.repair_missing_masters(id)?;
@@ -382,8 +385,10 @@ pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
         thread::sleep(Duration::from_millis(120));
     }
 
+    let started_at = now_ms();
+    crate::runtime::register_session(id, helper_pid, &log_path, store.root(), started_at)?;
     let mut updated = store.load_meta(id)?;
-    updated.last_played_at = Some(now_ms());
+    updated.last_played_at = Some(started_at);
     store.save_meta(&updated)?;
 
     Ok(LaunchResult {

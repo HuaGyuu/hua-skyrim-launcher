@@ -31,6 +31,7 @@ export type InstanceSummary = {
   saveCount: number;
   activePluginCount: number;
   missingMasterCount: number;
+  playTimeMs: number;
 };
 
 export type ModEntry = {
@@ -141,4 +142,73 @@ export type ArchivePreview = {
 export type ArchiveGroupChoice = {
   prefix: string;
   kind: ArchiveGroupKind;
+};
+
+export type GameDialog = {
+  title: string;
+  message: string;
+  detectedAt: number;
+  logPath: string | null;
+};
+
+export type RunningGame = {
+  instanceId: string;
+  helperPid: number;
+  startedAt: number;
+  elapsedMs: number;
+  dialog: GameDialog | null;
+};
+
+export type GameNotice = {
+  id: string;
+  instanceId: string;
+  title: string;
+  message: string;
+  detectedAt: number;
+  endedAt: number;
+  durationMs: number;
+  logPath: string | null;
+};
+
+export type RuntimeStatus = {
+  running: RunningGame[];
+  notices: GameNotice[];
+};
+
+export type UpdateInfo = {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseName: string;
+  releaseNotes: string;
+  publishedAt: string;
+  htmlUrl: string;
+  assetName: string | null;
+  assetSize: number | null;
+  downloadUrl: string | null;
+  checkedAt: number;
+};
+
+export type UpdateProgress = {
+  downloaded: number;
+  total: number;
+};
+
+export type DownloadedUpdate = {
+  path: string;
+  fileName: string;
+  sizeBytes: number;
+};
+
+export type DataDirInfo = {
+  root: string;
+  defaultRoot: string;
+  isCustom: boolean;
+};
+
+export type DataDirChangeResult = {
+  dashboard: Dashboard;
+  previousRoot: string;
+  copiedBytes: number;
+  copied: boolean;
 };

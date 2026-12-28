@@ -122,6 +122,35 @@ pub fn build_error_report(
                     Ok(None) => out.push_str("\n（尚无启动日志）\n"),
                     Err(error) => out.push_str(&format!("\n读取启动日志失败：{error}\n")),
                 }
+                // Latest error dialog captured from the running game process.
+                if let Ok(dir) = store.instance_dir(id) {
+                    if let Ok(entries) = fs::read_dir(dir.join("logs")) {
+                        let mut error_logs: Vec<_> = entries
+                            .flatten()
+                            .filter(|entry| {
+                                let name = entry.file_name().to_string_lossy().to_string();
+                                name.starts_with("game-error-") && name.ends_with(".log")
+                            })
+                            .filter_map(|entry| {
+                                let modified = entry.metadata().ok()?.modified().ok()?;
+                                Some((modified, entry.path()))
+                            })
+                            .collect();
+                        error_logs.sort_by(|a, b| b.0.cmp(&a.0));
+                        if let Some((_, path)) = error_logs.into_iter().next() {
+                            if let Ok(text) = fs::read(&path) {
+                                let text = String::from_utf8_lossy(&text);
+                                let label = format!(
+                                    "最近游戏内错误弹窗（{}）",
+                                    path.file_name()
+                                        .map(|name| name.to_string_lossy().to_string())
+                                        .unwrap_or_default()
+                                );
+                                push_log(&mut out, &label, &text, 12000);
+                            }
+                        }
+                    }
+                }
             }
             Err(error) => out.push_str(&format!("\n读取实例信息失败：{error}\n")),
         }

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import type { BaseInfo, Dashboard, InstanceSummary } from "../types";
-  import { formatDateTime, relativeTime } from "../format";
+  import type { BaseInfo, Dashboard, RunningGame } from "../types";
+  import { formatDurationShort, relativeTime } from "../format";
   import BrandMark from "./BrandMark.svelte";
   import Icon from "./Icon.svelte";
   import RuneArt from "./RuneArt.svelte";
@@ -9,9 +9,12 @@
   type Props = {
     dashboard: Dashboard;
     busyId: string | null;
+    stoppingId: string | null;
+    running: RunningGame[];
     onOpenInstance: (id: string) => void;
     onCreate: () => void;
     onLaunch: (id: string) => void;
+    onStop: (id: string) => void;
     onPickBase: () => void;
     onOpenBase: () => void;
     onOpenData: () => void;
@@ -20,9 +23,12 @@
   let {
     dashboard,
     busyId,
+    stoppingId,
+    running,
     onOpenInstance,
     onCreate,
     onLaunch,
+    onStop,
     onPickBase,
     onOpenBase,
     onOpenData,
@@ -32,6 +38,16 @@
   const base = $derived(dashboard.base);
   const accentClass = (accent: string) => `accent-${accent || "frost"}`;
   const warningText = $derived(base && base.warnings.length ? base.warnings.join("  ·  ") : "");
+  const runningById = $derived(
+    new Map<string, RunningGame>(running.map((game) => [game.instanceId, game]))
+  );
+  const rows = $derived(
+    dashboard.instances.map((instance, index) => ({
+      instance,
+      index,
+      game: runningById.get(instance.id)
+    }))
+  );
 </script>
 
 {#if !base}
@@ -112,7 +128,7 @@
     {/if}
 
     <div class="instance-grid">
-      {#each dashboard.instances as instance, index (instance.id)}
+      {#each rows as { instance, index, game } (instance.id)}
         <article
           class={`instance-card ${accentClass(instance.accent)}`}
           style={`--i: ${index};`}
@@ -134,16 +150,31 @@
             {/if}
           </div>
           <div class="card-bottom">
-            <span class="card-last">{relativeTime(instance.lastPlayedAt)}</span>
+            <span class="card-last">
+              {#if game}
+                <span class="running-dot"></span>运行中 · {formatDurationShort(game.elapsedMs)}
+              {:else}
+                {relativeTime(instance.lastPlayedAt)}
+              {/if}
+            </span>
             <button
-              class="card-play"
+              class={`card-play${game ? " stop" : ""}`}
               onclick={(event) => {
                 event.stopPropagation();
-                onLaunch(instance.id);
+                if (game) onStop(instance.id);
+                else onLaunch(instance.id);
               }}
-              disabled={busyId === instance.id || !base.valid}
+              disabled={game
+                ? stoppingId === instance.id
+                : busyId === instance.id || !base.valid}
             >
-              {#if busyId === instance.id}
+              {#if game && stoppingId === instance.id}
+                <span class="spinner" style="width: 14px; height: 14px;"></span>
+                停止中
+              {:else if game}
+                <Icon name="stop" size={13} />
+                停止
+              {:else if busyId === instance.id}
                 <span class="spinner" style="width: 14px; height: 14px;"></span>
                 启动中
               {:else}
@@ -161,3 +192,27 @@
     </div>
   </div>
 {/if}
+
+<style>
+  .running-dot {
+    display: inline-block;
+    width: 6px;
+    height: 6px;
+    margin-right: 4px;
+    border-radius: 50%;
+    background: #4cc38a;
+    box-shadow: 0 0 8px rgba(76, 195, 138, 0.8);
+    vertical-align: 1px;
+    animation: running-pulse 1.6s ease-in-out infinite;
+  }
+
+  @keyframes running-pulse {
+    0%,
+    100% {
+      opacity: 0.55;
+    }
+    50% {
+      opacity: 1;
+    }
+  }
+</style>

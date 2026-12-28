@@ -1,10 +1,11 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import type { BaseInfo, Dashboard, InstanceDetail } from "./lib/types";
   import { api, errorText } from "./lib/api";
   import { toast } from "./lib/toast.svelte";
   import { errorDialog } from "./lib/errorDialog.svelte";
   import { theme } from "./lib/theme.svelte";
+  import { runtime, refreshRuntime, startRuntimePolling } from "./lib/runtime.svelte";
   import TitleBar from "./lib/components/TitleBar.svelte";
   import SideRail from "./lib/components/SideRail.svelte";
   import Toasts from "./lib/components/Toasts.svelte";
@@ -12,10 +13,11 @@
   import HomeView from "./lib/components/HomeView.svelte";
   import SettingsView from "./lib/components/SettingsView.svelte";
   import InstanceView from "./lib/components/InstanceView.svelte";
+  import StatsView from "./lib/components/StatsView.svelte";
   import CreateInstanceModal from "./lib/components/CreateInstanceModal.svelte";
   import ErrorDialog from "./lib/components/ErrorDialog.svelte";
 
-  type View = "home" | "settings" | "instance";
+  type View = "home" | "settings" | "instance" | "stats";
 
   let dashboard = $state<Dashboard | null>(null);
   let view = $state<View>("home");
@@ -26,9 +28,12 @@
   let detailError = $state("");
   let showCreate = $state(false);
   let busyId = $state<string | null>(null);
+  let stoppingId = $state<string | null>(null);
+  let lastFinishedTick = 0;
 
   onMount(() => {
     void loadDashboard();
+    startRuntimePolling();
   });
 
   $effect(() => {
@@ -38,6 +43,28 @@
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta) meta.setAttribute("content", theme.mode === "light" ? "#eef3fb" : "#080b12");
     }
+  });
+
+  // 游戏会话结束时由运行时模块递增 finishedTick；此时刷新总览/实例数据，
+  // 让游玩时长与“上次游玩”立即更新。
+  $effect(() => {
+    const tick = runtime.finishedTick;
+    if (tick === lastFinishedTick) return;
+    lastFinishedTick = tick;
+    untrack(() => {
+      void loadDashboard();
+      if (view === "instance" && detail) {
+        const id = detail.summary.id;
+        api
+          .getInstance(id)
+          .then((fresh) => {
+            if (view === "instance" && detail?.summary.id === id) detail = fresh;
+          })
+          .catch(() => {
+            // 游戏已经结束；读取失败只影响刷新后的显示，无需打断用户。
+          });
+      }
+    });
   });
 
   async function loadDashboard() {
@@ -79,6 +106,13 @@
     view = "settings";
     detail = null;
     detailError = "";
+  }
+
+  function openStats() {
+    view = "stats";
+    detail = null;
+    detailError = "";
+    void loadDashboard();
   }
 
   async function pickBase() {
@@ -124,6 +158,7 @@
     try {
       const result = await api.launchInstance(id);
       toast.success(`游戏已通过 SKSE 启动。日志：${result.logPath.split(/[\\/]/).pop()}`);
+      await refreshRuntime();
       if (view === "instance" && detail) {
         detail = await api.getInstance(id);
       } else {
@@ -133,6 +168,24 @@
       errorDialog.show({ title: "启动失败", message: errorText(error), instanceId: id });
     } finally {
       busyId = null;
+    }
+  }
+
+  async function stop(id: string) {
+    if (stoppingId) return;
+    stoppingId = id;
+    try {
+      await api.stopGame(id);
+      toast.success("已停止游戏");
+      await refreshRuntime();
+      await loadDashboard();
+      if (view === "instance" && detail?.summary.id === id) {
+        detail = await api.getInstance(id).catch(() => detail);
+      }
+    } catch (error) {
+      toast.error(errorText(error), "停止游戏失败");
+    } finally {
+      stoppingId = null;
     }
   }
 
@@ -152,6 +205,11 @@
     detail = updated;
   }
 
+  function handleDataDirChanged(next: Dashboard) {
+    dashboard = next;
+    detail = null;
+  }
+
   function handleDeleted() {
     detail = null;
     view = "home";
@@ -165,7 +223,11 @@
 <div class="app-shell">
   <SideRail
     {view}
-    onNavigate={(target) => (target === "home" ? backHome() : openSettings())}
+    onNavigate={(target) => {
+      if (target === "home") backHome();
+      else if (target === "stats") openStats();
+      else openSettings();
+    }}
     onOpenData={openData}
   />
 
@@ -217,14 +279,24 @@
         {dashboard}
         onBaseChanged={() => void loadDashboard()}
         onBaseRegistered={handleBaseRegistered}
+        onDataDirChanged={handleDataDirChanged}
+      />
+    {:else if view === "stats" && dashboard}
+      <StatsView
+        {dashboard}
+        onOpenInstance={openInstance}
+        running={runtime.status.running}
       />
     {:else if dashboard}
       <HomeView
         {dashboard}
         {busyId}
+        {stoppingId}
+        running={runtime.status.running}
         onOpenInstance={openInstance}
         onCreate={() => (showCreate = true)}
         onLaunch={launch}
+        onStop={stop}
         onPickBase={pickBase}
         onOpenBase={openBase}
         onOpenData={openData}

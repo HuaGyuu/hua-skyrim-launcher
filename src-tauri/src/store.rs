@@ -31,14 +31,7 @@ impl Store {
     }
 
     pub fn default_root() -> PathBuf {
-        if let Ok(value) = std::env::var("HSL_DATA_DIR") {
-            if !value.trim().is_empty() {
-                return PathBuf::from(value);
-            }
-        }
-        dirs::data_local_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("hua-skyrim-launcher")
+        crate::datadir::configured_root()
     }
 
     pub fn root(&self) -> &Path {
@@ -183,6 +176,7 @@ impl Store {
             steam_saves: meta.steam_saves,
             active_plugin_count: load.order.len(),
             missing_master_count: load.missing_masters.len(),
+            play_time_ms: meta.play_time_ms,
         }
     }
 
@@ -239,6 +233,7 @@ impl Store {
             steam_saves: meta.steam_saves,
             active_plugin_count: load.order.len(),
             missing_master_count: load.missing_masters.len(),
+            play_time_ms: meta.play_time_ms,
         };
         let mut mods = meta.mods.clone();
         mods.reverse();
@@ -290,6 +285,7 @@ impl Store {
             last_played_at: None,
             steam_saves,
             mods: Vec::new(),
+            play_time_ms: 0,
         };
         self.save_meta(&meta)?;
         self.instance_detail(&id)
@@ -319,6 +315,7 @@ impl Store {
             last_played_at: None,
             steam_saves: source.steam_saves,
             mods: source.mods.clone(),
+            play_time_ms: 0,
         };
         self.save_meta(&meta)?;
         self.instance_detail(&new_id)

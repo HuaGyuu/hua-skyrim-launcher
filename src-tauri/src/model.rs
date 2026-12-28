@@ -83,6 +83,9 @@ pub struct InstanceMeta {
     pub steam_saves: bool,
     #[serde(default)]
     pub mods: Vec<ModEntry>,
+    /// Total time (milliseconds) the game ran while launched from this instance.
+    #[serde(default)]
+    pub play_time_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -158,6 +161,8 @@ pub struct InstanceSummary {
     pub steam_saves: bool,
     pub active_plugin_count: usize,
     pub missing_master_count: usize,
+    #[serde(default)]
+    pub play_time_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -245,4 +250,91 @@ pub struct Dashboard {
 pub struct LaunchResult {
     pub log_path: String,
     pub helper_pid: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameDialog {
+    pub title: String,
+    pub message: String,
+    pub detected_at: i64,
+    pub log_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningGame {
+    pub instance_id: String,
+    pub helper_pid: u32,
+    pub started_at: i64,
+    pub elapsed_ms: u64,
+    pub dialog: Option<GameDialog>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameNotice {
+    pub id: String,
+    pub instance_id: String,
+    pub title: String,
+    pub message: String,
+    pub detected_at: i64,
+    pub ended_at: i64,
+    pub duration_ms: u64,
+    pub log_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeStatus {
+    pub running: Vec<RunningGame>,
+    pub notices: Vec<GameNotice>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub has_update: bool,
+    pub release_name: String,
+    pub release_notes: String,
+    pub published_at: String,
+    pub html_url: String,
+    pub asset_name: Option<String>,
+    pub asset_size: Option<u64>,
+    pub download_url: Option<String>,
+    pub checked_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateProgress {
+    pub downloaded: u64,
+    pub total: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadedUpdate {
+    pub path: String,
+    pub file_name: String,
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataDirInfo {
+    pub root: String,
+    pub default_root: String,
+    pub is_custom: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataDirChangeResult {
+    pub dashboard: Dashboard,
+    pub previous_root: String,
+    pub copied_bytes: u64,
+    pub copied: bool,
 }
