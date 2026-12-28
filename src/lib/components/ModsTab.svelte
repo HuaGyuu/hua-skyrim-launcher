@@ -1,5 +1,12 @@
 <script lang="ts">
-  import type { InstanceDetail, ModEntry } from "../types";
+  import type {
+    ArchiveGroup,
+    ArchiveGroupChoice,
+    ArchiveGroupKind,
+    ArchivePreview,
+    InstanceDetail,
+    ModEntry
+  } from "../types";
   import { api, errorText } from "../api";
   import { fileName, formatBytes } from "../format";
   import { toast } from "../toast.svelte";
@@ -12,17 +19,76 @@
   };
   let { detail, onUpdate }: Props = $props();
 
+  type WizardChoice = ArchiveGroupChoice & { group: ArchiveGroup };
+
+  type WizardState = {
+    path: string;
+    preview: ArchivePreview;
+    choices: WizardChoice[];
+  };
+
+  const KIND_OPTIONS: { value: ArchiveGroupKind; label: string }[] = [
+    { value: "data", label: "游戏 Data 目录" },
+    { value: "root", label: "游戏根目录" },
+    { value: "config", label: "实例配置（INI）" },
+    { value: "skip", label: "跳过不安装" }
+  ];
+
   let installing = $state<{ current: number; total: number; name: string } | null>(null);
+  let scanning = $state<{ current: number; total: number; name: string } | null>(null);
+  let wizard = $state<WizardState | null>(null);
   let removeTarget = $state<ModEntry | null>(null);
   let removing = $state(false);
 
+  let queue: string[] = [];
+  let resolveWizard: ((choices: ArchiveGroupChoice[] | null) => void) | null = null;
+
+  const busyProgress = $derived(installing ?? scanning);
+  const isBusy = $derived(busyProgress !== null || wizard !== null);
+
   async function importMods() {
+    if (isBusy) return;
     try {
       const paths = await api.pickArchives();
       if (paths.length > 0) await installPaths(paths);
     } catch (error) {
       toast.error(errorText(error), "导入失败");
     }
+  }
+
+  function openWizard(path: string, preview: ArchivePreview): Promise<ArchiveGroupChoice[] | null> {
+    return new Promise((resolve) => {
+      resolveWizard = resolve;
+      wizard = {
+        path,
+        preview,
+        choices: preview.groups.map((group) => ({
+          prefix: group.prefix,
+          kind: group.kind,
+          group
+        }))
+      };
+    });
+  }
+
+  function confirmWizard() {
+    if (!wizard || installing) return;
+    const choices: ArchiveGroupChoice[] = wizard.choices.map((choice) => ({
+      prefix: choice.prefix,
+      kind: choice.kind
+    }));
+    const resolve = resolveWizard;
+    resolveWizard = null;
+    resolve?.(choices);
+  }
+
+  function cancelWizard() {
+    if (installing) return;
+    queue = [];
+    const resolve = resolveWizard;
+    resolveWizard = null;
+    wizard = null;
+    resolve?.(null);
   }
 
   async function installPaths(paths: string[]) {
@@ -32,20 +98,41 @@
       return;
     }
     const instanceId = detail.summary.id;
+    const total = archives.length;
     let latest = detail;
     let succeeded = 0;
-    for (let index = 0; index < archives.length; index += 1) {
-      const label = fileName(archives[index]);
-      installing = { current: index + 1, total: archives.length, name: label };
-      try {
-        latest = await api.installMod(instanceId, archives[index]);
-        onUpdate(latest);
-        succeeded += 1;
-      } catch (error) {
-        toast.error(`${label}：${errorText(error)}`, "安装失败");
+    queue = [...archives];
+    try {
+      for (let index = 0; index < archives.length; index += 1) {
+        const path = archives[index];
+        const label = fileName(path);
+        const position = { current: index + 1, total, name: label };
+        try {
+          scanning = position;
+          const preview = await api.scanArchive(path);
+          scanning = null;
+          const choices = await openWizard(path, preview);
+          if (choices === null) break;
+          installing = position;
+          latest = await api.installModWith(instanceId, path, choices);
+          onUpdate(latest);
+          succeeded += 1;
+          installing = null;
+          wizard = null;
+          queue = queue.slice(1);
+        } catch (error) {
+          scanning = null;
+          installing = null;
+          resolveWizard = null;
+          wizard = null;
+          queue = queue.slice(1);
+          toast.error(`${label}：${errorText(error)}`, "安装失败");
+        }
       }
+    } finally {
+      scanning = null;
+      installing = null;
     }
-    installing = null;
     if (succeeded > 0) {
       toast.success(`已导入 ${succeeded} 个 Mod`);
     }
@@ -83,18 +170,16 @@
       removing = false;
     }
   }
-
-  const isBusy = $derived(installing !== null);
 </script>
 
 <div class="mods-toolbar">
   <div class="toolbar-copy">
     <h3>Mod</h3>
-    <p>支持 .zip / .7z 本地导入；FOMOD 安装向导暂未支持。排在列表顶部的 Mod 文件优先级更高；新导入的 Mod 默认排在底部（最低优先级）。</p>
+    <p>支持 .zip / .7z 本地导入；导入前会预扫描压缩包并按文件类型归类，确认后再安装，只影响当前实例。排在列表顶部的 Mod 文件优先级更高；新导入的 Mod 默认排在底部（最低优先级）。</p>
   </div>
   <div class="toolbar-actions">
     <button class="btn btn-primary" onclick={importMods} disabled={isBusy}>
-      {#if installing}
+      {#if isBusy}
         <span class="spinner" style="width: 14px; height: 14px;"></span>
       {:else}
         <Icon name="upload" size={15} />
@@ -104,12 +189,12 @@
   </div>
 </div>
 
-{#if installing}
+{#if busyProgress}
   <div class="install-panel">
     <span class="spinner" style="width: 15px; height: 15px;"></span>
-    <span>正在安装 {installing.current} / {installing.total}：{installing.name}</span>
+    <span>正在{busyProgress === installing ? "安装" : "扫描"} {busyProgress.current} / {busyProgress.total}：{busyProgress.name}</span>
     <span class="muted">请不要关闭启动器</span>
-    <div class="modal-progress"><span style={`width: ${(installing.current / installing.total) * 100}%`}></span></div>
+    <div class="modal-progress"><span style={`width: ${(busyProgress.current / busyProgress.total) * 100}%`}></span></div>
   </div>
 {/if}
 
@@ -178,6 +263,83 @@
 {/if}
 
 <Modal
+  open={wizard !== null}
+  title="导入 Mod"
+  subtitle="预扫描完成，请确认各分组的安装位置。"
+  width="760px"
+  onClose={cancelWizard}
+>
+  {#if wizard}
+    <div class="archive-summary">
+      <strong class="archive-name" title={wizard.path}>{fileName(wizard.path)}</strong>
+      <span class="tag">{wizard.preview.totalFiles} 个文件</span>
+      <span class="tag">{formatBytes(wizard.preview.totalBytes)}</span>
+      {#if wizard.preview.fomodPresent}<span class="tag gold">含 FOMOD</span>{/if}
+    </div>
+
+    {#if wizard.preview.fomodRequiresChoice}
+      <div class="notice-strip import-notice">
+        <span class="notice-icon"><Icon name="alert" size={15} /></span>
+        <span>
+          该 FOMOD 含可选文件组，当前会按你选择的分类安装全部文件，如需精细选择请先用其他工具安装。
+        </span>
+      </div>
+    {/if}
+
+    {#each wizard.preview.warnings as warning}
+      <div class="notice-strip danger import-notice">
+        <span class="notice-icon"><Icon name="alert" size={15} /></span>
+        <span>{warning}</span>
+      </div>
+    {/each}
+
+    {#if wizard.choices.length === 0}
+      <p class="muted empty-groups">压缩包内没有可安装的文件</p>
+    {:else}
+      <div class="group-list">
+        {#each wizard.choices as choice (choice.prefix)}
+          <div class="group-row">
+            <div class="group-main">
+              <div class="group-head">
+                <span class="group-prefix">{choice.prefix || "压缩包根目录的散落文件"}</span>
+                <span class="tag">{choice.group.fileCount} 个文件</span>
+                <span class="tag">{formatBytes(choice.group.sizeBytes)}</span>
+              </div>
+              {#if choice.group.samples.length > 0}
+                <div class="group-samples muted" title={choice.group.samples.join("\n")}>
+                  {choice.group.samples.slice(0, 3).join("  ·  ")}
+                </div>
+              {/if}
+            </div>
+            <div class="group-picker">
+              <select
+                bind:value={choice.kind}
+                disabled={installing !== null}
+                aria-label={`${choice.prefix || "压缩包根目录的散落文件"} 的安装位置`}
+              >
+                {#each KIND_OPTIONS as option (option.value)}
+                  <option value={option.value}>{option.label}</option>
+                {/each}
+              </select>
+              <span class="picker-caret"><Icon name="chevronDown" size={14} /></span>
+            </div>
+          </div>
+        {/each}
+      </div>
+    {/if}
+
+    <p class="muted config-hint">仅当压缩包内含 INI 预设时使用，会写入本实例配置</p>
+  {/if}
+  {#snippet footer()}
+    <button class="btn" onclick={cancelWizard} disabled={installing !== null}>取消</button>
+    <button class="btn btn-primary" onclick={confirmWizard} disabled={installing !== null}>
+      {#if installing}<span class="spinner" style="width: 14px; height: 14px;"></span>{/if}
+      开始导入
+    </button>
+  {/snippet}
+</Modal>
+
+<Modal
   open={removeTarget !== null}
   title="移除 Mod"
   width="440px"
@@ -198,3 +360,151 @@
     </button>
   </div>
 </Modal>
+
+<style>
+  .archive-summary {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .archive-name {
+    min-width: 0;
+    overflow: hidden;
+    color: var(--text);
+    font-size: 13.5px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .import-notice {
+    margin-bottom: 10px;
+  }
+
+  .notice-icon {
+    display: inline-flex;
+    flex: 0 0 auto;
+    margin-top: 2px;
+  }
+
+  .group-list {
+    display: flex;
+    flex-direction: column;
+    max-height: 360px;
+    overflow-y: auto;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface-soft);
+  }
+
+  .empty-groups {
+    padding: 18px 0;
+    font-size: 12px;
+    text-align: center;
+  }
+
+  .group-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 11px 13px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .group-row:last-child {
+    border-bottom: 0;
+  }
+
+  .group-main {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .group-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .group-prefix {
+    min-width: 0;
+    max-width: 100%;
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 550;
+    overflow-wrap: anywhere;
+  }
+
+  .group-samples {
+    margin-top: 4px;
+    overflow: hidden;
+    font-size: 10.5px;
+    line-height: 1.5;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .group-picker {
+    position: relative;
+    flex: 0 0 auto;
+  }
+
+  .group-picker select {
+    min-height: 34px;
+    max-width: 176px;
+    padding: 0 30px 0 11px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--surface-soft);
+    color: var(--text);
+    font-size: 12px;
+    cursor: pointer;
+    outline: none;
+    appearance: none;
+    -webkit-appearance: none;
+    transition:
+      border-color 0.18s ease,
+      background 0.18s ease,
+      box-shadow 0.18s ease;
+  }
+
+  .group-picker select:hover {
+    border-color: var(--border-strong);
+  }
+
+  .group-picker select:focus-visible {
+    border-color: rgba(var(--gold-rgb), 0.5);
+    box-shadow: 0 0 0 3px rgba(var(--gold-rgb), 0.12);
+  }
+
+  .group-picker select:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+
+  .group-picker option {
+    background: var(--surface-solid);
+    color: var(--text);
+  }
+
+  .picker-caret {
+    position: absolute;
+    top: 50%;
+    right: 9px;
+    display: inline-flex;
+    color: var(--muted);
+    pointer-events: none;
+    transform: translateY(-50%);
+  }
+
+  .config-hint {
+    margin-top: 10px;
+    font-size: 11px;
+    line-height: 1.6;
+  }
+</style>

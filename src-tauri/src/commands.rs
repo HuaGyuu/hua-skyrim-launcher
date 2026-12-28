@@ -5,7 +5,8 @@ use tauri::State;
 use crate::error::AppResult;
 use crate::launch;
 use crate::model::{
-    BaseInfo, Dashboard, InstanceDetail, LaunchResult, RepairResult, SaveImportResult,
+    ArchiveGroupChoice, BaseInfo, Dashboard, InstanceDetail, LaunchResult, RepairResult,
+    SaveImportResult,
 };
 use crate::report;
 use crate::store::Store;
@@ -100,6 +101,21 @@ pub fn install_mod(
     archive_path: String,
 ) -> Result<InstanceDetail, String> {
     cmd(store(&state).install_mod(&instance_id, Path::new(&archive_path)))
+}
+
+#[tauri::command(async)]
+pub fn scan_archive(archive_path: String) -> Result<crate::model::ArchivePreview, String> {
+    cmd(crate::archive::scan_archive(Path::new(&archive_path)))
+}
+
+#[tauri::command(async)]
+pub fn install_mod_with(
+    state: State<'_, AppState>,
+    instance_id: String,
+    archive_path: String,
+    choices: Vec<ArchiveGroupChoice>,
+) -> Result<InstanceDetail, String> {
+    cmd(store(&state).install_mod_with(&instance_id, Path::new(&archive_path), &choices))
 }
 
 #[tauri::command(async)]

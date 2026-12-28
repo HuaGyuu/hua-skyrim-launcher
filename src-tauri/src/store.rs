@@ -1,14 +1,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::archive::install_archive;
+use crate::archive::{install_archive, install_archive_with};
 use crate::base::{read_global_active_plugins, validate_base};
 use crate::error::{AppError, AppResult, ResultExt};
 use crate::inifile::seed_config_files;
 use crate::launch::{latest_log_info, read_latest_log};
 use crate::model::{
-    BaseInfo, Config, Dashboard, InstanceDetail, InstanceMeta, InstancePaths, InstanceSummary,
-    RepairResult, SaveImportResult,
+    ArchiveGroupChoice, BaseInfo, Config, Dashboard, InstanceDetail, InstanceMeta, InstancePaths,
+    InstanceSummary, ModEntry, RepairResult, SaveImportResult,
 };
 use crate::plugins::compute_load_order;
 use crate::saves::{
@@ -350,9 +350,29 @@ impl Store {
     }
 
     pub fn install_mod(&self, id: &str, archive_path: &Path) -> AppResult<InstanceDetail> {
-        let mut meta = self.load_meta(id)?;
         let dir = self.instance_dir(id)?;
-        let entry = install_archive(archive_path, &dir.join("mods"))?;
+        let entry = install_archive(archive_path, &dir.join("mods"), &dir.join("config"))?;
+        self.save_installed_mod(id, entry)
+    }
+
+    pub fn install_mod_with(
+        &self,
+        id: &str,
+        archive_path: &Path,
+        choices: &[ArchiveGroupChoice],
+    ) -> AppResult<InstanceDetail> {
+        let dir = self.instance_dir(id)?;
+        let entry = install_archive_with(
+            archive_path,
+            &dir.join("mods"),
+            &dir.join("config"),
+            choices,
+        )?;
+        self.save_installed_mod(id, entry)
+    }
+
+    fn save_installed_mod(&self, id: &str, entry: ModEntry) -> AppResult<InstanceDetail> {
+        let mut meta = self.load_meta(id)?;
         // `meta.mods` is stored from lowest to highest priority and shown in
         // reverse in the UI. Inserting at the front therefore places a newly
         // imported mod at the bottom of the list (largest number, lowest

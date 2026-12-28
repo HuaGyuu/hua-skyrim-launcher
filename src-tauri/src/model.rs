@@ -199,6 +199,40 @@ pub struct RepairResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ArchiveGroup {
+    /// Empty string means files placed directly at the archive root.
+    pub prefix: String,
+    /// One of: data, root, config, skip.
+    pub kind: String,
+    pub file_count: usize,
+    pub size_bytes: u64,
+    /// A few representative paths, for the import wizard preview.
+    pub samples: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchivePreview {
+    pub path: String,
+    pub format: String,
+    pub total_files: usize,
+    pub total_bytes: u64,
+    pub groups: Vec<ArchiveGroup>,
+    pub fomod_present: bool,
+    pub fomod_requires_choice: bool,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveGroupChoice {
+    pub prefix: String,
+    /// One of: data, root, config, skip.
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Dashboard {
     pub base: Option<BaseInfo>,
     pub instances: Vec<InstanceSummary>,

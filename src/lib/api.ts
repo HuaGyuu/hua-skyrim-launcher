@@ -1,5 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  ArchiveGroupChoice,
+  ArchivePreview,
   BaseInfo,
   Dashboard,
   ImportSavesResult,
@@ -36,6 +38,9 @@ export const api = {
   deleteInstance: (id: string) => call<void>("delete_instance", { id }),
   installMod: (instanceId: string, archivePath: string) =>
     call<InstanceDetail>("install_mod", { instanceId, archivePath }),
+  scanArchive: (archivePath: string) => call<ArchivePreview>("scan_archive", { archivePath }),
+  installModWith: (instanceId: string, archivePath: string, choices: ArchiveGroupChoice[]) =>
+    call<InstanceDetail>("install_mod_with", { instanceId, archivePath, choices }),
   setModEnabled: (instanceId: string, modId: string, enabled: boolean) =>
     call<InstanceDetail>("set_mod_enabled", { instanceId, modId, enabled }),
   moveMod: (instanceId: string, modId: string, direction: 1 | -1) =>

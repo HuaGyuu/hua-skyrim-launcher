@@ -8,9 +8,9 @@ use sevenz_rust2::{ArchiveReader, Password};
 use zip::ZipArchive;
 
 use crate::error::{AppError, AppResult, ResultExt};
-use crate::model::{ModEntry, PluginRef};
+use crate::model::{ArchiveGroup, ArchiveGroupChoice, ArchivePreview, ModEntry, PluginRef};
 use crate::plugins::parse_plugin_header;
-use crate::util::{new_id, now_ms};
+use crate::util::{copy_dir_all, new_id, now_ms};
 
 const KNOWN_DATA_DIRS: &[&str] = &[
     "meshes",
@@ -60,6 +60,7 @@ const KNOWN_ROOT_NAMES: &[&str] = &[
 enum Layer {
     Data,
     Root,
+    Config,
 }
 
 impl Layer {
@@ -67,6 +68,7 @@ impl Layer {
         match self {
             Layer::Data => "data",
             Layer::Root => "root",
+            Layer::Config => "config",
         }
     }
 }
@@ -81,6 +83,7 @@ enum ArchiveFormat {
 struct Stats {
     data_files: u64,
     root_files: u64,
+    config_files: u64,
     size_bytes: u64,
 }
 
@@ -89,6 +92,7 @@ impl Stats {
         match layer {
             Layer::Data => self.data_files += 1,
             Layer::Root => self.root_files += 1,
+            Layer::Config => self.config_files += 1,
         }
         self.size_bytes = self.size_bytes.saturating_add(bytes);
     }
@@ -192,13 +196,20 @@ fn strip_wrapper<'a>(normalized: &'a str, strip: &Option<String>) -> &'a str {
     normalized
 }
 
-fn is_root_path(rel: &str) -> bool {
-    let lower = rel.to_ascii_lowercase();
-    let first = lower.split('/').next().unwrap_or("");
-    is_known_root_name(first)
+fn is_runtime_root_file(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".bat") || lower.ends_with(".cmd") || lower.ends_with(".ps1") {
+        return false;
+    }
+    matches!(
+        lower.rsplit('.').next().unwrap_or(""),
+        "dll" | "exe" | "ini" | "ccc"
+    )
 }
 
-fn build_plan(raw_files: &[String]) -> AppResult<Plan> {
+/// Normalizes archive entries, drops metadata files and removes a single
+/// wrapper folder when the whole archive is nested inside one.
+fn prepare_entries(raw_files: &[String]) -> Vec<(String, String)> {
     let mut normalized: Vec<String> = Vec::new();
     for raw in raw_files {
         let Some(path) = normalize_raw(raw) else {
@@ -209,56 +220,200 @@ fn build_plan(raw_files: &[String]) -> AppResult<Plan> {
         }
         normalized.push(path);
     }
-    if normalized.is_empty() {
-        return Err(AppError::msg("压缩包中没有可安装的文件"));
-    }
-
     let strip = compute_strip(&normalized);
-    let mut targets: HashMap<String, (Layer, String)> = HashMap::new();
-    let mut has_fomod = false;
-
-    for path in &normalized {
-        let rel = strip_wrapper(path, &strip);
+    let mut entries = Vec::with_capacity(normalized.len());
+    for path in normalized {
+        let rel = strip_wrapper(&path, &strip).to_string();
         if rel.is_empty() {
             continue;
         }
-        let lower = rel.to_ascii_lowercase();
-        if lower == "fomod" || lower.starts_with("fomod/") {
-            let name = lower.rsplit('/').next().unwrap_or("");
-            if name == "moduleconfig.xml" || lower == "fomod/moduleconfig.xml" {
-                has_fomod = true;
-            }
-            continue;
+        entries.push((path, rel));
+    }
+    entries
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GroupKind {
+    Data,
+    Root,
+    Config,
+    Skip,
+}
+
+impl GroupKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            GroupKind::Data => "data",
+            GroupKind::Root => "root",
+            GroupKind::Config => "config",
+            GroupKind::Skip => "skip",
         }
+    }
 
-        let (layer, target_rel) = if let Some(rest) = lower.strip_prefix("data/") {
-            if rest.is_empty() {
-                continue;
-            }
-            // Keep the original casing from the stripped path.
-            let original = &rel[5..];
-            (Layer::Data, original.to_string())
-        } else if is_root_path(rel) {
-            (Layer::Root, rel.to_string())
+    fn parse(value: &str) -> Option<Self> {
+        match value.to_ascii_lowercase().as_str() {
+            "data" | "mod" => Some(GroupKind::Data),
+            "root" | "gameroot" => Some(GroupKind::Root),
+            "config" => Some(GroupKind::Config),
+            "skip" | "ignore" => Some(GroupKind::Skip),
+            _ => None,
+        }
+    }
+}
+
+/// File types that mean "this folder belongs in the game's Data directory".
+const ASSET_EXTS: &[&str] = &[
+    "dds", "nif", "esp", "esm", "esl", "bsa", "ba2", "fuz", "xwm", "wav", "hkx", "swf",
+    "gfx", "pex", "kf", "tri", "hdt", "seq", "spt", "egm", "egt", "lip",
+];
+
+fn file_ext(name: &str) -> String {
+    name.rsplit('.').next().unwrap_or("").to_ascii_lowercase()
+}
+
+/// Entries are grouped by their first path segment; files sitting at the very
+/// top of the archive share the empty key so the wizard can move them together.
+fn group_key(rel: &str) -> String {
+    match rel.split_once('/') {
+        Some((first, _)) => format!("{}/", first.to_ascii_lowercase()),
+        None => String::new(),
+    }
+}
+
+fn default_group_kind(key: &str, files: &[&str]) -> GroupKind {
+    if key.is_empty() {
+        let has_runtime = files.iter().any(|rel| {
+            let name = rel.rsplit('/').next().unwrap_or("");
+            is_known_root_name(&name.to_ascii_lowercase()) || is_runtime_root_file(name)
+        });
+        return if has_runtime {
+            GroupKind::Root
         } else {
-            (Layer::Data, rel.to_string())
+            GroupKind::Data
         };
-
-        targets.insert(path.clone(), (layer, target_rel));
     }
-
-    if has_fomod {
-        return Err(AppError::msg(
-            "检测到 FOMOD 安装向导（fomod/ModuleConfig.xml）。当前版本暂不支持 FOMOD，请先用其他工具安装这个 Mod。",
-        ));
+    let first = key.trim_end_matches('/');
+    if first == "data" {
+        return GroupKind::Data;
     }
-    if targets.is_empty() {
+    if first == "fomod" {
+        return GroupKind::Skip;
+    }
+    if KNOWN_ROOT_NAMES.contains(&first) {
+        return GroupKind::Root;
+    }
+    if files.iter().all(|rel| file_ext(rel) == "ini") {
+        // A folder holding only INI files is a game config preset.
+        return GroupKind::Config;
+    }
+    if is_known_data_dir(first) {
+        return GroupKind::Data;
+    }
+    // Unknown folder: guess from the file types it contains, so source trees
+    // and bundled tools default to skipped while asset folders are imported.
+    let assets = files
+        .iter()
+        .filter(|rel| {
+            let name = rel.rsplit('/').next().unwrap_or("");
+            ASSET_EXTS.contains(&file_ext(name).as_str())
+        })
+        .count();
+    if !files.is_empty() && assets * 2 >= files.len() {
+        GroupKind::Data
+    } else {
+        GroupKind::Skip
+    }
+}
+
+fn group_kinds(entries: &[(String, String)]) -> HashMap<String, GroupKind> {
+    let mut grouped: HashMap<String, Vec<&str>> = HashMap::new();
+    for (_, rel) in entries {
+        grouped.entry(group_key(rel)).or_default().push(rel.as_str());
+    }
+    grouped
+        .into_iter()
+        .map(|(key, files)| {
+            let kind = default_group_kind(&key, &files);
+            (key, kind)
+        })
+        .collect()
+}
+
+fn build_plan(raw_files: &[String]) -> AppResult<Plan> {
+    build_choice_plan(raw_files, &HashMap::<String, GroupKind>::new())
+}
+
+fn build_choice_plan(
+    raw_files: &[String],
+    choices: &HashMap<String, GroupKind>,
+) -> AppResult<Plan> {
+    let entries = prepare_entries(raw_files);
+    if entries.is_empty() {
         return Err(AppError::msg("压缩包中没有可安装的文件"));
+    }
+
+    let defaults = group_kinds(&entries);
+    let mut kinds: HashMap<String, GroupKind> = defaults.clone();
+    for (key, kind) in choices {
+        if kinds.contains_key(key) {
+            kinds.insert(key.clone(), *kind);
+        }
+    }
+
+    let mut targets: HashMap<String, (Layer, String)> = HashMap::new();
+    for (raw, rel) in &entries {
+        let kind = kinds
+            .get(&group_key(rel))
+            .copied()
+            .unwrap_or(GroupKind::Data);
+        let lower = rel.to_ascii_lowercase();
+        let target = match kind {
+            GroupKind::Skip => continue,
+            GroupKind::Config => {
+                let relative = match rel.split_once('/') {
+                    Some((_, rest)) if !rest.is_empty() => rest.to_string(),
+                    _ => rel.clone(),
+                };
+                (Layer::Config, relative)
+            }
+            GroupKind::Data => {
+                if let Some(rest) = lower.strip_prefix("data/") {
+                    if rest.is_empty() {
+                        continue;
+                    }
+                    (Layer::Data, rel[5..].to_string())
+                } else {
+                    (Layer::Data, rel.clone())
+                }
+            }
+            GroupKind::Root => {
+                if lower.starts_with("data/") {
+                    (Layer::Data, rel[5..].to_string())
+                } else if rel.contains('/') {
+                    (Layer::Root, rel.clone())
+                } else if matches!(file_ext(rel).as_str(), "esp" | "esm" | "esl")
+                    || (!is_runtime_root_file(rel) && !is_known_root_name(&lower))
+                {
+                    // Plugins and loose documents stay in Data so they never
+                    // land in the game root by mistake.
+                    (Layer::Data, rel.clone())
+                } else {
+                    (Layer::Root, rel.clone())
+                }
+            }
+        };
+        targets.insert(raw.clone(), target);
+    }
+
+    if targets.is_empty() {
+        return Err(AppError::msg(
+            "按当前分类没有可安装的文件，请至少保留一类",
+        ));
     }
     Ok(Plan { targets })
 }
 
-fn list_archive_files(path: &Path, format: ArchiveFormat) -> AppResult<Vec<String>> {
+fn list_archive_entries(path: &Path, format: ArchiveFormat) -> AppResult<Vec<(String, u64)>> {
     match format {
         ArchiveFormat::Zip => {
             let file = File::open(path).with_context(|| format!("无法打开 {}", path.display()))?;
@@ -275,7 +430,7 @@ fn list_archive_files(path: &Path, format: ArchiveFormat) -> AppResult<Vec<Strin
                 let name = entry
                     .name()
                     .with_context(|| format!("ZIP 文件名无效（{}）", path.display()))?;
-                names.push(name.to_string());
+                names.push((name.to_string(), entry.size()));
             }
             Ok(names)
         }
@@ -288,10 +443,175 @@ fn list_archive_files(path: &Path, format: ArchiveFormat) -> AppResult<Vec<Strin
                 .files
                 .iter()
                 .filter(|entry| !entry.is_directory())
-                .map(|entry| entry.name.clone())
+                .map(|entry| (entry.name.clone(), entry.size))
                 .collect())
         }
     }
+}
+
+fn list_archive_files(path: &Path, format: ArchiveFormat) -> AppResult<Vec<String>> {
+    Ok(list_archive_entries(path, format)?
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect())
+}
+
+const MAX_METADATA_BYTES: u64 = 4_000_000;
+
+/// Reads one small entry (FOMOD metadata) without unpacking the whole archive.
+fn read_entry(path: &Path, format: ArchiveFormat, wanted: &str) -> Option<Vec<u8>> {
+    match format {
+        ArchiveFormat::Zip => {
+            let file = File::open(path).ok()?;
+            let mut archive = ZipArchive::new(file).ok()?;
+            for index in 0..archive.len() {
+                let mut entry = archive.by_index(index).ok()?;
+                let name_cow = entry.name().ok()?;
+                let name = normalize_raw(&name_cow)?;
+                if name == wanted && entry.size() <= MAX_METADATA_BYTES {
+                    let mut buffer = Vec::new();
+                    entry.read_to_end(&mut buffer).ok()?;
+                    return Some(buffer);
+                }
+            }
+            None
+        }
+        ArchiveFormat::SevenZ => {
+            let file = File::open(path).ok()?;
+            let mut reader = ArchiveReader::new(file, Password::empty()).ok()?;
+            let actual = reader
+                .archive()
+                .files
+                .iter()
+                .filter(|entry| !entry.is_directory() && entry.size <= MAX_METADATA_BYTES)
+                .find(|entry| normalize_raw(&entry.name).as_deref() == Some(wanted))
+                .map(|entry| entry.name.clone())?;
+            reader.read_file(&actual).ok()
+        }
+    }
+}
+
+/// Detects whether a FOMOD config actually selects between optional folders.
+fn fomod_needs_choice(bytes: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(bytes).to_ascii_lowercase();
+    text.contains("<folder")
+}
+
+/// Pre-scans an archive and reports how each top-level folder would be
+/// installed, so the import wizard can show and adjust it before writing.
+pub fn scan_archive(archive_path: &Path) -> AppResult<ArchivePreview> {
+    if !archive_path.is_file() {
+        return Err(AppError::msg(format!(
+            "找不到 Mod 压缩包：{}",
+            archive_path.display()
+        )));
+    }
+    let format = archive_format(archive_path)?;
+    let raw_entries = list_archive_entries(archive_path, format)?;
+    let sizes: HashMap<String, u64> = raw_entries
+        .iter()
+        .filter_map(|(name, size)| normalize_raw(name).map(|normalized| (normalized, *size)))
+        .collect();
+    let raw_files: Vec<String> = raw_entries.into_iter().map(|(name, _)| name).collect();
+    let entries = prepare_entries(&raw_files);
+    if entries.is_empty() {
+        return Err(AppError::msg("压缩包中没有可安装的文件"));
+    }
+
+    let fomod_raw = entries.iter().find_map(|(raw, rel)| {
+        let lower = rel.to_ascii_lowercase();
+        if lower == "fomod/moduleconfig.xml" {
+            Some(raw.clone())
+        } else {
+            None
+        }
+    });
+    let fomod_present = fomod_raw.is_some()
+        || entries
+            .iter()
+            .any(|(_, rel)| rel.to_ascii_lowercase().starts_with("fomod/"));
+    let fomod_requires_choice = fomod_raw
+        .as_deref()
+        .and_then(|raw| read_entry(archive_path, format, raw))
+        .map(|bytes| fomod_needs_choice(&bytes))
+        .unwrap_or(false);
+
+    let kinds = group_kinds(&entries);
+    let mut buckets: HashMap<String, (usize, u64, Vec<String>)> = HashMap::new();
+    for (raw, rel) in &entries {
+        let slot = buckets.entry(group_key(rel)).or_default();
+        slot.0 += 1;
+        slot.1 = slot.1.saturating_add(sizes.get(raw).copied().unwrap_or(0));
+        if slot.2.len() < 5 {
+            slot.2.push(rel.clone());
+        }
+    }
+
+    let mut groups: Vec<ArchiveGroup> = buckets
+        .into_iter()
+        .map(|(prefix, (file_count, size_bytes, samples))| {
+            let kind = kinds.get(&prefix).copied().unwrap_or(GroupKind::Data);
+            ArchiveGroup {
+                prefix,
+                kind: kind.as_str().to_string(),
+                file_count,
+                size_bytes,
+                samples,
+            }
+        })
+        .collect();
+    groups.sort_by(|a, b| match (a.prefix.is_empty(), b.prefix.is_empty()) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => a.prefix.cmp(&b.prefix),
+    });
+
+    let total_files = entries.len();
+    let total_bytes = groups.iter().map(|group| group.size_bytes).sum();
+    let mut warnings: Vec<String> = Vec::new();
+    if fomod_present {
+        warnings.push(
+            "检测到 FOMOD 安装向导，导入时按文件类型自动分类，不会执行向导里的可选项。"
+                .to_string(),
+        );
+    }
+    let overwrites_game = groups.iter().any(|group| {
+        group.kind == "root"
+            && group
+                .samples
+                .iter()
+                .any(|sample| matches!(file_ext(sample).as_str(), "exe" | "dll"))
+    });
+    if overwrites_game {
+        warnings.push(
+            "根目录分类包含 exe/dll，只会在这个实例启动时覆盖游戏文件，其他实例不受影响。"
+                .to_string(),
+        );
+    }
+    let skipped = groups
+        .iter()
+        .filter(|group| group.kind == "skip")
+        .count();
+    if skipped > 0 {
+        warnings.push(format!(
+            "有 {skipped} 个顶层目录默认跳过（源码、说明或工具），可在下方改成安装。"
+        ));
+    }
+
+    Ok(ArchivePreview {
+        path: archive_path.to_string_lossy().to_string(),
+        format: match format {
+            ArchiveFormat::Zip => "zip",
+            ArchiveFormat::SevenZ => "7z",
+        }
+        .to_string(),
+        total_files,
+        total_bytes,
+        groups,
+        fomod_present,
+        fomod_requires_choice,
+        warnings,
+    })
 }
 
 fn safe_join(base: &Path, rel: &str) -> AppResult<PathBuf> {
@@ -407,17 +727,50 @@ fn collect_plugins(temp_dir: &Path) -> Vec<PluginRef> {
     plugins
 }
 
-pub fn install_archive(archive_path: &Path, mods_dir: &Path) -> AppResult<ModEntry> {
+pub fn install_archive(
+    archive_path: &Path,
+    mods_dir: &Path,
+    config_dir: &Path,
+) -> AppResult<ModEntry> {
+    let format = archive_format(archive_path)?;
+    let raw_files = list_archive_files(archive_path, format)?;
+    let plan = build_plan(&raw_files)?;
+    extract_into_mod(archive_path, mods_dir, config_dir, format, &plan)
+}
+
+/// Installs an archive using the per-group classification chosen in the import
+/// wizard. Groups missing from `choices` fall back to their default kind.
+pub fn install_archive_with(
+    archive_path: &Path,
+    mods_dir: &Path,
+    config_dir: &Path,
+    choices: &[ArchiveGroupChoice],
+) -> AppResult<ModEntry> {
+    let format = archive_format(archive_path)?;
+    let raw_files = list_archive_files(archive_path, format)?;
+    let choice_map: HashMap<String, GroupKind> = choices
+        .iter()
+        .filter_map(|choice| {
+            GroupKind::parse(&choice.kind).map(|kind| (choice.prefix.to_ascii_lowercase(), kind))
+        })
+        .collect();
+    let plan = build_choice_plan(&raw_files, &choice_map)?;
+    extract_into_mod(archive_path, mods_dir, config_dir, format, &plan)
+}
+
+fn extract_into_mod(
+    archive_path: &Path,
+    mods_dir: &Path,
+    config_dir: &Path,
+    format: ArchiveFormat,
+    plan: &Plan,
+) -> AppResult<ModEntry> {
     if !archive_path.is_file() {
         return Err(AppError::msg(format!(
             "找不到 Mod 压缩包：{}",
             archive_path.display()
         )));
     }
-    let format = archive_format(archive_path)?;
-    let raw_files = list_archive_files(archive_path, format)?;
-    let plan = build_plan(&raw_files)?;
-
     fs::create_dir_all(mods_dir).with_context(|| "无法创建 mods 目录".to_string())?;
     let mod_id = new_id("m");
     let temp_dir = mods_dir.join(format!("{mod_id}.partial"));
@@ -429,15 +782,29 @@ pub fn install_archive(archive_path: &Path, mods_dir: &Path) -> AppResult<ModEnt
 
     let mut stats = Stats::default();
     let extraction = match format {
-        ArchiveFormat::Zip => extract_zip(archive_path, &temp_dir, &plan, &mut stats),
-        ArchiveFormat::SevenZ => extract_7z(archive_path, &temp_dir, &plan, &mut stats),
+        ArchiveFormat::Zip => extract_zip(archive_path, &temp_dir, plan, &mut stats),
+        ArchiveFormat::SevenZ => extract_7z(archive_path, &temp_dir, plan, &mut stats),
     };
     if let Err(error) = extraction {
         let _ = fs::remove_dir_all(&temp_dir);
         return Err(error);
     }
+    if stats.config_files > 0 {
+        let source = temp_dir.join("config");
+        if let Err(error) = copy_dir_all(&source, config_dir) {
+            let _ = fs::remove_dir_all(&temp_dir);
+            return Err(error);
+        }
+        let _ = fs::remove_dir_all(&source);
+    }
+
     if stats.data_files == 0 && stats.root_files == 0 {
         let _ = fs::remove_dir_all(&temp_dir);
+        if stats.config_files > 0 {
+            return Err(AppError::msg(
+                "这个压缩包只包含 INI 配置，配置已写入当前实例，没有需要安装的 Mod 文件",
+            ));
+        }
         return Err(AppError::msg("压缩包中没有可安装的文件"));
     }
 
@@ -528,14 +895,50 @@ mod tests {
     }
 
     #[test]
-    fn rejects_fomod_wizard() {
-        let error = build_plan(&names(&[
+    fn skips_fomod_metadata_by_default() {
+        let plan = build_plan(&names(&[
             "fomod/ModuleConfig.xml",
             "textures/a.dds",
         ]))
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("FOMOD"));
+        .unwrap();
+        assert!(plan.target_for("fomod/ModuleConfig.xml").is_none());
+        assert_eq!(plan.target_for("textures/a.dds").unwrap().0, Layer::Data);
+    }
+
+    #[test]
+    fn classifies_prerequisite_pack_and_honours_choices() {
+        let files = names(&[
+            "Data/Dawnguard.esm",
+            "skse64_loader.exe",
+            "vcruntime140.dll",
+            "Skyrim/Skyrim.ini",
+            "src/common/main.cpp",
+            "说明/readme.txt",
+            "readme.txt",
+        ]);
+        let plan = build_plan(&files).unwrap();
+        assert_eq!(
+            plan.target_for("Data/Dawnguard.esm"),
+            Some((Layer::Data, "Dawnguard.esm".to_string()))
+        );
+        assert_eq!(plan.target_for("skse64_loader.exe").unwrap().0, Layer::Root);
+        assert_eq!(plan.target_for("vcruntime140.dll").unwrap().0, Layer::Root);
+        assert_eq!(
+            plan.target_for("Skyrim/Skyrim.ini"),
+            Some((Layer::Config, "Skyrim.ini".to_string()))
+        );
+        assert!(plan.target_for("src/common/main.cpp").is_none());
+        assert_eq!(plan.target_for("readme.txt").unwrap().0, Layer::Data);
+
+        let mut choices = HashMap::new();
+        choices.insert("src/".to_string(), GroupKind::Data);
+        choices.insert("skyrim/".to_string(), GroupKind::Skip);
+        let custom = build_choice_plan(&files, &choices).unwrap();
+        assert_eq!(
+            custom.target_for("src/common/main.cpp"),
+            Some((Layer::Data, "src/common/main.cpp".to_string()))
+        );
+        assert!(custom.target_for("Skyrim/Skyrim.ini").is_none());
     }
 
     #[test]
@@ -577,7 +980,8 @@ mod tests {
         }
 
         let mods_dir = dir.path().join("mods");
-        let installed = install_archive(&archive_path, &mods_dir).unwrap();
+        let config_dir = dir.path().join("config");
+        let installed = install_archive(&archive_path, &mods_dir, &config_dir).unwrap();
         assert_eq!(installed.name, "My Cool Mod");
         assert_eq!(installed.plugins, vec!["MyMod.esp"]);
         assert_eq!(installed.file_count, 2);
@@ -606,7 +1010,8 @@ mod tests {
         sevenz_rust2::compress_to_path(&src, &archive_path).unwrap();
 
         let mods_dir = dir.path().join("mods");
-        let installed = install_archive(&archive_path, &mods_dir).unwrap();
+        let config_dir = dir.path().join("config");
+        let installed = install_archive(&archive_path, &mods_dir, &config_dir).unwrap();
         assert_eq!(installed.name, "Seven Mod");
         assert_eq!(installed.plugins, vec!["Seven.esp"]);
         assert_eq!(installed.file_count, 2);

@@ -116,3 +116,29 @@ export type RepairResult = {
   remainingCount: number;
   detail: InstanceDetail;
 };
+
+export type ArchiveGroupKind = "data" | "root" | "config" | "skip";
+
+export type ArchiveGroup = {
+  prefix: string;
+  kind: ArchiveGroupKind;
+  fileCount: number;
+  sizeBytes: number;
+  samples: string[];
+};
+
+export type ArchivePreview = {
+  path: string;
+  format: string;
+  totalFiles: number;
+  totalBytes: number;
+  groups: ArchiveGroup[];
+  fomodPresent: boolean;
+  fomodRequiresChoice: boolean;
+  warnings: string[];
+};
+
+export type ArchiveGroupChoice = {
+  prefix: string;
+  kind: ArchiveGroupKind;
+};

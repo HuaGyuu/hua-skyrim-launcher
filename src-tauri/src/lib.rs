@@ -35,6 +35,8 @@ pub fn run() {
             commands::update_instance,
             commands::delete_instance,
             commands::install_mod,
+            commands::scan_archive,
+            commands::install_mod_with,
             commands::set_mod_enabled,
             commands::move_mod,
             commands::remove_mod,
