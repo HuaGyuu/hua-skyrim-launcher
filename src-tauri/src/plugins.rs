@@ -152,14 +152,16 @@ struct Node {
     mod_name: Option<String>,
 }
 
-fn sort_weight(lower: &str, node: &Node) -> (u8, u64, String) {
+fn sort_weight(lower: &str, node: &Node, manual_rank: &HashMap<String, usize>) -> (u8, u64, String) {
     if let Some(index) = OFFICIAL_ORDER.iter().position(|name| *name == lower) {
         (0, index as u64, lower.to_string())
+    } else if let Some(rank) = manual_rank.get(lower) {
+        (1, *rank as u64, lower.to_string())
     } else if node.base_origin {
-        (1, 0, lower.to_string())
+        (2, 0, lower.to_string())
     } else {
         (
-            2,
+            3,
             node.mod_priority.unwrap_or(usize::MAX) as u64,
             lower.to_string(),
         )
@@ -170,6 +172,24 @@ pub fn compute_load_order(
     base_plugins: &[PluginRef],
     mods: &[ModEntry],
     global_active: Option<&HashSet<String>>,
+) -> LoadOrderResult {
+    compute_load_order_with_prefs(base_plugins, mods, global_active, &[], &[])
+}
+
+/// Like [`compute_load_order`], but honours the user's manual plugin order and
+/// individually disabled plugins.
+///
+/// `manual_order` is a list of plugin names (any order of the active set; the
+/// list payload usually contains every active plugin). Plugins present in it
+/// are taken in that order when the dependency graph allows; missing plugins
+/// keep their automatic position. Official masters always stay first and
+/// master dependencies always win over the manual preference.
+pub fn compute_load_order_with_prefs(
+    base_plugins: &[PluginRef],
+    mods: &[ModEntry],
+    global_active: Option<&HashSet<String>>,
+    manual_order: &[String],
+    disabled_plugins: &[String],
 ) -> LoadOrderResult {
     let mut nodes: HashMap<String, Node> = HashMap::new();
 
@@ -208,6 +228,27 @@ pub fn compute_load_order(
             );
         }
     }
+
+    if !disabled_plugins.is_empty() {
+        let disabled_lower: HashSet<String> = disabled_plugins
+            .iter()
+            .map(|name| name.to_ascii_lowercase())
+            .collect();
+        for name in &disabled_lower {
+            if OFFICIAL_ORDER.contains(&name.as_str()) {
+                continue;
+            }
+            if let Some(node) = nodes.get_mut(name) {
+                node.active = false;
+            }
+        }
+    }
+
+    let manual_rank: HashMap<String, usize> = manual_order
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (name.to_ascii_lowercase(), index))
+        .collect();
 
     let active_lower: HashSet<String> = nodes
         .iter()
@@ -277,7 +318,7 @@ pub fn compute_load_order(
     for (index, key) in active_keys.iter().enumerate() {
         if indegree[index] == 0 {
             if let Some(node) = nodes.get(key) {
-                let (group, rank, lower) = sort_weight(key, node);
+                let (group, rank, lower) = sort_weight(key, node, &manual_rank);
                 ready.insert((group, rank, lower, index));
             }
         }
@@ -302,7 +343,7 @@ pub fn compute_load_order(
             if indegree[dependent] == 0 && !processed[dependent] {
                 let key = &active_keys[dependent];
                 if let Some(node) = nodes.get(key) {
-                    let (group, rank, lower) = sort_weight(key, node);
+                    let (group, rank, lower) = sort_weight(key, node, &manual_rank);
                     ready.insert((group, rank, lower, dependent));
                 }
             }
@@ -316,7 +357,7 @@ pub fn compute_load_order(
         .filter(|(index, _)| !processed[*index])
         .filter_map(|(index, key)| {
             nodes.get(key).map(|node| {
-                let (group, rank, lower) = sort_weight(key, node);
+                let (group, rank, lower) = sort_weight(key, node, &manual_rank);
                 (group, rank, lower, index)
             })
         })
@@ -446,6 +487,59 @@ mod tests {
         assert_eq!(result.missing_masters.len(), 1);
         assert_eq!(result.missing_masters[0].master, "Missing.esm");
         assert_eq!(result.missing_masters[0].mod_name.as_deref(), Some("Needs Missing"));
+    }
+
+    #[test]
+    fn applies_manual_plugin_order_but_keeps_official_and_master_dependencies() {
+        let base = vec![
+            plugin("Skyrim.esm", &[]),
+            plugin("Update.esm", &["Skyrim.esm"]),
+        ];
+        let mods = vec![mod_entry(
+            "Pack",
+            true,
+            vec![
+                plugin("A.esp", &["Skyrim.esm"]),
+                plugin("B.esp", &["Skyrim.esm"]),
+                plugin("C.esp", &["A.esp"]),
+            ],
+        )];
+        let manual = vec![
+            "Skyrim.esm".to_string(),
+            "Update.esm".to_string(),
+            "B.esp".to_string(),
+            "C.esp".to_string(),
+            "A.esp".to_string(),
+        ];
+        let result = compute_load_order_with_prefs(&base, &mods, None, &manual, &[]);
+        assert!(result.missing_masters.is_empty());
+        assert_eq!(result.order[0], "Skyrim.esm");
+        assert_eq!(result.order[1], "Update.esm");
+        assert_eq!(result.order[2], "B.esp");
+        // A.esp is a master of C.esp, so the manual order cannot put C first.
+        assert_eq!(result.order[3], "A.esp");
+        assert_eq!(result.order[4], "C.esp");
+    }
+
+    #[test]
+    fn disabled_plugins_are_removed_and_their_dependants_report_missing_masters() {
+        let base = vec![plugin("Skyrim.esm", &[])];
+        let mods = vec![mod_entry(
+            "Pack",
+            true,
+            vec![
+                plugin("A.esp", &["Skyrim.esm"]),
+                plugin("C.esp", &["A.esp"]),
+            ],
+        )];
+        let disabled = vec!["A.esp".to_string()];
+        let result = compute_load_order_with_prefs(&base, &mods, None, &[], &disabled);
+        assert!(!result.order.iter().any(|name| name == "A.esp"));
+        assert!(result.order.iter().any(|name| name == "C.esp"));
+        assert!(result
+            .missing_masters
+            .iter()
+            .any(|missing| missing.plugin == "C.esp" && missing.master == "A.esp"));
     }
 
     #[test]

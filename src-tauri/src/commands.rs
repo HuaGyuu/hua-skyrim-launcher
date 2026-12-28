@@ -8,8 +8,9 @@ use crate::error::AppResult;
 use crate::launch;
 use crate::model::{
     ArchiveGroupChoice, BaseInfo, Dashboard, DataDirChangeResult, DataDirInfo, DownloadedUpdate,
-    ErrorCenterReport, InstanceDetail, LaunchResult, ModConflictReport, PluginOrderReport,
-    PreflightReport, RepairResult, SaveBackupSettings, SaveImportResult, RuntimeStatus, UpdateInfo,
+    ErrorCenterReport, InstanceDetail, LaunchResult, ModConflictReport, OrderSnapshot,
+    PluginOrderReport, PreflightReport, RepairResult, SaveBackupSettings, SaveImportResult,
+    RuntimeStatus, UpdateInfo,
 };
 use crate::report;
 use crate::store::Store;
@@ -238,6 +239,68 @@ pub fn get_plugin_order(
     id: String,
 ) -> Result<PluginOrderReport, String> {
     cmd(crate::conflicts::scan_plugin_order(&store(&state), &id))
+}
+
+#[tauri::command(async)]
+pub fn reorder_plugins(
+    state: State<'_, AppState>,
+    instance_id: String,
+    ordered: Vec<String>,
+) -> Result<InstanceDetail, String> {
+    cmd(store(&state).reorder_plugins(&instance_id, ordered))
+}
+
+#[tauri::command(async)]
+pub fn set_plugin_enabled(
+    state: State<'_, AppState>,
+    instance_id: String,
+    plugin_name: String,
+    enabled: bool,
+) -> Result<InstanceDetail, String> {
+    cmd(store(&state).set_plugin_enabled(&instance_id, &plugin_name, enabled))
+}
+
+#[tauri::command(async)]
+pub fn auto_sort_plugins(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> Result<InstanceDetail, String> {
+    cmd(store(&state).auto_sort_plugins(&instance_id))
+}
+
+#[tauri::command(async)]
+pub fn list_order_snapshots(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Vec<OrderSnapshot>, String> {
+    cmd(crate::snapshots::list(&store(&state), &id))
+}
+
+#[tauri::command(async)]
+pub fn create_order_snapshot(
+    state: State<'_, AppState>,
+    id: String,
+    label: String,
+) -> Result<OrderSnapshot, String> {
+    cmd(crate::snapshots::create_manual(&store(&state), &id, &label))
+}
+
+#[tauri::command(async)]
+pub fn restore_order_snapshot(
+    state: State<'_, AppState>,
+    id: String,
+    snapshot_id: String,
+) -> Result<InstanceDetail, String> {
+    cmd(crate::snapshots::restore(&store(&state), &id, &snapshot_id))
+}
+
+#[tauri::command(async)]
+pub fn delete_order_snapshot(
+    state: State<'_, AppState>,
+    id: String,
+    snapshot_id: String,
+) -> Result<Vec<OrderSnapshot>, String> {
+    cmd(crate::snapshots::delete(&store(&state), &id, &snapshot_id))
 }
 
 #[tauri::command(async)]

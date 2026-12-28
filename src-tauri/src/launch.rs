@@ -12,7 +12,7 @@ use crate::base::{
 use crate::error::{AppError, AppResult, ResultExt};
 use crate::inifile::{ensure_save_path, seed_config_files, virtual_save_folder};
 use crate::model::{LaunchLogInfo, LaunchResult};
-use crate::plugins::{compute_load_order, write_plugin_lists};
+use crate::plugins::{compute_load_order_with_prefs, write_plugin_lists};
 use crate::saves::{backup_saves, saves_dir};
 use crate::store::Store;
 use crate::util::{now_ms, write_bytes, write_text};
@@ -298,7 +298,13 @@ pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
     };
 
     let global_active = read_global_active_plugins();
-    let load = compute_load_order(&base.plugins, &meta.mods, global_active.as_ref());
+    let load = compute_load_order_with_prefs(
+        &base.plugins,
+        &meta.mods,
+        global_active.as_ref(),
+        &meta.plugin_order,
+        &meta.disabled_plugins,
+    );
     if !load.missing_masters.is_empty() {
         let english = crate::i18n::is_english();
         let preview: Vec<String> = load
@@ -637,6 +643,8 @@ mod tests {
             steam_saves: false,
             save_mode: "new".into(),
             mods: vec![launch_mod("m_low", true), launch_mod("m_exe", true)],
+            plugin_order: vec![],
+            disabled_plugins: vec![],
             play_time_ms: 0,
             save_backup: Default::default(),
         };
@@ -674,6 +682,8 @@ mod tests {
             steam_saves: false,
             save_mode: "new".into(),
             mods: vec![launch_mod("m_plain", true)],
+            plugin_order: vec![],
+            disabled_plugins: vec![],
             play_time_ms: 0,
             save_backup: Default::default(),
         };

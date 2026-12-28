@@ -4,8 +4,8 @@ use std::path::Path;
 
 use crate::error::AppResult;
 use crate::model::{
-    ModConflict, ModConflictProvider, ModConflictReport, ModConflictSummary, PluginOrderEntry,
-    PluginOrderReport,
+    InstanceDetail, ModConflict, ModConflictProvider, ModConflictReport, ModConflictSummary,
+    PluginOrderEntry, PluginOrderReport,
 };
 use crate::store::Store;
 
@@ -176,65 +176,79 @@ pub fn scan_mod_conflicts(store: &Store, id: &str) -> AppResult<ModConflictRepor
 /// (only the highest priority one is loaded by the game).
 pub fn scan_plugin_order(store: &Store, id: &str) -> AppResult<PluginOrderReport> {
     let detail = store.instance_detail(id)?;
-    let mut entries = Vec::with_capacity(detail.active_plugins.len());
-    let mut duplicated_count = 0usize;
-
-    for (position, name) in detail.active_plugins.iter().enumerate() {
-        // `detail.mods` is display order: highest priority first.
-        let providers: Vec<_> = detail
-            .mods
-            .iter()
-            .filter(|entry| {
-                entry.enabled
-                    && entry
-                        .plugins
-                        .iter()
-                        .any(|plugin| plugin.eq_ignore_ascii_case(name))
-            })
-            .collect();
-
-        let (is_light, master_count) = if let Some(first) = providers.first() {
-            first
-                .effective_plugin_headers()
-                .into_iter()
-                .find(|header| header.name.eq_ignore_ascii_case(name))
-                .map(|header| (header.is_light, header.masters.len()))
-                .unwrap_or((false, 0))
-        } else if let Some(base) = detail.base.as_ref() {
-            base.plugins
+    let meta = store.load_meta(id)?;
+    let entries: Vec<PluginOrderEntry> = detail
+        .active_plugins
+        .iter()
+        .enumerate()
+        .map(|(position, name)| plugin_order_entry(&detail, name, position + 1))
+        .collect();
+    let duplicated_count = entries.iter().filter(|entry| entry.duplicate).count();
+    let disabled: Vec<PluginOrderEntry> = meta
+        .disabled_plugins
+        .iter()
+        .filter(|name| {
+            !detail
+                .active_plugins
                 .iter()
-                .find(|plugin| plugin.name.eq_ignore_ascii_case(name))
-                .map(|plugin| (plugin.is_light, plugin.masters.len()))
-                .unwrap_or((false, 0))
-        } else {
-            (false, 0)
-        };
-
-        let duplicate = providers.len() > 1;
-        if duplicate {
-            duplicated_count += 1;
-        }
-        entries.push(PluginOrderEntry {
-            index: position + 1,
-            name: name.clone(),
-            source_mod_id: providers.first().map(|entry| entry.id.clone()),
-            source_mod_name: providers.first().map(|entry| entry.name.clone()),
-            is_light,
-            master_count,
-            provider_mod_names: providers
-                .iter()
-                .map(|entry| entry.name.clone())
-                .collect(),
-            duplicate,
-        });
-    }
-
+                .any(|active| active.eq_ignore_ascii_case(name))
+        })
+        .map(|name| plugin_order_entry(&detail, name, 0))
+        .collect();
     let total = entries.len();
     Ok(PluginOrderReport {
         total,
         duplicated_count,
+        manual: !meta.plugin_order.is_empty(),
         entries,
+        disabled,
     })
+}
+
+fn plugin_order_entry(detail: &InstanceDetail, name: &str, index: usize) -> PluginOrderEntry {
+    // `detail.mods` is display order: highest priority first.
+    let providers: Vec<_> = detail
+        .mods
+        .iter()
+        .filter(|entry| {
+            entry.enabled
+                && entry
+                    .plugins
+                    .iter()
+                    .any(|plugin| plugin.eq_ignore_ascii_case(name))
+        })
+        .collect();
+
+    let (is_light, master_count) = if let Some(first) = providers.first() {
+        first
+            .effective_plugin_headers()
+            .into_iter()
+            .find(|header| header.name.eq_ignore_ascii_case(name))
+            .map(|header| (header.is_light, header.masters.len()))
+            .unwrap_or((false, 0))
+    } else if let Some(base) = detail.base.as_ref() {
+        base.plugins
+            .iter()
+            .find(|plugin| plugin.name.eq_ignore_ascii_case(name))
+            .map(|plugin| (plugin.is_light, plugin.masters.len()))
+            .unwrap_or((false, 0))
+    } else {
+        (false, 0)
+    };
+
+    PluginOrderEntry {
+        index,
+        name: name.to_string(),
+        source_mod_id: providers.first().map(|entry| entry.id.clone()),
+        source_mod_name: providers.first().map(|entry| entry.name.clone()),
+        is_light,
+        master_count,
+        provider_mod_names: providers
+            .iter()
+            .map(|entry| entry.name.clone())
+            .collect(),
+        duplicate: providers.len() > 1,
+    }
 }
 
 #[cfg(test)]
@@ -273,6 +287,8 @@ mod tests {
             steam_saves: false,
             save_mode: "new".to_string(),
             mods,
+            plugin_order: Vec::new(),
+            disabled_plugins: Vec::new(),
             play_time_ms: 0,
             save_backup: SaveBackupSettings::default(),
         };

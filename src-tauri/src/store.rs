@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::collections::{HashMap, HashSet};
 
 use crate::archive::{install_archive, install_archive_fomod, install_archive_with_progress};
 use crate::base::{read_global_active_plugins, validate_base};
@@ -10,7 +11,7 @@ use crate::model::{
     ArchiveGroupChoice, BaseInfo, Config, Dashboard, InstanceDetail, InstanceMeta, InstancePaths,
     InstanceSummary, ModEntry, RepairResult, SaveBackupSettings, SaveImportResult,
 };
-use crate::plugins::compute_load_order;
+use crate::plugins::compute_load_order_with_prefs;
 use crate::saves::{
     backup_saves, count_saves, delete_all_saves, delete_backup, delete_save, import_saves_between,
     import_steam_cloud_saves, list_backups, list_saves, rename_backup, restore_backup,
@@ -194,7 +195,13 @@ impl Store {
         global_active: Option<&std::collections::HashSet<String>>,
     ) -> InstanceSummary {
         let base_plugins = base.map(|b| b.plugins.as_slice()).unwrap_or(&[]);
-        let load = compute_load_order(base_plugins, &meta.mods, global_active);
+        let load = compute_load_order_with_prefs(
+            base_plugins,
+            &meta.mods,
+            global_active,
+            &meta.plugin_order,
+            &meta.disabled_plugins,
+        );
         InstanceSummary {
             id: meta.id.clone(),
             name: meta.name.clone(),
@@ -250,7 +257,13 @@ impl Store {
         let base = self.base_info();
         let global_active = read_global_active_plugins();
         let base_plugins = base.as_ref().map(|b| b.plugins.as_slice()).unwrap_or(&[]);
-        let load = compute_load_order(base_plugins, &meta.mods, global_active.as_ref());
+        let load = compute_load_order_with_prefs(
+            base_plugins,
+            &meta.mods,
+            global_active.as_ref(),
+            &meta.plugin_order,
+            &meta.disabled_plugins,
+        );
         let saves = list_saves(&dir);
         let backups = list_backups(&dir);
         let summary = InstanceSummary {
@@ -346,6 +359,8 @@ impl Store {
             steam_saves: save_mode != "new",
             save_mode: save_mode.to_string(),
             mods: Vec::new(),
+            plugin_order: Vec::new(),
+            disabled_plugins: Vec::new(),
             play_time_ms: 0,
             save_backup: SaveBackupSettings::default(),
         };
@@ -378,6 +393,8 @@ impl Store {
             steam_saves: source.steam_saves,
             save_mode: source.effective_save_mode(),
             mods: source.mods.clone(),
+            plugin_order: source.plugin_order.clone(),
+            disabled_plugins: source.disabled_plugins.clone(),
             play_time_ms: 0,
             save_backup: source.save_backup.clone(),
         };
@@ -479,7 +496,9 @@ impl Store {
             })?;
         entry.enabled = enabled;
         self.save_meta(&meta)?;
-        self.instance_detail(id)
+        let detail = self.instance_detail(id)?;
+        let _ = crate::snapshots::record_auto(self, id);
+        Ok(detail)
     }
 
     pub fn move_mod(&self, id: &str, mod_id: &str, direction: i32) -> AppResult<InstanceDetail> {
@@ -496,7 +515,9 @@ impl Store {
             meta.mods.swap(index, target as usize);
             self.save_meta(&meta)?;
         }
-        self.instance_detail(id)
+        let detail = self.instance_detail(id)?;
+        let _ = crate::snapshots::record_auto(self, id);
+        Ok(detail)
     }
 
     /// Applies a full manual ordering. `ordered_ids` arrives in display order
@@ -516,7 +537,79 @@ impl Store {
         }
         meta.mods = reordered;
         self.save_meta(&meta)?;
-        self.instance_detail(id)
+        let detail = self.instance_detail(id)?;
+        let _ = crate::snapshots::record_auto(self, id);
+        Ok(detail)
+    }
+
+    /// Saves a manual plugin order. `ordered` arrives in display order
+    /// (top to bottom = load order). Unknown / missing plugins are ignored;
+    /// missing active plugins are appended in their current order.
+    pub fn reorder_plugins(&self, id: &str, ordered: Vec<String>) -> AppResult<InstanceDetail> {
+        let detail = self.instance_detail(id)?;
+        let active = detail.active_plugins;
+        let lower_to_name: HashMap<String, String> = active
+            .iter()
+            .map(|name| (name.to_ascii_lowercase(), name.clone()))
+            .collect();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut next: Vec<String> = Vec::with_capacity(active.len());
+        for name in ordered {
+            let lower = name.to_ascii_lowercase();
+            if let Some(actual) = lower_to_name.get(&lower) {
+                if seen.insert(lower) {
+                    next.push(actual.clone());
+                }
+            }
+        }
+        for name in &active {
+            if seen.insert(name.to_ascii_lowercase()) {
+                next.push(name.clone());
+            }
+        }
+        let mut meta = self.load_meta(id)?;
+        meta.plugin_order = next;
+        self.save_meta(&meta)?;
+        let detail = self.instance_detail(id)?;
+        let _ = crate::snapshots::record_auto(self, id);
+        Ok(detail)
+    }
+
+    /// Switches one plugin on or off. Official masters cannot be disabled.
+    pub fn set_plugin_enabled(
+        &self,
+        id: &str,
+        plugin_name: &str,
+        enabled: bool,
+    ) -> AppResult<InstanceDetail> {
+        let name = plugin_name.trim();
+        if name.is_empty() {
+            return Err(AppError::msg(crate::tr!("插件名不能为空")));
+        }
+        if !enabled && crate::plugins::OFFICIAL_ORDER.contains(&name.to_ascii_lowercase().as_str())
+        {
+            return Err(AppError::msg(crate::tr!("官方 master 插件不能禁用")));
+        }
+        let mut meta = self.load_meta(id)?;
+        meta.disabled_plugins
+            .retain(|plugin| !plugin.eq_ignore_ascii_case(name));
+        if !enabled {
+            meta.disabled_plugins.push(name.to_string());
+        }
+        self.save_meta(&meta)?;
+        let detail = self.instance_detail(id)?;
+        let _ = crate::snapshots::record_auto(self, id);
+        Ok(detail)
+    }
+
+    /// Drops the manual plugin order and returns to the automatic order.
+    pub fn auto_sort_plugins(&self, id: &str) -> AppResult<InstanceDetail> {
+        let mut meta = self.load_meta(id)?;
+        meta.plugin_order.clear();
+        self.save_meta(&meta)?;
+        let detail = self.instance_detail(id)?;
+        let _ = crate::snapshots::record_auto(self, id);
+        Ok(detail)
     }
 
     pub fn remove_mod(&self, id: &str, mod_id: &str) -> AppResult<InstanceDetail> {
@@ -534,7 +627,9 @@ impl Store {
         }
         meta.mods.remove(index);
         self.save_meta(&meta)?;
-        self.instance_detail(id)
+        let detail = self.instance_detail(id)?;
+        let _ = crate::snapshots::record_auto(self, id);
+        Ok(detail)
     }
 
     pub fn backup_saves(&self, id: &str) -> AppResult<InstanceDetail> {
@@ -656,7 +751,13 @@ impl Store {
         let mut changed = false;
 
         for _round in 0..128 {
-            let load = compute_load_order(base_plugins, &meta.mods, global_active.as_ref());
+            let load = compute_load_order_with_prefs(
+                base_plugins,
+                &meta.mods,
+                global_active.as_ref(),
+                &meta.plugin_order,
+                &meta.disabled_plugins,
+            );
             if load.missing_masters.is_empty() {
                 break;
             }
@@ -734,6 +835,7 @@ impl Store {
             self.save_meta(&meta)?;
         }
         let detail = self.instance_detail(id)?;
+        let _ = crate::snapshots::record_auto(self, id);
         Ok(RepairResult {
             enabled_mods,
             moved_mods,
@@ -832,6 +934,55 @@ mod tests {
         let moved = store.move_mod(&id, "m_test1", 1).unwrap();
         assert_eq!(moved.mods.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), vec!["Mod 3", "Mod 1", "Mod 2"]);
         store.delete_instance(&id).unwrap();
+    }
+
+    #[test]
+    fn reorders_plugins_manually_and_can_disable_one_plugin() {
+        let (_temp, store, base) = make_store();
+        store.register_base(&base).unwrap();
+        let detail = store.create_instance("插件排序", "frost", "new").unwrap();
+        let id = detail.summary.id.clone();
+        let mut meta = store.load_meta(&id).unwrap();
+        for name in ["A.esp", "B.esp"] {
+            meta.mods.push(ModEntry {
+                id: format!("m_{name}"),
+                name: name.to_string(),
+                enabled: true,
+                plugins: vec![name.to_string()],
+                file_count: 0,
+                size_bytes: 0,
+                root_file_count: 0,
+                source_archive: String::new(),
+                installed_at: 0,
+                plugin_headers: vec![],
+            });
+        }
+        store.save_meta(&meta).unwrap();
+        let before = store.instance_detail(&id).unwrap().active_plugins;
+        assert!(before.iter().any(|name| name == "A.esp"));
+        assert!(before.iter().any(|name| name == "B.esp"));
+
+        // Move B before A in the manual order.
+        let mut desired = before.clone();
+        let bpos = desired.iter().position(|name| name == "B.esp").unwrap();
+        let bname = desired.remove(bpos);
+        let apos = desired.iter().position(|name| name == "A.esp").unwrap();
+        desired.insert(apos, bname);
+        let detail = store.reorder_plugins(&id, desired.clone()).unwrap();
+        assert_eq!(detail.active_plugins, desired);
+        assert_eq!(store.load_meta(&id).unwrap().plugin_order, desired);
+
+        // Disabling one plugin removes it but keeps the rest in order.
+        let detail = store.set_plugin_enabled(&id, "B.esp", false).unwrap();
+        assert!(!detail.active_plugins.iter().any(|name| name == "B.esp"));
+        assert_eq!(store.load_meta(&id).unwrap().disabled_plugins, vec!["B.esp".to_string()]);
+
+        // Re-enable it, then reset to the automatic order.
+        let detail = store.set_plugin_enabled(&id, "B.esp", true).unwrap();
+        assert!(detail.active_plugins.iter().any(|name| name == "B.esp"));
+        store.auto_sort_plugins(&id).unwrap();
+        assert!(store.load_meta(&id).unwrap().plugin_order.is_empty());
+        assert!(store.set_plugin_enabled(&id, "Skyrim.esm", false).is_err());
     }
 
     #[test]

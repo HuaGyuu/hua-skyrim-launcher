@@ -13,6 +13,7 @@ import type {
   InstanceDetail,
   LaunchResult,
   ModConflictReport,
+  OrderSnapshot,
   PluginOrderReport,
   PreflightReport,
   RepairResult,
@@ -60,6 +61,19 @@ export const api = {
     call<InstanceDetail>("set_mod_enabled", { instanceId, modId, enabled }),
   getModConflicts: (id: string) => call<ModConflictReport>("get_mod_conflicts", { id }),
   getPluginOrder: (id: string) => call<PluginOrderReport>("get_plugin_order", { id }),
+  reorderPlugins: (instanceId: string, ordered: string[]) =>
+    call<InstanceDetail>("reorder_plugins", { instanceId, ordered }),
+  setPluginEnabled: (instanceId: string, pluginName: string, enabled: boolean) =>
+    call<InstanceDetail>("set_plugin_enabled", { instanceId, pluginName, enabled }),
+  autoSortPlugins: (instanceId: string) =>
+    call<InstanceDetail>("auto_sort_plugins", { instanceId }),
+  listOrderSnapshots: (id: string) => call<OrderSnapshot[]>("list_order_snapshots", { id }),
+  createOrderSnapshot: (id: string, label: string) =>
+    call<OrderSnapshot>("create_order_snapshot", { id, label }),
+  restoreOrderSnapshot: (id: string, snapshotId: string) =>
+    call<InstanceDetail>("restore_order_snapshot", { id, snapshotId }),
+  deleteOrderSnapshot: (id: string, snapshotId: string) =>
+    call<OrderSnapshot[]>("delete_order_snapshot", { id, snapshotId }),
   moveMod: (instanceId: string, modId: string, direction: 1 | -1) =>
     call<InstanceDetail>("move_mod", { instanceId, modId, direction }),
   reorderMods: (instanceId: string, orderedIds: string[]) =>

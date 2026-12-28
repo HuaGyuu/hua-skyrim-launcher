@@ -254,5 +254,9 @@
   "检测到 {} 个启用的 Mod 都提供 Data\\SKSE\\Plugins\\EngineFixes.dll；按当前 Mod 优先级，生效的是「{}」。旧版 EngineFixes 可能与当前游戏版本不匹配，并在启动时弹出 \"SKSE/Trampoline.h(187): Failed to handle allocation request\"。": "{} enabled Mods provide Data\\SKSE\\Plugins\\EngineFixes.dll; with the current Mod priority, the active one is \"{}\". An older EngineFixes may not match the game version and can fail at startup with \"SKSE/Trampoline.h(187): Failed to handle allocation request\".",
   "把提供与当前游戏版本匹配的 EngineFixes 的 Mod 调到更高优先级；如果是整合包，通常应让后面的整合包覆盖前置包。": "Move the Mod that provides an EngineFixes matching the game version to a higher priority; for modpacks, later packs usually need to override the prerequisite pack.",
   "完整崩溃日志：{}": "Full crash log: {}",
-  "游戏崩溃（CrashLogger）": "Game crash (CrashLogger)"
+  "游戏崩溃（CrashLogger）": "Game crash (CrashLogger)",
+  "官方 master 插件不能禁用": "Official master plugins cannot be disabled",
+  "手动快照 {}": "Manual snapshot {}",
+  "找不到这份排序快照": "Sort snapshot not found",
+  "插件名不能为空": "Plugin name cannot be empty"
 }

@@ -12,10 +12,11 @@
     ModEntry,
     ModConflictReport,
     ModInstallProgress,
+    OrderSnapshot,
     PluginOrderReport
   } from "../types";
   import { api, errorText } from "../api";
-  import { fileName, formatBytes } from "../format";
+  import { fileName, formatBytes, formatDateTime } from "../format";
   import { t } from "../i18n.svelte";
   import { toast } from "../toast.svelte";
   import Icon from "./Icon.svelte";
@@ -48,6 +49,18 @@
     { value: "skip", label: t("跳过不安装") }
   ]);
 
+  const OFFICIAL_PLUGIN_NAMES = new Set([
+    "skyrim.esm",
+    "update.esm",
+    "dawnguard.esm",
+    "hearthfires.esm",
+    "dragonborn.esm"
+  ]);
+
+  function isOfficialPlugin(name: string): boolean {
+    return OFFICIAL_PLUGIN_NAMES.has(name.toLowerCase());
+  }
+
   let installing = $state<{ current: number; total: number; name: string } | null>(null);
   let scanning = $state<{ current: number; total: number; name: string } | null>(null);
   let wizard = $state<WizardState | null>(null);
@@ -63,7 +76,7 @@
 
   // 右侧「冲突检查」面板：文件冲突与插件顺序都按当前 Mod 列表实时重算。
   let conflictPanelOpen = $state(true);
-  let conflictTab = $state<"files" | "plugins">("files");
+  let conflictTab = $state<"files" | "plugins" | "snapshots">("files");
   let conflictReport = $state<ModConflictReport | null>(null);
   let conflictLoading = $state(false);
   let conflictError = $state("");
@@ -75,7 +88,16 @@
   let pluginError = $state("");
   let pluginQuery = $state("");
   let pluginDuplicateOnly = $state(false);
-  let pluginLimit = $state(200);
+  let pluginLimit = $state(500);
+  let pluginDragIndex = $state<number | null>(null);
+  let pluginDropIndex = $state<number | null>(null);
+  let pluginSaving = $state(false);
+  let snapshotList = $state<OrderSnapshot[]>([]);
+  let snapshotLoading = $state(false);
+  let snapshotError = $state("");
+  let snapshotLabel = $state("");
+  let snapshotSaving = $state(false);
+  let snapshotTicket = 0;
   let conflictTicket = 0;
   let pluginTicket = 0;
 
@@ -96,6 +118,7 @@
   const conflictSignature = $derived(
     [detail.summary.id, ...detail.mods.map((mod) => `${mod.id}:${mod.enabled ? 1 : 0}`)].join("|")
   );
+  const pluginSignature = $derived([detail.summary.id, ...detail.activePlugins].join("|"));
   const conflictStats = $derived(
     new Map((conflictReport?.mods ?? []).map((summary) => [summary.modId, summary] as const))
   );
@@ -131,6 +154,9 @@
     });
   });
   const pluginVisible = $derived(pluginFiltered.slice(0, pluginLimit));
+  const pluginCanDrag = $derived(
+    pluginQuery.trim() === "" && !pluginDuplicateOnly && !pluginSaving
+  );
 
   function loadFomodImage(archivePath: string, imagePath: string | null): Promise<string | null> {
     if (!imagePath) return Promise.resolve(null);
@@ -194,10 +220,30 @@
     }
   }
 
+  async function refreshSnapshots(showError = false) {
+    const ticket = ++snapshotTicket;
+    snapshotLoading = true;
+    try {
+      const list = await api.listOrderSnapshots(detail.summary.id);
+      if (ticket !== snapshotTicket) return;
+      snapshotList = list;
+      snapshotError = "";
+    } catch (error) {
+      if (ticket === snapshotTicket) {
+        snapshotError = errorText(error);
+        if (showError) toast.error(errorText(error), t("无法读取排序快照"));
+      }
+    } finally {
+      if (ticket === snapshotTicket) snapshotLoading = false;
+    }
+  }
+
   $effect(() => {
     conflictSignature;
+    pluginSignature;
     void refreshConflicts();
     void refreshPluginOrder();
+    void refreshSnapshots();
   });
 
   function focusConflictMod(modId: string) {
@@ -205,6 +251,137 @@
     conflictTab = "files";
     conflictPanelOpen = true;
     conflictLimit = 80;
+  }
+
+  async function movePlugin(from: number, to: number) {
+    if (from === to || pluginSaving || !pluginReport) return;
+    const names = pluginReport.entries.map((entry) => entry.name);
+    const [moved] = names.splice(from, 1);
+    if (!moved) return;
+    names.splice(to, 0, moved);
+    pluginSaving = true;
+    try {
+      const updated = await api.reorderPlugins(detail.summary.id, names);
+      onUpdate(updated);
+    } catch (error) {
+      toast.error(errorText(error), t("无法调整插件顺序"));
+    } finally {
+      pluginSaving = false;
+    }
+  }
+
+  function beginPluginDrag(event: DragEvent, index: number) {
+    if (!pluginCanDrag) return;
+    pluginDragIndex = index;
+    pluginDropIndex = index;
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", String(index));
+    }
+  }
+
+  function pluginDragOver(event: DragEvent, index: number) {
+    if (pluginDragIndex === null) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    if (pluginDropIndex !== index) pluginDropIndex = index;
+  }
+
+  function endPluginDrag() {
+    pluginDragIndex = null;
+    pluginDropIndex = null;
+  }
+
+  function dropOnPlugin(event: DragEvent, index: number) {
+    event.preventDefault();
+    const from = pluginDragIndex;
+    endPluginDrag();
+    if (from !== null && from !== index) void movePlugin(from, index);
+  }
+
+  async function togglePlugin(entry: { name: string }, enabled: boolean) {
+    if (pluginSaving) return;
+    pluginSaving = true;
+    try {
+      const updated = await api.setPluginEnabled(detail.summary.id, entry.name, enabled);
+      onUpdate(updated);
+    } catch (error) {
+      toast.error(errorText(error), enabled ? t("无法启用插件") : t("无法禁用插件"));
+    } finally {
+      pluginSaving = false;
+    }
+  }
+
+  async function autoSortPlugins() {
+    if (pluginSaving) return;
+    pluginSaving = true;
+    try {
+      const updated = await api.autoSortPlugins(detail.summary.id);
+      onUpdate(updated);
+      toast.success(t("已恢复自动插件排序"));
+    } catch (error) {
+      toast.error(errorText(error), t("无法恢复自动排序"));
+    } finally {
+      pluginSaving = false;
+    }
+  }
+
+  async function createSnapshot() {
+    if (snapshotSaving) return;
+    snapshotSaving = true;
+    try {
+      await api.createOrderSnapshot(detail.summary.id, snapshotLabel);
+      snapshotLabel = "";
+      await refreshSnapshots();
+      toast.success(t("已保存排序快照"));
+    } catch (error) {
+      toast.error(errorText(error), t("保存排序快照失败"));
+    } finally {
+      snapshotSaving = false;
+    }
+  }
+
+  async function restoreSnapshot(snapshot: OrderSnapshot) {
+    if (snapshotSaving) return;
+    snapshotSaving = true;
+    try {
+      const updated = await api.restoreOrderSnapshot(detail.summary.id, snapshot.id);
+      onUpdate(updated);
+      await refreshSnapshots();
+      toast.success(t("已恢复排序快照「{0}」", [snapshot.label || t("自动保存")]));
+    } catch (error) {
+      toast.error(errorText(error), t("恢复排序快照失败"));
+    } finally {
+      snapshotSaving = false;
+    }
+  }
+
+  async function deleteSnapshot(snapshot: OrderSnapshot) {
+    if (snapshotSaving) return;
+    snapshotSaving = true;
+    try {
+      snapshotList = await api.deleteOrderSnapshot(detail.summary.id, snapshot.id);
+      toast.success(t("已删除排序快照"));
+    } catch (error) {
+      toast.error(errorText(error), t("删除排序快照失败"));
+    } finally {
+      snapshotSaving = false;
+    }
+  }
+
+  async function promoteConflictProvider(modId: string) {
+    const from = detail.mods.findIndex((mod) => mod.id === modId);
+    if (from <= 0) return;
+    const ids = detail.mods.map((mod) => mod.id);
+    const [moved] = ids.splice(from, 1);
+    ids.unshift(moved);
+    try {
+      const updated = await api.reorderMods(detail.summary.id, ids);
+      onUpdate(updated);
+      toast.success(t("已把这个 Mod 提到最高优先级"));
+    } catch (error) {
+      toast.error(errorText(error), t("无法调整顺序"));
+    }
   }
 
   async function importMods() {
@@ -596,6 +773,10 @@
           {t("插件顺序")}
           {#if pluginReport}<span class="conflict-tab-count">{pluginReport.total}</span>{/if}
         </button>
+        <button class={`conflict-tab${conflictTab === "snapshots" ? " active" : ""}`} onclick={() => (conflictTab = "snapshots")}>
+          {t("排序快照")}
+          {#if snapshotList.length > 0}<span class="conflict-tab-count">{snapshotList.length}</span>{/if}
+        </button>
       </div>
 
       {#if conflictTab === "files"}
@@ -651,6 +832,15 @@
                         <span class="conflict-provider-name" title={provider.modName}>{provider.modName}</span>
                         <span class="conflict-provider-size">{formatBytes(provider.sizeBytes)}</span>
                         <span class="conflict-role">{position === 0 ? t("生效") : t("被覆盖")}</span>
+                        {#if position > 0}
+                          <button
+                            class="conflict-promote"
+                            title={t("把这个 Mod 提到列表最顶（最高优先级）")}
+                            onclick={() => void promoteConflictProvider(provider.modId)}
+                          >
+                            {t("提到最高")}
+                          </button>
+                        {/if}
                       </div>
                     {/each}
                   </div>
@@ -669,7 +859,7 @@
         {:else}
           <p class="conflict-empty">{t("暂无冲突数据")}</p>
         {/if}
-      {:else}
+      {:else if conflictTab === "plugins"}
         {#if pluginLoading && !pluginReport}
           <div class="conflict-status">
             <span class="spinner" style="width:14px;height:14px;"></span>
@@ -686,10 +876,23 @@
             {#if pluginReport.duplicatedCount > 0}
               <span class="tag gold">{t("{0} 个同名插件重复提供", [pluginReport.duplicatedCount])}</span>
             {/if}
+            {#if pluginReport.manual}
+              <span class="tag gold">{t("手动排序")}</span>
+            {/if}
           </div>
           <p class="conflict-note">
-            {t("加载顺序由启动器自动计算：官方 master → 本体插件 → 其余按 Mod 优先级和 master 依赖排序。同名插件只加载最高优先级的那一份。")}
+            {t("拖动可调整插件加载顺序，松手即保存为手动排序。官方 master 始终在最前，master 依赖优先保证。同名插件只加载最高优先级的那一份。")}
           </p>
+          <div class="plugin-actions">
+            <span class="muted">
+              {pluginCanDrag ? t("拖动排序，松手即保存") : t("清空搜索并取消「只看同名重复」后可拖动排序")}
+            </span>
+            {#if pluginReport.manual}
+              <button class="btn btn-sm" onclick={() => void autoSortPlugins()} disabled={pluginSaving}>
+                {t("恢复自动排序")}
+              </button>
+            {/if}
+          </div>
           <input
             class="conflict-search"
             type="search"
@@ -706,7 +909,18 @@
           {:else}
             <div class="conflict-list">
               {#each pluginVisible as entry (entry.index)}
-                <div class={`plugin-row${entry.duplicate ? " duplicate" : ""}`}>
+                <div
+                  class={`plugin-row${entry.duplicate ? " duplicate" : ""}${pluginDragIndex === entry.index - 1 ? " dragging" : ""}${pluginDropIndex === entry.index - 1 && pluginDragIndex !== null && pluginDragIndex !== entry.index - 1 ? " drop-target" : ""}`}
+                  role="listitem"
+                  draggable={pluginCanDrag}
+                  ondragstart={(event) => beginPluginDrag(event, entry.index - 1)}
+                  ondragover={(event) => pluginDragOver(event, entry.index - 1)}
+                  ondrop={(event) => dropOnPlugin(event, entry.index - 1)}
+                  ondragend={endPluginDrag}
+                >
+                  <span class="plugin-grip" title={t("拖动调整插件顺序")} aria-hidden="true">
+                    <Icon name="grip" size={12} />
+                  </span>
                   <span class="plugin-index">{entry.index}</span>
                   <div class="plugin-main">
                     <div class="plugin-name-line">
@@ -725,6 +939,16 @@
                       </div>
                     {/if}
                   </div>
+                  {#if !isOfficialPlugin(entry.name)}
+                    <button
+                      class="plugin-hide"
+                      title={t("单独禁用这个插件")}
+                      onclick={() => void togglePlugin(entry, false)}
+                      disabled={pluginSaving}
+                    >
+                      {t("禁用")}
+                    </button>
+                  {/if}
                 </div>
               {/each}
             </div>
@@ -734,8 +958,92 @@
               </button>
             {/if}
           {/if}
+          {#if pluginReport.disabled.length > 0}
+            <div class="plugin-disabled-head">{t("已禁用的插件（{0}）", [pluginReport.disabled.length])}</div>
+            <div class="plugin-disabled-list">
+              {#each pluginReport.disabled as entry (entry.name)}
+                <div class="plugin-row disabled-plugin">
+                  <div class="plugin-main">
+                    <div class="plugin-name-line">
+                      <span class="plugin-name">{entry.name}</span>
+                      <span class="tag">{entry.isLight ? "ESL" : entry.name.toLowerCase().endsWith(".esm") ? "ESM" : "ESP"}</span>
+                    </div>
+                    <div class="plugin-meta">
+                      <span>{entry.sourceModName ?? t("游戏本体")}</span>
+                    </div>
+                  </div>
+                  <button class="btn btn-sm" onclick={() => void togglePlugin(entry, true)} disabled={pluginSaving}>
+                    {t("启用")}
+                  </button>
+                </div>
+              {/each}
+            </div>
+          {/if}
         {:else}
           <p class="conflict-empty">{t("暂无插件数据")}</p>
+        {/if}
+      {:else if conflictTab === "snapshots"}
+        {#if snapshotLoading && snapshotList.length === 0}
+          <div class="conflict-status">
+            <span class="spinner" style="width:14px;height:14px;"></span>
+            {t("正在读取排序快照…")}
+          </div>
+        {:else if snapshotError && snapshotList.length === 0}
+          <div class="conflict-status conflict-error">
+            <span>{t("无法读取排序快照：{0}", [snapshotError])}</span>
+            <button class="btn btn-sm" onclick={() => void refreshSnapshots(true)}>{t("重试")}</button>
+          </div>
+        {:else}
+          <div class="snapshot-create">
+            <input
+              class="conflict-search"
+              type="text"
+              bind:value={snapshotLabel}
+              placeholder={t("给快照起个名字（可选）…")}
+              aria-label={t("排序快照名称")}
+            />
+            <button class="btn btn-sm btn-primary" onclick={() => void createSnapshot()} disabled={snapshotSaving}>
+              {t("保存当前排序")}
+            </button>
+          </div>
+          <p class="conflict-note">
+            {t("每次排序或启用状态变化后会自动留一份快照（保留最近 30 份）；也可手动命名保存。恢复快照会还原 Mod 顺序、启用状态和插件顺序。")}
+          </p>
+          {#if snapshotList.length === 0}
+            <p class="conflict-empty">{t("还没有排序快照")}</p>
+          {:else}
+            <div class="conflict-list">
+              {#each snapshotList as snapshot (snapshot.id)}
+                <div class="snapshot-row">
+                  <div class="snapshot-main">
+                    <div class="snapshot-title-line">
+                      <span class="snapshot-title">{snapshot.kind === "manual" ? snapshot.label : t("自动保存")}</span>
+                      <span class={`tag${snapshot.kind === "manual" ? " gold" : ""}`}>
+                        {snapshot.kind === "manual" ? t("手动") : t("自动")}
+                      </span>
+                    </div>
+                    <div class="snapshot-meta">
+                      {formatDateTime(snapshot.createdAt)} · {t("{0} 个 Mod · {1} 个插件", [snapshot.mods.filter((mod) => mod.enabled).length, snapshot.pluginOrder.length])}
+                    </div>
+                  </div>
+                  <div class="snapshot-actions">
+                    <button class="btn btn-sm" onclick={() => void restoreSnapshot(snapshot)} disabled={snapshotSaving}>
+                      {t("恢复")}
+                    </button>
+                    <button
+                      class="btn-icon danger"
+                      title={t("删除")}
+                      aria-label={t("删除")}
+                      onclick={() => void deleteSnapshot(snapshot)}
+                      disabled={snapshotSaving}
+                    >
+                      <Icon name="trash" size={14} />
+                    </button>
+                  </div>
+                </div>
+              {/each}
+            </div>
+          {/if}
         {/if}
       {/if}
     </aside>
@@ -1405,6 +1713,131 @@
     font-size: 10px;
     line-height: 1.45;
     overflow-wrap: anywhere;
+  }
+
+  .plugin-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 10.5px;
+  }
+
+  .plugin-grip {
+    display: inline-flex;
+    width: 12px;
+    flex: 0 0 auto;
+    align-items: center;
+    color: var(--muted-2);
+    cursor: grab;
+    opacity: 0.55;
+  }
+
+  .plugin-row:hover .plugin-grip {
+    opacity: 1;
+  }
+
+  .plugin-row.dragging {
+    opacity: 0.4;
+  }
+
+  .plugin-row.drop-target {
+    border-color: rgba(var(--accent-rgb), 0.5);
+    background: rgba(var(--accent-rgb), 0.07);
+  }
+
+  .plugin-hide {
+    flex: 0 0 auto;
+    align-self: center;
+    padding: 3px 5px;
+    border-radius: 6px;
+    color: var(--muted-2);
+    font-size: 10px;
+  }
+
+  .plugin-hide:hover {
+    color: #ffb4b4;
+    background: var(--danger-soft);
+  }
+
+  .plugin-disabled-head {
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 600;
+  }
+
+  .plugin-disabled-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  .disabled-plugin {
+    opacity: 0.68;
+  }
+
+  .conflict-promote {
+    flex: 0 0 auto;
+    color: var(--accent-strong);
+    font-size: 9.5px;
+    text-decoration: underline;
+  }
+
+  .conflict-promote:hover {
+    color: var(--text);
+  }
+
+  .snapshot-create {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .snapshot-create .conflict-search {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .snapshot-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 9px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.022);
+  }
+
+  .snapshot-main {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .snapshot-title-line {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .snapshot-title {
+    font-size: 11.5px;
+    font-weight: 550;
+    overflow-wrap: anywhere;
+  }
+
+  .snapshot-meta {
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 10px;
+  }
+
+  .snapshot-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 0 0 auto;
   }
 
   @media (max-width: 1050px) {

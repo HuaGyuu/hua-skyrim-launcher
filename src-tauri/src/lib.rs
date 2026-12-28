@@ -14,6 +14,7 @@ mod plugins;
 mod report;
 mod runtime;
 mod saves;
+mod snapshots;
 mod store;
 mod update;
 mod util;
@@ -70,6 +71,13 @@ pub fn run() {
             commands::set_mod_enabled,
             commands::get_mod_conflicts,
             commands::get_plugin_order,
+            commands::reorder_plugins,
+            commands::set_plugin_enabled,
+            commands::auto_sort_plugins,
+            commands::list_order_snapshots,
+            commands::create_order_snapshot,
+            commands::restore_order_snapshot,
+            commands::delete_order_snapshot,
             commands::move_mod,
             commands::reorder_mods,
             commands::remove_mod,

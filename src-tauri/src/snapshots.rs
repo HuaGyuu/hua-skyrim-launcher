@@ -1,0 +1,224 @@
+use std::path::PathBuf;
+
+use crate::error::{AppError, AppResult};
+use crate::model::{InstanceDetail, OrderSnapshot, SnapshotMod};
+use crate::store::Store;
+use crate::util::{new_id, now_ms, read_json, write_json};
+
+const FILE_NAME: &str = "order-snapshots.json";
+const MAX_AUTO_SNAPSHOTS: usize = 30;
+
+fn snapshots_path(store: &Store, id: &str) -> AppResult<PathBuf> {
+    Ok(store.instance_dir(id)?.join(FILE_NAME))
+}
+
+pub fn list(store: &Store, id: &str) -> AppResult<Vec<OrderSnapshot>> {
+    let path = snapshots_path(store, id)?;
+    if !path.is_file() {
+        return Ok(Vec::new());
+    }
+    Ok(read_json(&path).unwrap_or_default())
+}
+
+fn current_snapshot(store: &Store, id: &str) -> AppResult<OrderSnapshot> {
+    let meta = store.load_meta(id)?;
+    let detail = store.instance_detail(id)?;
+    Ok(OrderSnapshot {
+        id: new_id("s"),
+        label: String::new(),
+        created_at: now_ms(),
+        kind: String::new(),
+        mods: meta
+            .mods
+            .iter()
+            .map(|entry| SnapshotMod {
+                id: entry.id.clone(),
+                enabled: entry.enabled,
+            })
+            .collect(),
+        plugin_order: detail.active_plugins,
+        disabled_plugins: meta.disabled_plugins.clone(),
+    })
+}
+
+fn same_state(a: &OrderSnapshot, b: &OrderSnapshot) -> bool {
+    a.mods == b.mods && a.plugin_order == b.plugin_order && a.disabled_plugins == b.disabled_plugins
+}
+
+/// Stores the current ordering state after a change. Consecutive identical
+/// states are skipped and only the newest `MAX_AUTO_SNAPSHOTS` automatic
+/// snapshots are kept (manual snapshots are never pruned).
+pub fn record_auto(store: &Store, id: &str) -> AppResult<Option<OrderSnapshot>> {
+    let mut list = list(store, id)?;
+    let mut snapshot = current_snapshot(store, id)?;
+    if let Some(last) = list.first() {
+        if same_state(last, &snapshot) {
+            return Ok(None);
+        }
+    }
+    snapshot.kind = "auto".to_string();
+    list.insert(0, snapshot.clone());
+    while list
+        .iter()
+        .filter(|entry| entry.kind == "auto")
+        .count()
+        > MAX_AUTO_SNAPSHOTS
+    {
+        let Some(position) = list.iter().rposition(|entry| entry.kind == "auto") else {
+            break;
+        };
+        list.remove(position);
+    }
+    write_json(&snapshots_path(store, id)?, &list)?;
+    Ok(Some(snapshot))
+}
+
+pub fn create_manual(store: &Store, id: &str, label: &str) -> AppResult<OrderSnapshot> {
+    let mut list = list(store, id)?;
+    let trimmed = label.trim();
+    let label = if trimmed.is_empty() {
+        let number = list
+            .iter()
+            .filter(|entry| entry.kind == "manual")
+            .count()
+            + 1;
+        crate::tr!("手动快照 {}", number)
+    } else {
+        trimmed.chars().take(80).collect::<String>()
+    };
+    let mut snapshot = current_snapshot(store, id)?;
+    snapshot.kind = "manual".to_string();
+    snapshot.label = label;
+    list.insert(0, snapshot.clone());
+    write_json(&snapshots_path(store, id)?, &list)?;
+    Ok(snapshot)
+}
+
+pub fn restore(store: &Store, id: &str, snapshot_id: &str) -> AppResult<InstanceDetail> {
+    let list = list(store, id)?;
+    let snapshot = list
+        .into_iter()
+        .find(|entry| entry.id == snapshot_id)
+        .ok_or_else(|| AppError::msg(crate::tr!("找不到这份排序快照")))?;
+
+    let mut meta = store.load_meta(id)?;
+    let mut remaining = meta.mods.clone();
+    let mut next = Vec::with_capacity(meta.mods.len());
+    for saved in &snapshot.mods {
+        if let Some(position) = remaining.iter().position(|entry| entry.id == saved.id) {
+            let mut entry = remaining.remove(position);
+            entry.enabled = saved.enabled;
+            next.push(entry);
+        }
+    }
+    // Mods added after the snapshot stay at the end (lowest priority).
+    next.extend(remaining);
+    meta.mods = next;
+    meta.plugin_order = snapshot.plugin_order.clone();
+    meta.disabled_plugins = snapshot.disabled_plugins.clone();
+    store.save_meta(&meta)?;
+    let _ = record_auto(store, id);
+    store.instance_detail(id)
+}
+
+pub fn delete(store: &Store, id: &str, snapshot_id: &str) -> AppResult<Vec<OrderSnapshot>> {
+    let mut list = list(store, id)?;
+    let Some(position) = list.iter().position(|entry| entry.id == snapshot_id) else {
+        return Err(AppError::msg(crate::tr!("找不到这份排序快照")));
+    };
+    list.remove(position);
+    write_json(&snapshots_path(store, id)?, &list)?;
+    Ok(list)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{InstanceMeta, ModEntry, SaveBackupSettings};
+
+    fn mod_entry(id: &str, name: &str, enabled: bool, plugins: Vec<&str>) -> ModEntry {
+        ModEntry {
+            id: id.to_string(),
+            name: name.to_string(),
+            enabled,
+            plugins: plugins.iter().map(|name| name.to_string()).collect(),
+            file_count: 0,
+            size_bytes: 0,
+            root_file_count: 0,
+            source_archive: String::new(),
+            installed_at: 0,
+            plugin_headers: vec![],
+        }
+    }
+
+    fn setup() -> (tempfile::TempDir, Store, String) {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path().join("data"));
+        store.ensure_root().unwrap();
+        let id = "i_snapshots".to_string();
+        std::fs::create_dir_all(store.instance_dir(&id).unwrap().join("mods")).unwrap();
+        let meta = InstanceMeta {
+            id: id.clone(),
+            name: "快照测试".to_string(),
+            accent: "frost".to_string(),
+            created_at: 0,
+            last_played_at: None,
+            steam_saves: false,
+            save_mode: "new".to_string(),
+            mods: vec![
+                mod_entry("m_a", "甲", true, vec!["a.esp"]),
+                mod_entry("m_b", "乙", true, vec!["b.esp"]),
+            ],
+            plugin_order: vec![],
+            disabled_plugins: vec![],
+            play_time_ms: 0,
+            save_backup: SaveBackupSettings::default(),
+        };
+        store.save_meta(&meta).unwrap();
+        (temp, store, id)
+    }
+
+    #[test]
+    fn auto_snapshots_dedupe_and_keep_the_newest_auto_entries() {
+        let (_temp, store, id) = setup();
+        assert!(record_auto(&store, &id).unwrap().is_some());
+        assert!(record_auto(&store, &id).unwrap().is_none());
+        let mut meta = store.load_meta(&id).unwrap();
+        meta.mods[0].enabled = false;
+        store.save_meta(&meta).unwrap();
+        assert!(record_auto(&store, &id).unwrap().is_some());
+        let snapshots = list(&store, &id).unwrap();
+        assert_eq!(snapshots.len(), 2);
+        assert_eq!(snapshots[0].kind, "auto");
+        assert_eq!(snapshots[0].mods[0].enabled, false);
+        assert_eq!(snapshots[1].mods[0].enabled, true);
+    }
+
+    #[test]
+    fn manual_snapshot_restores_mod_state_plugin_order_and_disabled_plugins() {
+        let (_temp, store, id) = setup();
+        let mut meta = store.load_meta(&id).unwrap();
+        meta.disabled_plugins = vec!["b.esp".to_string()];
+        meta.plugin_order = vec!["a.esp".to_string()];
+        store.save_meta(&meta).unwrap();
+        let saved = create_manual(&store, &id, "好用的排序").unwrap();
+        assert_eq!(saved.kind, "manual");
+        assert_eq!(saved.label, "好用的排序");
+        assert_eq!(saved.plugin_order, vec!["a.esp".to_string()]);
+
+        let mut changed = store.load_meta(&id).unwrap();
+        changed.mods.reverse();
+        changed.plugin_order = vec![];
+        changed.disabled_plugins = vec![];
+        store.save_meta(&changed).unwrap();
+        let detail = restore(&store, &id, &saved.id).unwrap();
+        assert_eq!(detail.mods[0].id, "m_b"); // display order is reversed again
+        let meta = store.load_meta(&id).unwrap();
+        assert_eq!(meta.plugin_order, vec!["a.esp".to_string()]);
+        assert_eq!(meta.disabled_plugins, vec!["b.esp".to_string()]);
+
+        let left = delete(&store, &id, &saved.id).unwrap();
+        assert!(left.iter().all(|entry| entry.id != saved.id));
+        assert!(delete(&store, &id, &saved.id).is_err());
+    }
+}

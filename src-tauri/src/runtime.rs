@@ -812,6 +812,8 @@ mod tests {
             steam_saves: false,
             save_mode: "new".to_string(),
             mods: Vec::new(),
+            plugin_order: Vec::new(),
+            disabled_plugins: Vec::new(),
             play_time_ms: 1000,
             save_backup: Default::default(),
         };

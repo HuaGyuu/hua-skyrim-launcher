@@ -146,7 +146,32 @@ pub struct PluginOrderEntry {
 pub struct PluginOrderReport {
     pub total: usize,
     pub duplicated_count: usize,
+    /// True when the user saved a manual plugin order (`plugin_order` is set).
+    pub manual: bool,
     pub entries: Vec<PluginOrderEntry>,
+    /// Individually disabled plugins (not part of `entries`).
+    pub disabled: Vec<PluginOrderEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotMod {
+    pub id: String,
+    pub enabled: bool,
+}
+
+/// One point-in-time copy of the Mod order / enabled state / plugin order.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderSnapshot {
+    pub id: String,
+    pub label: String,
+    pub created_at: i64,
+    /// `auto` for snapshots recorded after a change, `manual` for named saves.
+    pub kind: String,
+    pub mods: Vec<SnapshotMod>,
+    pub plugin_order: Vec<String>,
+    pub disabled_plugins: Vec<String>,
 }
 
 fn default_true() -> bool {
@@ -221,6 +246,13 @@ pub struct InstanceMeta {
     pub save_mode: String,
     #[serde(default)]
     pub mods: Vec<ModEntry>,
+    /// Optional user-defined plugin load order (plugin names, top to bottom).
+    /// Empty means the deterministic automatic order is used.
+    #[serde(default)]
+    pub plugin_order: Vec<String>,
+    /// Plugin names the user switched off individually (case-insensitive).
+    #[serde(default)]
+    pub disabled_plugins: Vec<String>,
     /// Total time (milliseconds) the game ran while launched from this instance.
     #[serde(default)]
     pub play_time_ms: u64,

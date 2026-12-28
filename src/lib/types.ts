@@ -98,7 +98,24 @@ export type PluginOrderEntry = {
 export type PluginOrderReport = {
   total: number;
   duplicatedCount: number;
+  manual: boolean;
   entries: PluginOrderEntry[];
+  disabled: PluginOrderEntry[];
+};
+
+export type SnapshotMod = {
+  id: string;
+  enabled: boolean;
+};
+
+export type OrderSnapshot = {
+  id: string;
+  label: string;
+  createdAt: number;
+  kind: "auto" | "manual";
+  mods: SnapshotMod[];
+  pluginOrder: string[];
+  disabledPlugins: string[];
 };
 
 export type SaveEntry = {
