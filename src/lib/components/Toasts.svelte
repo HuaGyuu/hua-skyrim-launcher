@@ -2,6 +2,7 @@
   import { fade, fly } from "svelte/transition";
   import Icon from "./Icon.svelte";
   import { toast } from "../toast.svelte";
+  import { t } from "../i18n.svelte";
 
   const iconFor = (kind: string) =>
     kind === "success" ? "check" : kind === "error" ? "alert" : "info";
@@ -21,7 +22,11 @@
         {#if item.title}<strong>{item.title}</strong>{/if}
         <span>{item.message}</span>
       </div>
-      <button class="toast-close" onclick={() => toast.dismiss(item.id)} aria-label="关闭提示">
+      <button
+        class="toast-close"
+        onclick={() => toast.dismiss(item.id)}
+        aria-label={t("关闭提示", "Dismiss notification")}
+      >
         <Icon name="x" size={14} />
       </button>
     </div>

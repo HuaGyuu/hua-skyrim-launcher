@@ -12,8 +12,8 @@ use crate::model::{
 };
 use crate::plugins::compute_load_order;
 use crate::saves::{
-    backup_saves, count_saves, import_saves_between, import_steam_cloud_saves, list_backups,
-    list_saves,
+    backup_saves, count_saves, delete_save, import_saves_between, import_steam_cloud_saves,
+    list_backups, list_saves, validate_save_for_delete,
 };
 use crate::util::{
     copy_dir_all, new_id, now_ms, read_json, sanitize_accent, sanitize_name, validate_instance_id,
@@ -39,8 +39,12 @@ impl Store {
     }
 
     pub fn ensure_root(&self) -> AppResult<()> {
-        fs::create_dir_all(self.instances_dir())
-            .with_context(|| format!("无法创建数据目录 {}", self.root.display()))
+        fs::create_dir_all(self.instances_dir()).with_context(|| {
+            crate::i18n::tr(
+                format!("无法创建数据目录 {}", self.root.display()),
+                format!("Failed to create the data directory {}", self.root.display()),
+            )
+        })
     }
 
     fn config_path(&self) -> PathBuf {
@@ -72,11 +76,17 @@ impl Store {
         let dir = self.instance_dir(id)?;
         let meta_path = dir.join("instance.json");
         if !meta_path.is_file() {
-            return Err(AppError::msg("实例不存在，或已被删除"));
+            return Err(AppError::msg(crate::i18n::tr(
+                "实例不存在，或已被删除",
+                "The instance does not exist or was deleted",
+            )));
         }
         let meta: InstanceMeta = read_json(&meta_path)?;
         if meta.id != id {
-            return Err(AppError::msg("实例数据与目录不匹配，已停止操作"));
+            return Err(AppError::msg(crate::i18n::tr(
+                "实例数据与目录不匹配，已停止操作",
+                "The instance data does not match its directory; the operation was aborted",
+            )));
         }
         Ok(meta)
     }
@@ -98,7 +108,12 @@ impl Store {
             "backups/saves",
         ] {
             fs::create_dir_all(dir.join(sub))
-                .with_context(|| format!("无法创建实例目录 {}", dir.join(sub).display()))?;
+                .with_context(|| {
+                    crate::i18n::tr(
+                        format!("无法创建实例目录 {}", dir.join(sub).display()),
+                        format!("Failed to create the instance directory {}", dir.join(sub).display()),
+                    )
+                })?;
         }
         Ok(())
     }
@@ -113,9 +128,12 @@ impl Store {
         let info = validate_base(input);
         if !info.valid {
             let message = if info.errors.is_empty() {
-                "这不是有效的《天际特别版》游戏目录".to_string()
+                crate::i18n::tr(
+                    "这不是有效的《天际特别版》游戏目录",
+                    "This is not a valid Skyrim Special Edition directory",
+                )
             } else {
-                info.errors.join("；")
+                info.errors.join(crate::i18n::tr("；", "; ").as_str())
             };
             return Err(AppError::msg(message));
         }
@@ -261,11 +279,19 @@ impl Store {
         let base = self
             .base_info()
             .filter(|b| b.valid)
-            .ok_or_else(|| AppError::msg("请先登记有效的游戏本体，再创建实例"))?;
+            .ok_or_else(|| {
+                AppError::msg(crate::i18n::tr(
+                    "请先登记有效的游戏本体，再创建实例",
+                    "Register a valid shared game base before creating an instance",
+                ))
+            })?;
         let id = new_id("i");
         let dir = self.instance_dir(&id)?;
         if dir.exists() {
-            return Err(AppError::msg("生成的实例标识发生冲突，请重试"));
+            return Err(AppError::msg(crate::i18n::tr(
+                "生成的实例标识发生冲突，请重试",
+                "Generated instance id collided; please try again",
+            )));
         }
         self.create_instance_dirs(&dir)?;
         if steam_saves {
@@ -303,10 +329,10 @@ impl Store {
                 copy_dir_all(&from, &target_dir.join(sub))?;
             }
         }
-        let suffix = " 副本";
+        let suffix = crate::i18n::tr(" 副本", " copy");
         let max_base_chars = 48usize.saturating_sub(suffix.chars().count());
         let mut base_name: String = source.name.chars().take(max_base_chars).collect();
-        base_name.push_str(suffix);
+        base_name.push_str(&suffix);
         let meta = InstanceMeta {
             id: new_id.clone(),
             name: base_name,
@@ -324,9 +350,17 @@ impl Store {
     pub fn delete_instance(&self, id: &str) -> AppResult<()> {
         let dir = self.instance_dir(id)?;
         if !dir.is_dir() {
-            return Err(AppError::msg("实例不存在，或已被删除"));
+            return Err(AppError::msg(crate::i18n::tr(
+                "实例不存在，或已被删除",
+                "The instance does not exist or was deleted",
+            )));
         }
-        fs::remove_dir_all(&dir).with_context(|| format!("无法删除实例目录 {}", dir.display()))
+        fs::remove_dir_all(&dir).with_context(|| {
+            crate::i18n::tr(
+                format!("无法删除实例目录 {}", dir.display()),
+                format!("Failed to delete the instance directory {}", dir.display()),
+            )
+        })
     }
 
     pub fn update_instance(
@@ -388,7 +422,12 @@ impl Store {
             .mods
             .iter_mut()
             .find(|m| m.id == mod_id)
-            .ok_or_else(|| AppError::msg("找不到这个 Mod"))?;
+            .ok_or_else(|| {
+                AppError::msg(crate::i18n::tr(
+                    "找不到这个 Mod",
+                    "This mod could not be found",
+                ))
+            })?;
         entry.enabled = enabled;
         self.save_meta(&meta)?;
         self.instance_detail(id)
@@ -397,11 +436,17 @@ impl Store {
     pub fn move_mod(&self, id: &str, mod_id: &str, direction: i32) -> AppResult<InstanceDetail> {
         validate_mod_id(mod_id)?;
         if direction != 1 && direction != -1 {
-            return Err(AppError::msg("无效的排序方向"));
+            return Err(AppError::msg(crate::i18n::tr(
+                "无效的排序方向",
+                "Invalid sort direction",
+            )));
         }
         let mut meta = self.load_meta(id)?;
         let Some(index) = meta.mods.iter().position(|m| m.id == mod_id) else {
-            return Err(AppError::msg("找不到这个 Mod"));
+            return Err(AppError::msg(crate::i18n::tr(
+                "找不到这个 Mod",
+                "This mod could not be found",
+            )));
         };
         let target = index as i64 + direction as i64;
         if target >= 0 && (target as usize) < meta.mods.len() {
@@ -415,13 +460,20 @@ impl Store {
         validate_mod_id(mod_id)?;
         let mut meta = self.load_meta(id)?;
         let Some(index) = meta.mods.iter().position(|m| m.id == mod_id) else {
-            return Err(AppError::msg("找不到这个 Mod"));
+            return Err(AppError::msg(crate::i18n::tr(
+                "找不到这个 Mod",
+                "This mod could not be found",
+            )));
         };
         let dir = self.instance_dir(id)?;
         let mod_dir = dir.join("mods").join(mod_id);
         if mod_dir.exists() {
-            fs::remove_dir_all(&mod_dir)
-                .with_context(|| format!("无法删除 Mod 目录 {}", mod_dir.display()))?;
+            fs::remove_dir_all(&mod_dir).with_context(|| {
+                crate::i18n::tr(
+                    format!("无法删除 Mod 目录 {}", mod_dir.display()),
+                    format!("Failed to delete the mod directory {}", mod_dir.display()),
+                )
+            })?;
         }
         meta.mods.remove(index);
         self.save_meta(&meta)?;
@@ -433,8 +485,28 @@ impl Store {
         let dir = self.instance_dir(id)?;
         let backup = backup_saves(&dir, "manual")?;
         if backup.is_none() {
-            return Err(AppError::msg("当前实例还没有可备份的存档"));
+            return Err(AppError::msg(crate::i18n::tr(
+                "当前实例还没有可备份的存档",
+                "This instance has no saves to back up yet",
+            )));
         }
+        self.instance_detail(id)
+    }
+
+    /// Deletes one save (and its `.skse` co-save) after creating an automatic
+    /// backup. Refuses while the instance's game is running.
+    pub fn delete_save(&self, id: &str, file_name: &str) -> AppResult<InstanceDetail> {
+        let _ = self.load_meta(id)?;
+        if crate::runtime::is_instance_running(id) {
+            return Err(AppError::msg(crate::i18n::tr(
+                "游戏正在运行中，无法删除存档。请先停止游戏或退出后再试。",
+                "The game is running. Stop or exit the game before deleting saves.",
+            )));
+        }
+        let dir = self.instance_dir(id)?;
+        validate_save_for_delete(&dir, file_name)?;
+        let _ = backup_saves(&dir, "auto")?;
+        delete_save(&dir, file_name)?;
         self.instance_detail(id)
     }
 
@@ -442,7 +514,10 @@ impl Store {
     /// saves in the target are kept, and the target is backed up first.
     pub fn import_saves(&self, id: &str, source_id: &str) -> AppResult<SaveImportResult> {
         if id == source_id {
-            return Err(AppError::msg("不能从当前实例自身导入存档"));
+            return Err(AppError::msg(crate::i18n::tr(
+                "不能从当前实例自身导入存档",
+                "Saves cannot be imported from the current instance itself",
+            )));
         }
         let _ = self.load_meta(id)?;
         let source_meta = self.load_meta(source_id)?;
@@ -451,9 +526,9 @@ impl Store {
         let _ = backup_saves(&target_dir, "auto")?;
         let (imported, skipped) = import_saves_between(&source_dir, &target_dir)?;
         if imported == 0 && skipped == 0 {
-            return Err(AppError::msg(format!(
-                "「{}」还没有存档可以导入",
-                source_meta.name
+            return Err(AppError::msg(crate::i18n::tr(
+                format!("「{}」还没有存档可以导入", source_meta.name),
+                format!("\"{}\" has no saves to import", source_meta.name),
             )));
         }
         let detail = self.instance_detail(id)?;
@@ -683,6 +758,40 @@ mod tests {
         assert_eq!(backups[0].kind, "auto");
         assert!(Path::new(&backups[0].id).is_relative());
         assert!(store.import_saves(&target.summary.id, &target.summary.id).is_err());
+    }
+
+    #[test]
+    fn deletes_save_after_creating_an_automatic_backup() {
+        let (_temp, store, base) = make_store();
+        store.register_base(&base).unwrap();
+        let detail = store.create_instance("删除存档", "frost", false).unwrap();
+        let id = detail.summary.id.clone();
+        let saves = PathBuf::from(&detail.paths.saves);
+        fs::write(saves.join("Save1.ess"), b"one").unwrap();
+        fs::write(saves.join("Save1.skse"), b"one-co").unwrap();
+        fs::write(saves.join("Save2.ess"), b"two").unwrap();
+
+        let updated = store.delete_save(&id, "Save1.ess").unwrap();
+        assert_eq!(updated.summary.save_count, 1);
+        assert_eq!(updated.saves.len(), 1);
+        assert_eq!(updated.saves[0].file_name, "Save2.ess");
+        assert!(!saves.join("Save1.ess").exists());
+        assert!(!saves.join("Save1.skse").exists());
+        assert!(saves.join("Save2.ess").is_file());
+        assert_eq!(updated.backups.len(), 1);
+        assert_eq!(updated.backups[0].kind, "auto");
+        assert_eq!(updated.backups[0].file_count, 3);
+        let backup_dir =
+            crate::saves::backups_dir(Path::new(&detail.paths.root)).join(&updated.backups[0].id);
+        assert!(backup_dir.join("Save1.ess").is_file());
+        assert!(backup_dir.join("Save1.skse").is_file());
+
+        // Invalid names never delete anything and never create extra backups.
+        assert!(store.delete_save(&id, "../Save2.ess").is_err());
+        assert!(store.delete_save(&id, "Save2.txt").is_err());
+        assert!(store.delete_save(&id, "Missing.ess").is_err());
+        assert!(saves.join("Save2.ess").is_file());
+        assert_eq!(store.instance_detail(&id).unwrap().backups.len(), 1);
     }
 
     #[test]

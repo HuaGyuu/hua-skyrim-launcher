@@ -2,6 +2,7 @@
   import type { ErrorCenterReport } from "../types";
   import { api, errorText } from "../api";
   import { formatBytes, formatDateTime } from "../format";
+  import { t } from "../i18n.svelte";
   import { toast } from "../toast.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -64,13 +65,19 @@
       await api.setPapyrusLogging(id, next);
       toast.success(
         next
-          ? "已开启 Papyrus 脚本日志，下次启动游戏后生效。"
-          : "已关闭 Papyrus 脚本日志。",
-        "Papyrus 日志"
+          ? t(
+              "已开启 Papyrus 脚本日志，下次启动游戏后生效。",
+              "Papyrus script logging is now enabled. It takes effect on the next launch."
+            )
+          : t("已关闭 Papyrus 脚本日志。", "Papyrus script logging is now disabled."),
+        t("Papyrus 日志", "Papyrus logging")
       );
       await load(id);
     } catch (caught) {
-      toast.error(errorText(caught), "修改 Papyrus 日志设置失败");
+      toast.error(
+        errorText(caught),
+        t("修改 Papyrus 日志设置失败", "Failed to change Papyrus logging settings")
+      );
     } finally {
       papyrusBusy = false;
     }
@@ -89,73 +96,84 @@
 
   function severityLabel(severity: string): string {
     const value = severity.toLowerCase();
-    if (value === "error") return "错误";
-    if (value === "fatal" || value === "critical") return "严重";
-    if (value === "warning" || value === "warn") return "警告";
-    if (value === "info") return "提示";
-    return severity || "信息";
+    if (value === "error") return t("错误", "Error");
+    if (value === "fatal" || value === "critical") return t("严重", "Critical");
+    if (value === "warning" || value === "warn") return t("警告", "Warning");
+    if (value === "info") return t("提示", "Info");
+    return severity || t("信息", "Info");
   }
 </script>
 
 <Modal
   {open}
-  title="错误中心"
-  subtitle={instanceName ? `${instanceName} · 兼容性预检与游戏日志` : "兼容性预检与游戏日志"}
+  title={t("错误中心", "Error Center")}
+  subtitle={instanceName
+    ? t(`${instanceName} · 兼容性预检与游戏日志`, `${instanceName} · Compatibility check and game logs`)
+    : t("兼容性预检与游戏日志", "Compatibility check and game logs")}
   width="860px"
   {onClose}
 >
   {#if loading && !report}
     <div class="ec-loading">
       <span class="spinner" style="width: 16px; height: 16px;"></span>
-      正在收集预检结果与日志…
+      {t("正在收集预检结果与日志…", "Collecting check results and logs…")}
     </div>
   {:else if error && !report}
     <div class="ec-error">
       <div class="notice-strip danger" style="margin-bottom: 10px;">
         <Icon name="alert" size={16} />
-        <span>无法读取错误中心：{error}</span>
+        <span>{t(`无法读取错误中心：${error}`, `Cannot load Error Center: ${error}`)}</span>
       </div>
       <button class="btn btn-primary btn-sm" onclick={() => load(instanceId)}>
-        <Icon name="refresh" size={14} />重试
+        <Icon name="refresh" size={14} />{t("重试", "Retry")}
       </button>
     </div>
   {:else if report}
     {#if error}
       <div class="notice-strip danger ec-banner">
         <Icon name="alert" size={16} />
-        <span class="ec-banner-text">刷新失败：{error}</span>
-        <button class="btn btn-sm" onclick={() => load(instanceId)}>重试</button>
+        <span class="ec-banner-text">{t(`刷新失败：${error}`, `Refresh failed: ${error}`)}</span>
+        <button class="btn btn-sm" onclick={() => load(instanceId)}>{t("重试", "Retry")}</button>
       </div>
     {/if}
     {#if loading}
       <div class="ec-refreshing">
         <span class="spinner" style="width: 13px; height: 13px;"></span>
-        正在刷新…
+        {t("正在刷新…", "Refreshing…")}
       </div>
     {/if}
 
     <section class="ec-section">
       <div class="ec-section-head">
-        <h3>兼容性预检</h3>
+        <h3>{t("兼容性预检", "Compatibility Check")}</h3>
         <div class="ec-tags">
           {#if report.preflight.errorCount > 0}
-            <span class="tag danger">{report.preflight.errorCount} 个错误</span>
+            <span class="tag danger">
+              {t(`${report.preflight.errorCount} 个错误`, `${report.preflight.errorCount} error(s)`)}
+            </span>
           {/if}
           {#if report.preflight.warningCount > 0}
-            <span class="tag gold">{report.preflight.warningCount} 个警告</span>
+            <span class="tag gold">
+              {t(`${report.preflight.warningCount} 个警告`, `${report.preflight.warningCount} warning(s)`)}
+            </span>
           {/if}
           {#if report.preflight.errorCount === 0 && report.preflight.warningCount === 0}
-            <span class="tag success">通过</span>
+            <span class="tag success">{t("通过", "Passed")}</span>
           {/if}
           {#if report.preflight.gameVersion}
-            <span class="tag">本体 {report.preflight.gameVersion}</span>
+            <span class="tag">{t(`本体 ${report.preflight.gameVersion}`, `Base ${report.preflight.gameVersion}`)}</span>
           {/if}
         </div>
       </div>
       {#if report.preflight.issues.length === 0}
         <div class="ec-ok">
           <Icon name="check" size={15} />
-          <span>未发现已知的 SKSE / RaceMenu / Address Library 版本兼容问题</span>
+          <span>
+            {t(
+              "未发现已知的 SKSE / RaceMenu / Address Library 版本兼容问题",
+              "No known compatibility issues were found with SKSE, RaceMenu or Address Library versions"
+            )}
+          </span>
         </div>
       {:else}
         <div class="ec-issues">
@@ -172,7 +190,7 @@
                 <p class="ec-detail">{issue.detail}</p>
               {/if}
               {#if issue.suggestion}
-                <p class="ec-suggestion"><span>建议：</span>{issue.suggestion}</p>
+                <p class="ec-suggestion"><span>{t("建议：", "Suggestion: ")}</span>{issue.suggestion}</p>
               {/if}
             </div>
           {/each}
@@ -182,11 +200,11 @@
 
     <section class="ec-section">
       <div class="ec-section-head">
-        <h3>错误摘要</h3>
-        <span class="tag">{report.findings.length} 条</span>
+        <h3>{t("错误摘要", "Error summary")}</h3>
+        <span class="tag">{t(`${report.findings.length} 条`, `${report.findings.length} item(s)`)}</span>
       </div>
       {#if report.findings.length === 0}
-        <p class="ec-hint">日志中没有发现错误行。</p>
+        <p class="ec-hint">{t("日志中没有发现错误行。", "No error lines were found in the logs.")}</p>
       {:else}
         <div class="ec-findings">
           {#each report.findings as finding}
@@ -198,7 +216,7 @@
               <div class="ec-finding-body">
                 <span class="ec-finding-message">{finding.message}</span>
                 {#if finding.line != null}
-                  <span class="ec-finding-line">第 {finding.line} 行</span>
+                  <span class="ec-finding-line">{t(`第 ${finding.line} 行`, `Line ${finding.line}`)}</span>
                 {/if}
               </div>
             </div>
@@ -209,7 +227,7 @@
 
     {#if report.notes.length > 0}
       <section class="ec-section">
-        <div class="ec-section-head"><h3>备注</h3></div>
+        <div class="ec-section-head"><h3>{t("备注", "Notes")}</h3></div>
         <ul class="ec-notes">
           {#each report.notes as note}
             <li><Icon name="info" size={13} /><span>{note}</span></li>
@@ -220,26 +238,34 @@
 
     <section class="ec-section">
       <div class="ec-section-head">
-        <h3>Papyrus 脚本日志</h3>
+        <h3>{t("Papyrus 脚本日志", "Papyrus script log")}</h3>
         <span class={`tag${report.papyrusEnabled ? " success" : ""}`}>
-          {report.papyrusEnabled ? "已启用" : "未启用"}
+          {report.papyrusEnabled ? t("已启用", "Enabled") : t("未启用", "Disabled")}
         </span>
       </div>
       <div class="ec-papyrus">
         <p class="ec-hint">
           {#if report.papyrusEnabled}
-            Papyrus 脚本日志已启用。下次运行游戏时，脚本错误会写入日志并可在下方查看。
+            {t(
+              "Papyrus 脚本日志已启用。下次运行游戏时，脚本错误会写入日志并可在下方查看。",
+              "Papyrus script logging is enabled. On the next run, script errors will be written to the log and can be viewed below."
+            )}
           {:else}
-            Papyrus 脚本日志未启用，开启后下次运行游戏可在此查看脚本报错。开启会修改当前实例 config/Skyrim.ini 的 [Papyrus] bEnableLogging。
+            {t(
+              "Papyrus 脚本日志未启用，开启后下次运行游戏可在此查看脚本报错。开启会修改当前实例 config/Skyrim.ini 的 [Papyrus] bEnableLogging。",
+              "Papyrus script logging is disabled. Enable it to read script errors here after the next run. Enabling it changes [Papyrus] bEnableLogging in this instance's config/Skyrim.ini."
+            )}
           {/if}
         </p>
         <button class="btn btn-sm" onclick={togglePapyrus} disabled={papyrusBusy || loading}>
           {#if papyrusBusy}
             <span class="spinner" style="width: 13px; height: 13px;"></span>
-            正在保存…
+            {t("正在保存…", "Saving…")}
           {:else}
             <Icon name={report.papyrusEnabled ? "x" : "check"} size={14} />
-            {report.papyrusEnabled ? "关闭 Papyrus 日志" : "开启 Papyrus 日志"}
+            {report.papyrusEnabled
+              ? t("关闭 Papyrus 日志", "Disable Papyrus logging")
+              : t("开启 Papyrus 日志", "Enable Papyrus logging")}
           {/if}
         </button>
       </div>
@@ -247,11 +273,16 @@
 
     <section class="ec-section">
       <div class="ec-section-head">
-        <h3>日志文件</h3>
-        <span class="tag">{report.logs.length} 个</span>
+        <h3>{t("日志文件", "Log files")}</h3>
+        <span class="tag">{t(`${report.logs.length} 个`, `${report.logs.length} file(s)`)}</span>
       </div>
       {#if report.logs.length === 0}
-        <p class="ec-hint">还没有可查看的日志。启动一次游戏后，SKSE / 游戏 / 崩溃日志会出现在这里。</p>
+        <p class="ec-hint">
+          {t(
+            "还没有可查看的日志。启动一次游戏后，SKSE / 游戏 / 崩溃日志会出现在这里。",
+            "No logs to show yet. After one launch, SKSE, game and crash logs will appear here."
+          )}
+        </p>
       {:else}
         <div class="ec-logs">
           {#each report.logs as log (log.key)}
@@ -269,7 +300,7 @@
                 </span>
               </button>
               {#if expanded === log.key}
-                <pre class="log-view ec-log-content">{log.content || "（日志为空）"}</pre>
+                <pre class="log-view ec-log-content">{log.content || t("（日志为空）", "(log is empty)")}</pre>
               {/if}
             </div>
           {/each}
@@ -279,7 +310,7 @@
   {:else}
     <div class="ec-loading">
       <span class="spinner" style="width: 16px; height: 16px;"></span>
-      正在准备错误中心…
+      {t("正在准备错误中心…", "Preparing Error Center…")}
     </div>
   {/if}
 
@@ -287,12 +318,12 @@
     <button class="btn" onclick={() => load(instanceId)} disabled={loading || !instanceId}>
       {#if loading}
         <span class="spinner" style="width: 14px; height: 14px;"></span>
-        刷新中…
+        {t("刷新中…", "Refreshing…")}
       {:else}
-        <Icon name="refresh" size={14} />刷新
+        <Icon name="refresh" size={14} />{t("刷新", "Refresh")}
       {/if}
     </button>
-    <button class="btn btn-primary" onclick={onClose}>关闭</button>
+    <button class="btn btn-primary" onclick={onClose}>{t("关闭", "Close")}</button>
   {/snippet}
 </Modal>
 

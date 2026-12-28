@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::error::{AppError, AppResult, ResultExt};
+use crate::i18n::tr;
 use crate::model::{DataDirChangeResult, DataDirInfo};
 use crate::store::Store;
 use crate::util::{copy_dir_all, dir_size, write_text};
@@ -31,8 +32,12 @@ pub fn read_pointer() -> Option<PathBuf> {
 }
 
 fn write_pointer(path: &Path) -> AppResult<()> {
-    let pointer = pointer_path()
-        .ok_or_else(|| AppError::msg("无法定位配置目录，不能保存数据目录设置"))?;
+    let pointer = pointer_path().ok_or_else(|| {
+        AppError::msg(tr(
+            "无法定位配置目录，不能保存数据目录设置",
+            "Failed to locate the configuration directory; the data directory setting cannot be saved",
+        ))
+    })?;
     write_text(&pointer, &format!("{}\n", path.to_string_lossy()))
 }
 
@@ -72,30 +77,51 @@ pub fn info(root: &Path) -> DataDirInfo {
 /// survives restarts.
 pub fn change(root: &Path, target: &str) -> AppResult<DataDirChangeResult> {
     if crate::runtime::has_active_sessions() {
-        return Err(AppError::msg(
+        return Err(AppError::msg(tr(
             "有游戏正在运行，请先停止游戏后再更改数据目录",
-        ));
+            "A game session is still running; stop it before changing the data directory",
+        )));
     }
     let target = target.trim();
     if target.is_empty() {
-        return Err(AppError::msg("请选择新的数据目录"));
+        return Err(AppError::msg(tr("请选择新的数据目录", "Choose a new data directory")));
     }
     let target_path = PathBuf::from(target);
     if target_path.is_file() {
-        return Err(AppError::msg("所选路径是一个文件，请选择文件夹"));
+        return Err(AppError::msg(tr(
+            "所选路径是一个文件，请选择文件夹",
+            "The selected path is a file; choose a folder instead",
+        )));
     }
-    fs::create_dir_all(&target_path)
-        .with_context(|| format!("无法创建目录 {}", target_path.display()))?;
-    let current = fs::canonicalize(root).with_context(|| "无法定位当前数据目录".to_string())?;
-    let new_root = fs::canonicalize(&target_path)
-        .with_context(|| format!("无法访问目录 {}", target_path.display()))?;
+    fs::create_dir_all(&target_path).with_context(|| {
+        tr(
+            format!("无法创建目录 {}", target_path.display()),
+            format!("Failed to create directory {}", target_path.display()),
+        )
+    })?;
+    let current = fs::canonicalize(root).with_context(|| {
+        tr(
+            "无法定位当前数据目录",
+            "Failed to locate the current data directory",
+        )
+    })?;
+    let new_root = fs::canonicalize(&target_path).with_context(|| {
+        tr(
+            format!("无法访问目录 {}", target_path.display()),
+            format!("Failed to access directory {}", target_path.display()),
+        )
+    })?;
     if new_root == current {
-        return Err(AppError::msg("新目录与当前数据目录相同"));
+        return Err(AppError::msg(tr(
+            "新目录与当前数据目录相同",
+            "The new directory is the current data directory",
+        )));
     }
     if new_root.starts_with(&current) || current.starts_with(&new_root) {
-        return Err(AppError::msg(
+        return Err(AppError::msg(tr(
             "不能选择当前数据目录的子目录或父目录，请选择其它位置",
-        ));
+            "A subdirectory or parent directory of the current data directory cannot be used; choose another location",
+        )));
     }
 
     // An existing launcher data directory can be adopted directly.
@@ -112,16 +138,27 @@ pub fn change(root: &Path, target: &str) -> AppResult<DataDirChangeResult> {
     }
 
     let mut entries = fs::read_dir(&new_root)
-        .with_context(|| format!("无法读取目录 {}", new_root.display()))?;
+        .with_context(|| {
+            tr(
+                format!("无法读取目录 {}", new_root.display()),
+                format!("Failed to read directory {}", new_root.display()),
+            )
+        })?;
     if entries.next().is_some() {
-        return Err(AppError::msg(
+        return Err(AppError::msg(tr(
             "目标目录不是空目录，也不是已有的启动器数据目录，请换一个空目录",
-        ));
+            "The target directory is neither empty nor an existing launcher data directory; choose an empty folder",
+        )));
     }
 
     let mut copied_bytes = 0u64;
     let copy_result = (|| -> AppResult<()> {
-        for entry in fs::read_dir(&current).with_context(|| "无法读取当前数据目录".to_string())? {
+        for entry in fs::read_dir(&current).with_context(|| {
+            tr(
+                "无法读取当前数据目录",
+                "Failed to read the current data directory",
+            )
+        })? {
             let entry = entry?;
             let name = entry.file_name();
             // The runtime folder is re-created on demand by the launcher.
@@ -136,8 +173,12 @@ pub fn change(root: &Path, target: &str) -> AppResult<DataDirChangeResult> {
                 copy_dir_all(&from, &to)?;
             } else if ty.is_file() {
                 copied_bytes = copied_bytes.saturating_add(entry.metadata().map(|m| m.len()).unwrap_or(0));
-                fs::copy(&from, &to)
-                    .with_context(|| format!("无法复制 {} 到 {}", from.display(), to.display()))?;
+                fs::copy(&from, &to).with_context(|| {
+                    tr(
+                        format!("无法复制 {} 到 {}", from.display(), to.display()),
+                        format!("Failed to copy {} to {}", from.display(), to.display()),
+                    )
+                })?;
             }
         }
         Ok(())

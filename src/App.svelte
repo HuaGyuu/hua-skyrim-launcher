@@ -3,6 +3,7 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import type { BaseInfo, Dashboard, InstanceDetail, PreflightReport } from "./lib/types";
   import { api, errorText } from "./lib/api";
+  import { syncLocaleToBackend, t } from "./lib/i18n.svelte";
   import { toast } from "./lib/toast.svelte";
   import { errorDialog } from "./lib/errorDialog.svelte";
   import { theme } from "./lib/theme.svelte";
@@ -48,7 +49,15 @@
   }
 
   onMount(() => {
-    void loadDashboard();
+    // 先把当前语言同步给后端，保证首个后端报错就是当前语言；失败也继续启动。
+    void (async () => {
+      try {
+        await syncLocaleToBackend();
+      } catch {
+        // 语言同步失败不阻塞界面，前端文案仍然可用。
+      }
+      await loadDashboard();
+    })();
     startRuntimePolling();
 
     // 等首帧（两次 requestAnimationFrame）绘制完成后再显示窗口，避免 WebView
@@ -100,7 +109,7 @@
       loadError = "";
     } catch (error) {
       loadError = errorText(error);
-      if (dashboard) toast.error(loadError, "读取数据失败");
+      if (dashboard) toast.error(loadError, t("读取数据失败", "Failed to load data"));
     } finally {
       loading = false;
     }
@@ -115,7 +124,11 @@
       detail = await api.getInstance(id);
     } catch (error) {
       detailError = errorText(error);
-      errorDialog.show({ title: "无法打开实例", message: detailError, instanceId: id });
+      errorDialog.show({
+        title: t("无法打开实例", "Cannot open instance"),
+        message: detailError,
+        instanceId: id
+      });
     } finally {
       detailLoading = false;
     }
@@ -146,20 +159,31 @@
       const path = await api.pickFolder();
       if (!path) return;
       const info = await api.registerBase(path);
-      toast.success(`已登记游戏本体${info.gameVersion ? `（${info.gameVersion}）` : ""}`);
+      toast.success(
+        info.gameVersion
+          ? t(`已登记游戏本体（${info.gameVersion}）`, `Game base registered (${info.gameVersion})`)
+          : t("已登记游戏本体", "Game base registered")
+      );
       await loadDashboard();
     } catch (error) {
-      toast.error(errorText(error), "本体登记失败");
+      toast.error(errorText(error), t("本体登记失败", "Failed to register game base"));
     }
   }
 
   function handleBaseRegistered(info: BaseInfo) {
     if (!info.valid) {
-      toast.error(info.errors[0] ?? "所选目录不是有效的游戏本体目录。", "本体校验未通过");
+      toast.error(
+        info.errors[0] ?? t("所选目录不是有效的游戏本体目录。", "The selected folder is not a valid game base."),
+        t("本体校验未通过", "Game base check failed")
+      );
       void loadDashboard();
       return;
     }
-    toast.success(`已登记游戏本体${info.gameVersion ? `（${info.gameVersion}）` : ""}`);
+    toast.success(
+      info.gameVersion
+        ? t(`已登记游戏本体（${info.gameVersion}）`, `Game base registered (${info.gameVersion})`)
+        : t("已登记游戏本体", "Game base registered")
+    );
     void loadDashboard();
   }
 
@@ -185,7 +209,7 @@
     try {
       report = await api.preflightInstance(id);
     } catch (error) {
-      toast.error(errorText(error), "兼容性预检失败");
+      toast.error(errorText(error), t("兼容性预检失败", "Compatibility check failed"));
     }
     if (report && report.errorCount + report.warningCount > 0) {
       preflightReport = report;
@@ -200,7 +224,10 @@
     busyId = id;
     try {
       const result = await api.launchInstance(id);
-      toast.success(`游戏已通过 SKSE 启动。日志：${result.logPath.split(/[\\/]/).pop()}`);
+      const logName = result.logPath.split(/[\\/]/).pop();
+      toast.success(
+        t(`游戏已通过 SKSE 启动。日志：${logName}`, `Game launched through SKSE. Log: ${logName}`)
+      );
       await refreshRuntime();
       if (view === "instance" && detail) {
         detail = await api.getInstance(id);
@@ -208,7 +235,11 @@
         await loadDashboard();
       }
     } catch (error) {
-      errorDialog.show({ title: "启动失败", message: errorText(error), instanceId: id });
+      errorDialog.show({
+        title: t("启动失败", "Launch failed"),
+        message: errorText(error),
+        instanceId: id
+      });
     } finally {
       busyId = null;
     }
@@ -234,14 +265,14 @@
     stoppingId = id;
     try {
       await api.stopGame(id);
-      toast.success("已停止游戏");
+      toast.success(t("已停止游戏", "Game stopped"));
       await refreshRuntime();
       await loadDashboard();
       if (view === "instance" && detail?.summary.id === id) {
         detail = await api.getInstance(id).catch(() => detail);
       }
     } catch (error) {
-      toast.error(errorText(error), "停止游戏失败");
+      toast.error(errorText(error), t("停止游戏失败", "Failed to stop the game"));
     } finally {
       stoppingId = null;
     }
@@ -253,8 +284,20 @@
     view = "instance";
     if (steamSaves) {
       const count = created.saves.length;
-      if (count > 0) toast.success(`已沿用 ${count} 个 Steam 云存档`, "实例已创建");
-      else toast.info("本机没有可沿用的 Steam 云存档，已从新存档开始", "实例已创建");
+      if (count > 0) {
+        toast.success(
+          t(`已沿用 ${count} 个 Steam 云存档`, `Reused ${count} Steam cloud saves`),
+          t("实例已创建", "Instance created")
+        );
+      } else {
+        toast.info(
+          t(
+            "本机没有可沿用的 Steam 云存档，已从新存档开始",
+            "No Steam cloud saves were found on this PC; starting with a new save"
+          ),
+          t("实例已创建", "Instance created")
+        );
+      }
     }
     void loadDashboard();
   }
@@ -271,7 +314,7 @@
   function handleDeleted() {
     detail = null;
     view = "home";
-    toast.success("实例已删除");
+    toast.success(t("实例已删除", "Instance deleted"));
     void loadDashboard();
   }
 </script>
@@ -286,7 +329,6 @@
       else if (target === "stats") openStats();
       else openSettings();
     }}
-    onOpenData={openData}
   />
 
   <main class="app-main">
@@ -296,14 +338,16 @@
           <span class="spin-ring"></span>
           <BrandMark size={54} />
         </div>
-        <div class="loading-copy">正在唤醒天际…</div>
+        <div class="loading-copy">{t("正在唤醒天际…", "Awakening Skyrim…")}</div>
       </div>
     {:else if loadError && !dashboard}
       <div class="loading-screen">
         <div class="loading-error">
-          <h2>启动器没能读取数据</h2>
+          <h2>{t("启动器没能读取数据", "The launcher could not load data")}</h2>
           <p>{loadError}</p>
-          <button class="btn btn-primary" onclick={() => void loadDashboard()}>重试</button>
+          <button class="btn btn-primary" onclick={() => void loadDashboard()}>
+            {t("重试", "Retry")}
+          </button>
         </div>
       </div>
     {:else if view === "instance"}
@@ -313,7 +357,7 @@
             <span class="spin-ring"></span>
             <BrandMark size={48} />
           </div>
-          <div class="loading-copy">正在读取实例…</div>
+          <div class="loading-copy">{t("正在读取实例…", "Loading instance…")}</div>
         </div>
       {:else if detail}
         <InstanceView
@@ -326,9 +370,9 @@
       {:else}
         <div class="loading-screen">
           <div class="loading-error">
-            <h2>无法打开这个实例</h2>
-            <p>{detailError || "实例可能已经被删除。"}</p>
-            <button class="btn" onclick={backHome}>返回实例列表</button>
+            <h2>{t("无法打开这个实例", "Cannot open this instance")}</h2>
+            <p>{detailError || t("实例可能已经被删除。", "The instance may have been deleted.")}</p>
+            <button class="btn" onclick={backHome}>{t("返回实例列表", "Back to instances")}</button>
           </div>
         </div>
       {/if}

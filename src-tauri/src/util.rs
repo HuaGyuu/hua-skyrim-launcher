@@ -6,6 +6,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 
 use crate::error::{AppError, AppResult, ResultExt};
+use crate::i18n::tr;
 
 pub const ACCENTS: [&str; 6] = ["gold", "frost", "ember", "moss", "violet", "rose"];
 
@@ -33,7 +34,7 @@ pub fn validate_instance_id(id: &str) -> AppResult<()> {
     if id.starts_with("i_") && safe_id_chars(id) {
         Ok(())
     } else {
-        Err(AppError::msg("无效的实例标识"))
+        Err(AppError::msg(tr("无效的实例标识", "Invalid instance id")))
     }
 }
 
@@ -41,7 +42,7 @@ pub fn validate_mod_id(id: &str) -> AppResult<()> {
     if id.starts_with("m_") && safe_id_chars(id) {
         Ok(())
     } else {
-        Err(AppError::msg("无效的 Mod 标识"))
+        Err(AppError::msg(tr("无效的 Mod 标识", "Invalid mod id")))
     }
 }
 
@@ -50,20 +51,26 @@ pub fn sanitize_accent(accent: &str) -> AppResult<String> {
     if ACCENTS.contains(&value.as_str()) {
         Ok(value)
     } else {
-        Err(AppError::msg("不支持的主题色"))
+        Err(AppError::msg(tr("不支持的主题色", "Unsupported accent color")))
     }
 }
 
 pub fn sanitize_name(name: &str) -> AppResult<String> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
-        return Err(AppError::msg("名称不能为空"));
+        return Err(AppError::msg(tr("名称不能为空", "Name cannot be empty")));
     }
     if trimmed.chars().count() > 48 {
-        return Err(AppError::msg("名称不能超过 48 个字符"));
+        return Err(AppError::msg(tr(
+            "名称不能超过 48 个字符",
+            "Name cannot exceed 48 characters",
+        )));
     }
     if trimmed.chars().any(|c| c.is_control()) {
-        return Err(AppError::msg("名称中包含不可见的控制字符"));
+        return Err(AppError::msg(tr(
+            "名称中包含不可见的控制字符",
+            "Name contains invisible control characters",
+        )));
     }
     Ok(trimmed.to_string())
 }
@@ -71,9 +78,19 @@ pub fn sanitize_name(name: &str) -> AppResult<String> {
 pub fn write_bytes(path: &Path, bytes: &[u8]) -> AppResult<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
-            .with_context(|| format!("无法创建目录 {}", parent.display()))?;
+            .with_context(|| {
+                tr(
+                    format!("无法创建目录 {}", parent.display()),
+                    format!("Failed to create directory {}", parent.display()),
+                )
+            })?;
     }
-    fs::write(path, bytes).with_context(|| format!("无法写入 {}", path.display()))
+    fs::write(path, bytes).with_context(|| {
+        tr(
+            format!("无法写入 {}", path.display()),
+            format!("Failed to write {}", path.display()),
+        )
+    })
 }
 
 pub fn write_text(path: &Path, text: &str) -> AppResult<()> {
@@ -81,7 +98,12 @@ pub fn write_text(path: &Path, text: &str) -> AppResult<()> {
 }
 
 pub fn read_text(path: &Path) -> AppResult<String> {
-    let bytes = fs::read(path).with_context(|| format!("无法读取 {}", path.display()))?;
+    let bytes = fs::read(path).with_context(|| {
+        tr(
+            format!("无法读取 {}", path.display()),
+            format!("Failed to read {}", path.display()),
+        )
+    })?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
@@ -89,22 +111,57 @@ pub fn write_json<T: Serialize>(path: &Path, value: &T) -> AppResult<()> {
     let bytes = serde_json::to_vec_pretty(value)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
-            .with_context(|| format!("无法创建目录 {}", parent.display()))?;
+            .with_context(|| {
+                tr(
+                    format!("无法创建目录 {}", parent.display()),
+                    format!("Failed to create directory {}", parent.display()),
+                )
+            })?;
     }
     let temp = path.with_extension(format!("tmp-{}", std::process::id()));
-    fs::write(&temp, bytes).with_context(|| format!("无法写入 {}", temp.display()))?;
-    fs::rename(&temp, path).with_context(|| format!("无法保存 {}", path.display()))?;
+    fs::write(&temp, bytes).with_context(|| {
+        tr(
+            format!("无法写入 {}", temp.display()),
+            format!("Failed to write {}", temp.display()),
+        )
+    })?;
+    fs::rename(&temp, path).with_context(|| {
+        tr(
+            format!("无法保存 {}", path.display()),
+            format!("Failed to save {}", path.display()),
+        )
+    })?;
     Ok(())
 }
 
 pub fn read_json<T: DeserializeOwned>(path: &Path) -> AppResult<T> {
-    let bytes = fs::read(path).with_context(|| format!("无法读取 {}", path.display()))?;
-    serde_json::from_slice(&bytes).with_context(|| format!("无法解析 {}", path.display()))
+    let bytes = fs::read(path).with_context(|| {
+        tr(
+            format!("无法读取 {}", path.display()),
+            format!("Failed to read {}", path.display()),
+        )
+    })?;
+    serde_json::from_slice(&bytes).with_context(|| {
+        tr(
+            format!("无法解析 {}", path.display()),
+            format!("Failed to parse {}", path.display()),
+        )
+    })
 }
 
 pub fn copy_dir_all(src: &Path, dst: &Path) -> AppResult<()> {
-    fs::create_dir_all(dst).with_context(|| format!("无法创建目录 {}", dst.display()))?;
-    for entry in fs::read_dir(src).with_context(|| format!("无法读取目录 {}", src.display()))? {
+    fs::create_dir_all(dst).with_context(|| {
+        tr(
+            format!("无法创建目录 {}", dst.display()),
+            format!("Failed to create directory {}", dst.display()),
+        )
+    })?;
+    for entry in fs::read_dir(src).with_context(|| {
+        tr(
+            format!("无法读取目录 {}", src.display()),
+            format!("Failed to read directory {}", src.display()),
+        )
+    })? {
         let entry = entry?;
         let ty = entry.file_type()?;
         let from = entry.path();
@@ -112,8 +169,12 @@ pub fn copy_dir_all(src: &Path, dst: &Path) -> AppResult<()> {
         if ty.is_dir() {
             copy_dir_all(&from, &to)?;
         } else if ty.is_file() {
-            fs::copy(&from, &to)
-                .with_context(|| format!("无法复制 {} 到 {}", from.display(), to.display()))?;
+            fs::copy(&from, &to).with_context(|| {
+                tr(
+                    format!("无法复制 {} 到 {}", from.display(), to.display()),
+                    format!("Failed to copy {} to {}", from.display(), to.display()),
+                )
+            })?;
         }
     }
     Ok(())
@@ -140,12 +201,20 @@ pub fn dir_size(path: &Path) -> u64 {
 
 pub fn open_in_explorer(path: &Path) -> AppResult<()> {
     if !path.exists() {
-        return Err(AppError::msg(format!("目录不存在：{}", path.display())));
+        return Err(AppError::msg(tr(
+            format!("目录不存在：{}", path.display()),
+            format!("Directory does not exist: {}", path.display()),
+        )));
     }
     std::process::Command::new("explorer.exe")
         .arg(path)
         .spawn()
-        .with_context(|| format!("无法打开资源管理器：{}", path.display()))?;
+        .with_context(|| {
+            tr(
+                format!("无法打开资源管理器：{}", path.display()),
+                format!("Failed to open Explorer: {}", path.display()),
+            )
+        })?;
     Ok(())
 }
 

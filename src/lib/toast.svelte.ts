@@ -1,3 +1,5 @@
+import { t } from "./i18n.svelte";
+
 export type ToastKind = "success" | "error" | "info";
 
 export type ToastItem = {
@@ -18,15 +20,15 @@ class ToastStore {
     return id;
   }
 
-  success(message: string, title = "完成") {
+  success(message: string, title = t("完成", "Done")) {
     return this.push("success", message, title);
   }
 
-  error(message: string, title = "出错了") {
+  error(message: string, title = t("出错了", "Something went wrong")) {
     return this.push("error", message, title);
   }
 
-  info(message: string, title = "提示") {
+  info(message: string, title = t("提示", "Notice")) {
     return this.push("info", message, title);
   }
 

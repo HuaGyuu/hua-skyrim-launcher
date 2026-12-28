@@ -432,9 +432,15 @@ fn root_tool_warnings(root: &Path) -> Vec<String> {
     if found.is_empty() {
         Vec::new()
     } else {
-        vec![format!(
-            "游戏根目录检测到 ENB/ReShade/DLSS 等共享文件（{}）。它们位于共享本体，会被所有实例看到；如需按实例隔离，请清理本体，并把这类文件作为“根目录 Mod”导入对应实例。",
-            found.join("、")
+        vec![crate::i18n::tr(
+            format!(
+                "游戏根目录检测到 ENB/ReShade/DLSS 等共享文件（{}）。它们位于共享本体，会被所有实例看到；如需按实例隔离，请清理本体，并把这类文件作为“根目录 Mod”导入对应实例。",
+                found.join("、")
+            ),
+            format!(
+                "Shared ENB/ReShade/DLSS files were found in the game root ({}). They live in the shared game base and are visible to every instance; to isolate them per instance, clean the shared base and import these files as a \"root mod\" into the affected instance.",
+                found.join(", ")
+            ),
         )]
     }
 }
@@ -453,7 +459,10 @@ pub fn validate_base(input: &Path) -> BaseInfo {
     };
 
     if !trimmed.is_dir() {
-        info.errors.push("游戏目录不存在，请重新选择".to_string());
+        info.errors.push(crate::i18n::tr(
+            "游戏目录不存在，请重新选择",
+            "The game directory does not exist; choose it again",
+        ));
         return info;
     }
 
@@ -465,12 +474,16 @@ pub fn validate_base(input: &Path) -> BaseInfo {
     let exe = root.join("SkyrimSE.exe");
     let data = root.join("Data");
     if !exe.is_file() {
-        info.errors
-            .push("未找到 SkyrimSE.exe，这不是有效的《天际特别版》目录".to_string());
+        info.errors.push(crate::i18n::tr(
+            "未找到 SkyrimSE.exe，这不是有效的《天际特别版》目录",
+            "SkyrimSE.exe was not found; this is not a valid Skyrim Special Edition directory",
+        ));
     }
     if !data.join("Skyrim.esm").is_file() {
-        info.errors
-            .push("未找到 Data\\Skyrim.esm，游戏本体不完整或目录选择错误".to_string());
+        info.errors.push(crate::i18n::tr(
+            "未找到 Data\\Skyrim.esm，游戏本体不完整或目录选择错误",
+            "Data\\Skyrim.esm was not found; the game base is incomplete or the directory is wrong",
+        ));
     }
     if !info.errors.is_empty() {
         return info;
@@ -480,9 +493,10 @@ pub fn validate_base(input: &Path) -> BaseInfo {
     let skse_loader = root.join("skse64_loader.exe");
     info.skse_present = skse_loader.is_file();
     if !info.skse_present {
-        info.warnings.push(
-            "未找到 skse64_loader.exe：可以管理实例，但暂时无法通过 SKSE 启动游戏".to_string(),
-        );
+        info.warnings.push(crate::i18n::tr(
+            "未找到 skse64_loader.exe：可以管理实例，但暂时无法通过 SKSE 启动游戏",
+            "skse64_loader.exe was not found: instances can still be managed, but the game cannot be launched through SKSE yet",
+        ));
     } else {
         let has_skse_dll = fs::read_dir(&root)
             .map(|entries| {
@@ -493,8 +507,10 @@ pub fn validate_base(input: &Path) -> BaseInfo {
             })
             .unwrap_or(false);
         if !has_skse_dll {
-            info.warnings
-                .push("检测到 SKSE 启动器，但根目录没有 skse64_*.dll".to_string());
+            info.warnings.push(crate::i18n::tr(
+                "检测到 SKSE 启动器，但根目录没有 skse64_*.dll",
+                "The SKSE loader was found, but the game root has no skse64_*.dll",
+            ));
         }
     }
 
@@ -520,8 +536,10 @@ pub fn validate_base(input: &Path) -> BaseInfo {
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default();
-                    info.warnings
-                        .push(format!("无法解析本体插件 {name} 的头部：{error}"));
+                    info.warnings.push(crate::i18n::tr(
+                        format!("无法解析本体插件 {name} 的头部：{error}"),
+                        format!("Failed to parse the header of base plugin {name}: {error}"),
+                    ));
                     plugins.push(PluginRef {
                         name,
                         masters: Vec::new(),
@@ -539,8 +557,10 @@ pub fn validate_base(input: &Path) -> BaseInfo {
     info.plugin_count = plugins.len();
     info.plugins = plugins;
     if info.plugin_count == 0 {
-        info.warnings
-            .push("Data 目录下没有发现任何插件（.esm / .esp / .esl）".to_string());
+        info.warnings.push(crate::i18n::tr(
+            "Data 目录下没有发现任何插件（.esm / .esp / .esl）",
+            "No plugins (.esm / .esp / .esl) were found in the Data directory",
+        ));
     }
     info.warnings.extend(root_tool_warnings(&root));
     info.valid = true;

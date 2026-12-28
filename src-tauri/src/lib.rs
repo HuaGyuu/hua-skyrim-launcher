@@ -4,6 +4,7 @@ mod commands;
 mod datadir;
 mod diagnostics;
 mod error;
+mod i18n;
 mod inifile;
 mod launch;
 mod model;
@@ -23,7 +24,11 @@ use tauri::Manager;
 pub fn run() {
     let root = Store::default_root();
     if let Err(error) = Store::new(root.clone()).ensure_root() {
-        eprintln!("无法创建启动器数据目录 {}：{error}", root.display());
+        eprintln!(
+            "{} {}: {error}",
+            crate::i18n::tr("无法创建启动器数据目录", "Failed to create the launcher data directory"),
+            root.display()
+        );
     }
 
     tauri::Builder::default()
@@ -64,6 +69,7 @@ pub fn run() {
             commands::launch_instance,
             commands::backup_saves,
             commands::import_saves,
+            commands::delete_save,
             commands::repair_missing_masters,
             commands::export_error_report,
             commands::open_report_folder,
@@ -84,6 +90,7 @@ pub fn run() {
             commands::preflight_instance,
             commands::get_error_center,
             commands::set_papyrus_logging,
+            commands::set_language,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

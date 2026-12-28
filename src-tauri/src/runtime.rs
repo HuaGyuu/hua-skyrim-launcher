@@ -107,7 +107,10 @@ pub fn register_session(
     {
         let mut state = lock();
         if state.active.contains_key(instance_id) {
-            return Err(AppError::msg("这个实例的游戏已经在运行中"));
+            return Err(AppError::msg(crate::i18n::tr(
+                "这个实例的游戏已经在运行中",
+                "The game for this instance is already running",
+            )));
         }
         let session = ActiveSession {
             instance_id: instance_id.to_string(),
@@ -237,7 +240,10 @@ pub fn stop_game(instance_id: &str) -> AppResult<()> {
         match state.active.get(instance_id) {
             Some(session) => (session.helper_pid, session.log_path.clone()),
             None => {
-                return Err(AppError::msg("这个实例的游戏当前没有运行"));
+                return Err(AppError::msg(crate::i18n::tr(
+                    "这个实例的游戏当前没有运行",
+                    "The game for this instance is not running",
+                )));
             }
         }
     };
@@ -364,16 +370,29 @@ fn write_game_error_log(
                 .to_string()
         })
         .unwrap_or_default();
-    let content = format!(
-        "Hua Skyrim Launcher - 游戏内错误弹窗记录\r\n\
-         检测时间：{detected}\r\n\
-         实例：{instance_id}\r\n\
-         窗口标题：{title}\r\n\
-         错误信息：\r\n{message}\r\n\r\n\
-         启动日志：{}\r\n\
-         提示：这通常表示 Mod / SKSE 插件与游戏版本不匹配，或缺少前置文件（例如 Address Library）。\r\n",
-        launch_log.display()
-    );
+    let content = if crate::i18n::is_english() {
+        format!(
+            "Hua Skyrim Launcher - in-game error dialog record\r\n\
+             Detected at: {detected}\r\n\
+             Instance: {instance_id}\r\n\
+             Window title: {title}\r\n\
+             Error message:\r\n{message}\r\n\r\n\
+             Launch log: {}\r\n\
+             Note: this usually means a mod / SKSE plugin does not match the game version, or a required file (such as Address Library) is missing.\r\n",
+            launch_log.display()
+        )
+    } else {
+        format!(
+            "Hua Skyrim Launcher - 游戏内错误弹窗记录\r\n\
+             检测时间：{detected}\r\n\
+             实例：{instance_id}\r\n\
+             窗口标题：{title}\r\n\
+             错误信息：\r\n{message}\r\n\r\n\
+             启动日志：{}\r\n\
+             提示：这通常表示 Mod / SKSE 插件与游戏版本不匹配，或缺少前置文件（例如 Address Library）。\r\n",
+            launch_log.display()
+        )
+    };
     write_text(&path, &content).ok()?;
     Some(path.to_string_lossy().to_string())
 }

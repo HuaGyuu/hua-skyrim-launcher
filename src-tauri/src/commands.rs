@@ -4,6 +4,7 @@ use std::sync::RwLock;
 use tauri::State;
 
 use crate::error::AppResult;
+use crate::i18n::tr;
 use crate::launch;
 use crate::model::{
     ArchiveGroupChoice, BaseInfo, Dashboard, DataDirChangeResult, DataDirInfo, DownloadedUpdate,
@@ -56,7 +57,10 @@ pub fn get_dashboard(state: State<'_, AppState>) -> Result<Dashboard, String> {
 #[tauri::command]
 pub fn pick_folder() -> Option<String> {
     rfd::FileDialog::new()
-        .set_title("选择 Skyrim Special Edition 游戏目录")
+        .set_title(tr(
+            "选择 Skyrim Special Edition 游戏目录",
+            "Select the Skyrim Special Edition directory",
+        ))
         .pick_folder()
         .map(|path| path.to_string_lossy().to_string())
 }
@@ -64,8 +68,11 @@ pub fn pick_folder() -> Option<String> {
 #[tauri::command]
 pub fn pick_archives() -> Vec<String> {
     rfd::FileDialog::new()
-        .set_title("选择要导入的 Mod 压缩包")
-        .add_filter("Mod 压缩包", &["zip", "7z"])
+        .set_title(tr(
+            "选择要导入的 Mod 压缩包",
+            "Select mod archives to import",
+        ))
+        .add_filter(tr("Mod 压缩包", "Mod archives"), &["zip", "7z"])
         .pick_files()
         .unwrap_or_default()
         .into_iter()
@@ -191,6 +198,15 @@ pub fn import_saves(
 }
 
 #[tauri::command(async)]
+pub fn delete_save(
+    state: State<'_, AppState>,
+    id: String,
+    file_name: String,
+) -> Result<InstanceDetail, String> {
+    cmd(store(&state).delete_save(&id, &file_name))
+}
+
+#[tauri::command(async)]
 pub fn repair_missing_masters(
     state: State<'_, AppState>,
     id: String,
@@ -209,14 +225,19 @@ pub fn export_error_report(
     let report_text = report::build_error_report(&store, id.as_deref(), &title, &message);
     let default_name = report::default_error_file_name();
     let Some(path) = rfd::FileDialog::new()
-        .set_title("导出错误信息")
+        .set_title(tr("导出错误信息", "Export error report"))
         .set_file_name(default_name.as_str())
-        .add_filter("文本文件", &["txt"])
+        .add_filter(tr("文本文件", "Text files"), &["txt"])
         .save_file()
     else {
         return Ok(None);
     };
-    report::write_report(&path, &report_text).map_err(|error| format!("无法写入错误报告：{error}"))?;
+    report::write_report(&path, &report_text).map_err(|error| {
+        tr(
+            format!("无法写入错误报告：{error}"),
+            format!("Failed to write the error report: {error}"),
+        )
+    })?;
     Ok(Some(path.to_string_lossy().to_string()))
 }
 
@@ -225,7 +246,7 @@ pub fn open_report_folder(path: String) -> Result<(), String> {
     let report_path = Path::new(&path);
     let parent = report_path
         .parent()
-        .ok_or_else(|| "无效的报告路径".to_string())?;
+        .ok_or_else(|| tr("无效的报告路径", "Invalid report path"))?;
     cmd(open_in_explorer(parent))
 }
 
@@ -256,7 +277,7 @@ pub fn open_data_folder(state: State<'_, AppState>) -> Result<(), String> {
 pub fn open_base_folder(state: State<'_, AppState>) -> Result<(), String> {
     let path = store(&state)
         .config_base_path()
-        .ok_or_else(|| "尚未登记游戏本体".to_string())?;
+        .ok_or_else(|| tr("尚未登记游戏本体", "No shared game base registered yet"))?;
     cmd(open_in_explorer(&path))
 }
 
@@ -299,7 +320,7 @@ pub fn get_data_dir_info(state: State<'_, AppState>) -> Result<DataDirInfo, Stri
 #[tauri::command]
 pub fn pick_data_dir() -> Option<String> {
     rfd::FileDialog::new()
-        .set_title("选择启动器数据目录")
+        .set_title(tr("选择启动器数据目录", "Select the launcher data directory"))
         .pick_folder()
         .map(|path| path.to_string_lossy().to_string())
 }
@@ -342,4 +363,13 @@ pub fn set_papyrus_logging(
         &dir.join("config").join("Skyrim.ini"),
         enabled,
     ))
+}
+
+#[tauri::command]
+pub fn set_language(language: String) -> Result<(), String> {
+    if crate::i18n::set_language(&language) {
+        Ok(())
+    } else {
+        Err("Unsupported language".to_string())
+    }
 }

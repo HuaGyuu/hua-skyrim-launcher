@@ -1,23 +1,25 @@
-# HSL · 天际启动器
+# HSL · 花际启动器
 
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.html)
 [![GitHub release](https://img.shields.io/github/v/release/HuaGyuu/hua-skyrim-launcher)](https://github.com/HuaGyuu/hua-skyrim-launcher/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-2f7ff0.svg)](#)
 [![GitHub stars](https://img.shields.io/github/stars/HuaGyuu/hua-skyrim-launcher)](https://github.com/HuaGyuu/hua-skyrim-launcher)
 
-**HSL**（**Hua Skyrim Launcher**）是一个面向《The Elder Scrolls V: Skyrim Special Edition》的轻量实例启动器。
+简体中文 | [English](README.en.md)
+
+**HSL**（**Hua Skyrim Launcher**，中文名“花际启动器”）是一个面向《The Elder Scrolls V: Skyrim Special Edition》的轻量实例启动器。
 
 它不提供游戏下载，而是使用你自己准备好的游戏本体；在这个共享本体之上创建多个互相隔离的实例，
 每个实例拥有独立的 Mod、存档、INI、插件列表和根目录层。启动时通过 SKSE 进入对应的实例，
 不会把当前实例的 Mod 文件写回共享本体，也不会与其他实例共用存档。
 
-> 当前版本：`0.1.6` · 许可证：GPL-3.0-or-later · 平台：Windows 10/11 x64
+> 当前版本：`0.1.7` · 许可证：GPL-3.0-or-later · 平台：Windows 10/11 x64
 >
 > 发布页与安装包：[github.com/HuaGyuu/hua-skyrim-launcher/releases](https://github.com/HuaGyuu/hua-skyrim-launcher/releases)
 
 ## 界面预览
 
-默认是白色主调 + 天际蓝强调色；设置页可以切换“晴空 / 夜幕”模式，以及蓝、青、紫、金、玫瑰五种强调色。
+默认是白色主调 + 天际蓝强调色；设置页可以切换“晴空 / 夜幕”模式，以及蓝、青、紫、金、玫瑰五种强调色。界面支持简体中文与 English，切换后立即生效。
 
 ![浅色首页](docs/screenshots/home-light.png)
 
@@ -42,8 +44,9 @@
 - **实例错误中心**：实例概览的“错误中心”汇总兼容性预检、系统弹窗记录、SKSE / RaceMenu（skee64）/ CrashLogger / Papyrus 日志中的错误摘要，并可展开查看日志原文。每次游戏会话结束时会把共享文档目录中的 SKSE / Papyrus / 崩溃日志按实例快照保存到 `logs/skse-*/`；还可在错误中心一键开启或关闭该实例的 Papyrus 脚本日志（写入实例 `config\Skyrim.ini` 的 `[Papyrus] bEnableLogging`）。
 - **游玩时长统计**：自动累计每个实例的游玩时长（游戏退出或停止时结算），在“统计”页查看总游玩时长、各实例时长排名与占比、上次游玩时间与当前运行中的游戏。
 - **应用内检查与下载更新**：设置页“软件更新”可检查 GitHub 最新 Release；发现新版本后展示更新说明与安装包大小，在应用内下载（带进度条）并启动安装程序（以 `/UPDATE` 模式保留现有数据与安装位置）。
-- **可更改数据目录**：设置页可把数据目录迁移到任意空目录：自动复制已有实例、Mod、存档与设置（旧目录原样保留作为备份），并写入 `%APPDATA%\HuaSkyrimLauncher\data-root.txt` 记住位置；也可恢复默认目录。游戏运行期间禁止迁移。
+- **可更改数据目录**：设置页可把数据目录迁移到任意空目录：自动复制已有实例、Mod、存档与设置（旧目录原样保留作为备份），并写入 `%APPDATA%\HuaSkyrimLauncher\data-root.txt` 记住位置；也可恢复默认目录。游戏运行期间禁止迁移。当前数据目录也可在设置页直接打开。
 - **实例间导入存档**：在实例的“存档”页可以把另一个实例的存档导入当前实例；导入前会自动备份当前存档，同名 `.ess` 不会覆盖。
+- **删除存档**：实例“存档”页的每张存档卡片都有删除按钮。确认后会删除该 `.ess` 存档以及同名的 `.skse` 共存档；删除前会自动把当前存档备份一次（备份会出现在“备份”列表，历史备份不会被一并删除）。游戏运行期间禁止删除存档。删除的存档本身无法撤销，只有备份里的副本可以找回。
 - **缺失前置自动修复**：如果某个插件的缺失前置恰好由已导入（但未启用）的 Mod 提供，启动器会在导入 Mod 和启动游戏时自动启用该 Mod，并把它调整到依赖它的 Mod 之前；概览里也提供“自动修复前置”按钮。
 - **错误详情与导出**：启动失败等错误会弹出完整错误信息，可复制或导出为诊断报告；报告包含实例 Mod/插件列表、缺失前置、最近启动日志、SKSE 日志和崩溃日志。实例页还提供“导出诊断信息”按钮，游戏内插件报错时也能导出排查材料。
 - **通用 Mod 导入向导**：支持 `.zip` / `.7z`；导入前先预扫描压缩包，把条目按顶层自动归类为游戏 `Data`、游戏根目录、实例配置 INI（写入该实例 `config/`）或跳过，并在向导里展示文件数与示例路径，可逐组手动修改后再安装。借助 USVFS，一个整合包/前置包导入后只作为该实例的一个 Mod 生效，其它实例与共享本体不受影响。FOMOD 只按文件类型分类、不执行其中的选项脚本；`.rar` 仍暂不支持。
@@ -53,6 +56,7 @@
 - **独立 INI**：每个实例一份 `Skyrim.ini` / `SkyrimPrefs.ini`，不会更改真实“文档”目录里的配置。
 - **每个实例自己的 ENB / ReShade / DLSS 层**：这些不在 `Data` 下的文件可以作为根目录 Mod 导入，仅对当前实例生效。
 - **好看的桌面体验**：自绘无边框标题栏、白色主调 + 蓝色强调色、可切换晴空/夜幕与五种强调色、实例卡片、页面/页签/弹窗/列表动效，并支持 `prefers-reduced-motion`。
+- **中英双语界面**：设置页提供“界面语言 / Language”切换（简体中文 / English），切换立即生效并记住选择；整个界面、提示、后端报错、兼容性预检和错误中心都会跟随语言。首次启动没有记录时跟随系统语言（中文系统为中文，其余为英文）。
 - **无黑屏启动**：主窗口在前端首帧绘制完成后再显示（并有超时兜底），不再先露出深色空窗口。
 
 ### 当前限制
@@ -60,7 +64,7 @@
 - FOMOD 不会执行其中的选项脚本：检测到 `fomod/` 时默认跳过，其余文件按顶层分类（可在向导中修改）；需要精细选项的 Mod 请先用其他工具处理，或把选项文件整理成普通目录结构再导入。
 - 暂不支持 `.rar`；请转换为 `.zip` / `.7z`。
 - 加载顺序使用“官方 master 优先 + 插件 master 依赖 + Mod 优先级”的确定性排序，尚未接入 LOOT 规则库，也没有冲突补丁生成。
-- 暂未提供单独禁用某个插件、恢复历史备份的界面。
+- 暂未提供单独禁用某个插件的界面，也仍没有“一键恢复历史备份”的界面；需要恢复时，可从数据目录中该实例的 `backups\saves\` 手动复制备份。删除的存档本身无法撤销，只有备份里的副本可以找回。
 - 根目录里已经存在的 ENB / ReShade / 游戏本体文件属于共享层；要让它们按实例隔离，请把这类文件作为根目录 Mod 导入实例，并保持共享本体干净。
 - 游玩时长只统计**由启动器启动**的游戏会话：在游戏退出或被停止时结算。若启动器在游戏运行中被关闭，会在下次启动启动器时按最后心跳时间补记；直接在 Steam 启动游戏的时长不会计入。
 - 游戏内错误弹窗捕获只针对由启动器启动、且弹窗由游戏进程树创建的 Windows 标准对话框（`#32770`）；不会捕获游戏内渲染界面（如 SkyUI 提示、RaceMenu 自绘的 “SKSE script version mismatch” 提示）或其他工具进程的弹窗。这类不写日志的自绘提示由“启动前兼容性预检”提前检查常见原因（SKSE 运行时/脚本版本、RaceMenu SE/AE、Address Library）。
@@ -76,9 +80,9 @@
 1. 通过 Steam 准备一份干净的 **Skyrim Special Edition** 本体，并安装与游戏版本匹配的 **SKSE**。
 2. 启动 HSL（Hua Skyrim Launcher），点击“自动扫描游戏本体”；也可以手动选择包含 `SkyrimSE.exe` 与 `Data\Skyrim.esm` 的目录。
 3. 新建实例，设置名称与主题色，并选择使用“新存档”或“沿用 Steam 云存档”。
-4. 在实例的“Mod”页点击“导入 Mod”选择 `.zip` / `.7z`，在导入向导里确认预扫描的顶层分类（游戏 Data / 游戏根目录 / 实例配置 INI / 跳过）后开始导入；导入后可调整启用状态和优先级。在“存档”页可从其他实例导入存档。
+4. 在实例的“Mod”页点击“导入 Mod”选择 `.zip` / `.7z`，在导入向导里确认预扫描的顶层分类（游戏 Data / 游戏根目录 / 实例配置 INI / 跳过）后开始导入；导入后可调整启用状态和优先级。在“存档”页可从其他实例导入存档、手动备份，或删除存档（删除前会自动备份当前存档，并同时删除同名 `.skse` 共存档）。
 5. 点击“启动游戏”，启动器会准备 USVFS 映射并通过 `skse64_loader.exe` 启动；运行期间按钮会变为“停止游戏”，可随时结束该实例的游戏并自动结算游玩时长。若游戏弹出插件错误对话框，启动器会捕获并提示。
-6. 在左侧“统计”页查看总游玩时长与各实例时长；在“设置”页可检查更新、更改数据目录与主题外观。
+6. 在左侧“统计”页查看总游玩时长与各实例时长；在“设置”页可检查更新、更改或打开数据目录、切换界面语言，以及调整主题外观。
 
 启动器数据默认位于：
 
@@ -127,7 +131,7 @@ pnpm tauri build
 ```
 
 NSIS 安装包输出在 `src-tauri\target\release\bundle\nsis\`，文件名形如
-`Hua Skyrim Launcher_0.1.6_x64-setup.exe`。
+`Hua Skyrim Launcher_0.1.7_x64-setup.exe`。
 
 > 应用内更新检查依赖 Windows 自带的 `curl.exe` 访问 GitHub API 与 Release 资源；`/UPDATE` 安装模式会保留数据目录、快捷方式与已记住的安装位置。
 

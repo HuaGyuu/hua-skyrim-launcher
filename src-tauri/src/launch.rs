@@ -38,15 +38,23 @@ fn ensure_embedded_file(path: &Path, bytes: &[u8], label: &str) -> AppResult<()>
         }
     }
     write_bytes(path, bytes).map_err(|error| {
-        AppError::msg(format!(
-            "无法释放{label}：{error}。如果游戏正在运行，请先退出后再试"
+        AppError::msg(crate::i18n::tr(
+            format!("无法释放{label}：{error}。如果游戏正在运行，请先退出后再试"),
+            format!(
+                "Failed to unpack {label}: {error}. If the game is running, exit it and try again"
+            ),
         ))
     })
 }
 
 fn ensure_runtime(store: &Store) -> AppResult<RuntimePaths> {
     let dir = store.root().join("runtime");
-    fs::create_dir_all(&dir).with_context(|| format!("无法创建运行目录 {}", dir.display()))?;
+    fs::create_dir_all(&dir).with_context(|| {
+        crate::i18n::tr(
+            format!("无法创建运行目录 {}", dir.display()),
+            format!("Failed to create the runtime directory {}", dir.display()),
+        )
+    })?;
     let helper = dir.join("hua_launch_helper.exe");
     let dll = dir.join("usvfs_x64.dll");
     let proxy = dir.join("usvfs_proxy_x64.exe");
@@ -72,12 +80,16 @@ fn ensure_runtime(store: &Store) -> AppResult<RuntimePaths> {
             .unwrap_or(false)
     });
     if !(stamp_ok && sizes_ok) {
-        ensure_embedded_file(&helper, HELPER_EXE, "启动助手")?;
-        ensure_embedded_file(&dll, USVFS_DLL, "USVFS 运行库")?;
-        ensure_embedded_file(&proxy, USVFS_PROXY, "USVFS 代理")?;
-        ensure_embedded_file(&msvcp, MSVCP140, "VC++ 运行库")?;
-        ensure_embedded_file(&vcruntime, VCRUNTIME140, "VC++ 运行库")?;
-        ensure_embedded_file(&vcruntime_1, VCRUNTIME140_1, "VC++ 运行库")?;
+        ensure_embedded_file(&helper, HELPER_EXE, &crate::i18n::tr("启动助手", "launch helper"))?;
+        ensure_embedded_file(&dll, USVFS_DLL, &crate::i18n::tr("USVFS 运行库", "USVFS runtime"))?;
+        ensure_embedded_file(&proxy, USVFS_PROXY, &crate::i18n::tr("USVFS 代理", "USVFS proxy"))?;
+        ensure_embedded_file(&msvcp, MSVCP140, &crate::i18n::tr("VC++ 运行库", "VC++ runtime"))?;
+        ensure_embedded_file(&vcruntime, VCRUNTIME140, &crate::i18n::tr("VC++ 运行库", "VC++ runtime"))?;
+        ensure_embedded_file(
+            &vcruntime_1,
+            VCRUNTIME140_1,
+            &crate::i18n::tr("VC++ 运行库", "VC++ runtime"),
+        )?;
         write_text(&stamp, RUNTIME_TAG)?;
     }
     Ok(RuntimePaths { helper, dir })
@@ -149,18 +161,21 @@ fn read_log_tail(path: &Path) -> String {
                 let skip = text.chars().count() - 6000;
                 text.chars().skip(skip).collect()
             } else if text.trim().is_empty() {
-                "（日志为空）".to_string()
+                crate::i18n::tr("（日志为空）", "(log is empty)")
             } else {
                 text
             }
         }
-        Err(_) => "（未能读取启动日志）".to_string(),
+        Err(_) => crate::i18n::tr("（未能读取启动日志）", "(could not read the launch log)"),
     }
 }
 
 pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
     if crate::runtime::is_instance_running(id) {
-        return Err(AppError::msg("这个实例的游戏已经在运行中，请先停止它"));
+        return Err(AppError::msg(crate::i18n::tr(
+            "这个实例的游戏已经在运行中，请先停止它",
+            "The game for this instance is already running; stop it first",
+        )));
     }
     // If an installed (possibly disabled) mod provides a missing master, enable
     // it and put it before its dependents instead of blocking the launch.
@@ -169,39 +184,66 @@ pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
     let dir = store.instance_dir(id)?;
     let base_path = store
         .config_base_path()
-        .ok_or_else(|| AppError::msg("请先登记游戏本体"))?;
+        .ok_or_else(|| {
+            AppError::msg(crate::i18n::tr(
+                "请先登记游戏本体",
+                "Register the shared game base first",
+            ))
+        })?;
     let base = validate_base(&base_path);
     if !base.valid {
-        return Err(AppError::msg(format!(
-            "游戏本体不可用：{}",
-            base.errors.join("；")
+        return Err(AppError::msg(crate::i18n::tr(
+            format!("游戏本体不可用：{}", base.errors.join("；")),
+            format!(
+                "The shared game base is unavailable: {}",
+                base.errors.join("; ")
+            ),
         )));
     }
     if !base.skse_present {
-        return Err(AppError::msg(
+        return Err(AppError::msg(crate::i18n::tr(
             "未找到 skse64_loader.exe，无法通过 SKSE 启动。请先为游戏安装 SKSE。",
-        ));
+            "skse64_loader.exe was not found; install SKSE for the game before launching through SKSE.",
+        )));
     }
     let base_root = PathBuf::from(&base.path);
 
     let global_active = read_global_active_plugins();
     let load = compute_load_order(&base.plugins, &meta.mods, global_active.as_ref());
     if !load.missing_masters.is_empty() {
+        let english = crate::i18n::is_english();
         let preview: Vec<String> = load
             .missing_masters
             .iter()
             .take(4)
-            .map(|missing| format!("{} 需要 {}", missing.plugin, missing.master))
+            .map(|missing| {
+                if english {
+                    format!("{} requires {}", missing.plugin, missing.master)
+                } else {
+                    format!("{} 需要 {}", missing.plugin, missing.master)
+                }
+            })
             .collect();
         let extra = if load.missing_masters.len() > 4 {
-            format!(" 等 {} 项", load.missing_masters.len())
+            if english {
+                format!(" and {} more", load.missing_masters.len() - 4)
+            } else {
+                format!(" 等 {} 项", load.missing_masters.len())
+            }
         } else {
             String::new()
         };
-        return Err(AppError::msg(format!(
-            "存在缺失的前置插件，无法启动：{}{}。请停用相关 Mod 或补齐前置。",
-            preview.join("；"),
-            extra
+        return Err(AppError::msg(crate::i18n::tr(
+            format!(
+                "存在缺失的前置插件，无法启动：{}{}。请停用相关 Mod 或补齐前置。",
+                preview.join("；"),
+                extra
+            ),
+            format!(
+                "Missing master plugins; the game cannot launch: {}{}. Disable the affected mods or install the missing masters.",
+                preview.join("; "),
+                extra
+            ),
         )));
     }
 
@@ -214,7 +256,12 @@ pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
         "config",
     ] {
         fs::create_dir_all(dir.join(sub))
-            .with_context(|| format!("无法准备实例目录 {}", dir.join(sub).display()))?;
+            .with_context(|| {
+                crate::i18n::tr(
+                    format!("无法准备实例目录 {}", dir.join(sub).display()),
+                    format!("Failed to prepare the instance directory {}", dir.join(sub).display()),
+                )
+            })?;
     }
     seed_config_files(&dir, &base_root, id)?;
     ensure_save_path(
@@ -227,20 +274,50 @@ pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
     let _ = backup_saves(&dir, "auto")?;
 
     let docs = documents_my_games_dir()
-        .ok_or_else(|| AppError::msg("无法定位系统的“文档”目录"))?;
+        .ok_or_else(|| {
+            AppError::msg(crate::i18n::tr(
+                "无法定位系统的“文档”目录",
+                "Failed to locate the system Documents folder",
+            ))
+        })?;
     let local = local_appdata_game_dir()
-        .ok_or_else(|| AppError::msg("无法定位 LocalAppData 目录"))?;
-    fs::create_dir_all(&docs).with_context(|| format!("无法准备目录 {}", docs.display()))?;
-    fs::create_dir_all(&local).with_context(|| format!("无法准备目录 {}", local.display()))?;
+        .ok_or_else(|| {
+            AppError::msg(crate::i18n::tr(
+                "无法定位 LocalAppData 目录",
+                "Failed to locate the LocalAppData directory",
+            ))
+        })?;
+    fs::create_dir_all(&docs).with_context(|| {
+        crate::i18n::tr(
+            format!("无法准备目录 {}", docs.display()),
+            format!("Failed to prepare the directory {}", docs.display()),
+        )
+    })?;
+    fs::create_dir_all(&local).with_context(|| {
+        crate::i18n::tr(
+            format!("无法准备目录 {}", local.display()),
+            format!("Failed to prepare the directory {}", local.display()),
+        )
+    })?;
     let physical_saves = docs.join("Saves");
-    fs::create_dir_all(&physical_saves)
-        .with_context(|| format!("无法准备目录 {}", physical_saves.display()))?;
+    fs::create_dir_all(&physical_saves).with_context(|| {
+        crate::i18n::tr(
+            format!("无法准备目录 {}", physical_saves.display()),
+            format!("Failed to prepare the directory {}", physical_saves.display()),
+        )
+    })?;
     let virtual_save_folder_name = virtual_save_folder(id);
     let save_virtual = physical_saves.join(&virtual_save_folder_name);
     if save_virtual.exists() {
-        return Err(AppError::msg(format!(
-            "检测到与虚拟存档目录冲突的真实目录：{}。请先重命名或移走它。",
-            save_virtual.display()
+        return Err(AppError::msg(crate::i18n::tr(
+            format!(
+                "检测到与虚拟存档目录冲突的真实目录：{}。请先重命名或移走它。",
+                save_virtual.display()
+            ),
+            format!(
+                "A real directory conflicts with the virtual save folder: {}. Rename or move it first.",
+                save_virtual.display()
+            ),
         )));
     }
 
@@ -261,9 +338,10 @@ pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
     for field in path_fields {
         let text = field.to_string_lossy();
         if text.contains('\t') || text.contains('\n') || text.contains('\r') {
-            return Err(AppError::msg(
+            return Err(AppError::msg(crate::i18n::tr(
                 "相关路径中包含制表符或换行，无法生成启动映射",
-            ));
+                "A related path contains a tab or newline; the launch mapping cannot be generated",
+            )));
         }
     }
 
@@ -347,7 +425,12 @@ pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
     }
     let mut child = command
         .spawn()
-        .with_context(|| format!("无法启动隔离助手 {}", runtime.helper.display()))?;
+        .with_context(|| {
+            crate::i18n::tr(
+                format!("无法启动隔离助手 {}", runtime.helper.display()),
+                format!("Failed to start the isolation helper {}", runtime.helper.display()),
+            )
+        })?;
     let helper_pid = child.id();
 
     // Wait until the helper confirms that the loader was spawned, or fails.
@@ -367,13 +450,16 @@ pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
                 if spawned && status.success() {
                     break;
                 }
-                return Err(AppError::msg(format!(
-                    "启动助手提前退出（{status}）。\n{}",
-                    tail
+                return Err(AppError::msg(crate::i18n::tr(
+                    format!("启动助手提前退出（{status}）。\n{}", tail),
+                    format!("The launch helper exited early ({status}).\n{tail}"),
                 )));
             }
             Err(error) => {
-                return Err(AppError::msg(format!("无法检查启动助手状态：{error}")));
+                return Err(AppError::msg(crate::i18n::tr(
+                    format!("无法检查启动助手状态：{error}"),
+                    format!("Failed to check the launch helper status: {error}"),
+                )));
             }
             Ok(None) => {}
         }

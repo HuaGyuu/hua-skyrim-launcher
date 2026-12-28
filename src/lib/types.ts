@@ -1,12 +1,12 @@
 export type Accent = "gold" | "frost" | "ember" | "moss" | "violet" | "rose";
 
-export const ACCENTS: { id: Accent; label: string; color: string }[] = [
-  { id: "gold", label: "琥珀", color: "#e8b45a" },
-  { id: "frost", label: "霜蓝", color: "#7fd7f0" },
-  { id: "ember", label: "余烬", color: "#f08b5a" },
-  { id: "moss", label: "苔绿", color: "#86c99a" },
-  { id: "violet", label: "暮紫", color: "#b8a2f2" },
-  { id: "rose", label: "蔷薇", color: "#f08ca6" }
+export const ACCENTS: { id: Accent; color: string }[] = [
+  { id: "gold", color: "#e8b45a" },
+  { id: "frost", color: "#7fd7f0" },
+  { id: "ember", color: "#f08b5a" },
+  { id: "moss", color: "#86c99a" },
+  { id: "violet", color: "#b8a2f2" },
+  { id: "rose", color: "#f08ca6" }
 ];
 
 export type BaseInfo = {

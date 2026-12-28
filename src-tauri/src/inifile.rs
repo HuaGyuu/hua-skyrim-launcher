@@ -164,9 +164,10 @@ pub fn papyrus_logging_enabled(ini_path: &Path) -> bool {
 /// keeping every other setting (including the isolated save path) intact.
 pub fn set_papyrus_logging(ini_path: &Path, enabled: bool) -> AppResult<()> {
     if !ini_path.is_file() {
-        return Err(AppError::msg(
+        return Err(AppError::msg(crate::i18n::tr(
             "找不到实例的 Skyrim.ini，请先启动一次游戏或重新打开实例",
-        ));
+            "The instance Skyrim.ini was not found; launch the game once or reopen the instance first",
+        )));
     }
     let mut lines: Vec<String> = read_text(ini_path)?
         .lines()

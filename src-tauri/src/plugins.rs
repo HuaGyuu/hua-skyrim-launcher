@@ -4,6 +4,7 @@ use std::io::Read;
 use std::path::Path;
 
 use crate::error::{AppError, AppResult, ResultExt};
+use crate::i18n::tr;
 use crate::model::{MissingMaster, ModEntry, PluginRef};
 use crate::util::write_text;
 
@@ -28,22 +29,46 @@ pub fn parse_plugin_header(path: &Path) -> AppResult<PluginRef> {
     let name = path
         .file_name()
         .and_then(|s| s.to_str())
-        .ok_or_else(|| AppError::msg("插件文件名不是有效的 UTF-8"))?
+        .ok_or_else(|| {
+            AppError::msg(tr(
+                "插件文件名不是有效的 UTF-8",
+                "The plugin file name is not valid UTF-8",
+            ))
+        })?
         .to_string();
-    let mut file = File::open(path).with_context(|| format!("无法打开插件 {}", path.display()))?;
+    let mut file = File::open(path).with_context(|| {
+        tr(
+            format!("无法打开插件 {}", path.display()),
+            format!("Failed to open plugin {}", path.display()),
+        )
+    })?;
     let mut header = [0u8; 24];
-    file.read_exact(&mut header)
-        .with_context(|| format!("插件头部不完整：{}", path.display()))?;
+    file.read_exact(&mut header).with_context(|| {
+        tr(
+            format!("插件头部不完整：{}", path.display()),
+            format!("The plugin header is incomplete: {}", path.display()),
+        )
+    })?;
     if &header[0..4] != b"TES4" {
-        return Err(AppError::msg(format!("{} 不是有效的 TES4 插件", name)));
+        return Err(AppError::msg(tr(
+            format!("{} 不是有效的 TES4 插件", name),
+            format!("{} is not a valid TES4 plugin", name),
+        )));
     }
     let data_size = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
     if data_size > MAX_HEADER_SIZE {
-        return Err(AppError::msg(format!("{name} 的插件头部异常过大")));
+        return Err(AppError::msg(tr(
+            format!("{name} 的插件头部异常过大"),
+            format!("The plugin header of {name} is unreasonably large"),
+        )));
     }
     let mut data = vec![0u8; data_size as usize];
-    file.read_exact(&mut data)
-        .with_context(|| format!("无法读取 {name} 的插件头部"))?;
+    file.read_exact(&mut data).with_context(|| {
+        tr(
+            format!("无法读取 {name} 的插件头部"),
+            format!("Failed to read the plugin header of {name}"),
+        )
+    })?;
     let flags = u32::from_le_bytes([header[8], header[9], header[10], header[11]]);
     let masters = parse_tes4_masters(&data);
     Ok(PluginRef {

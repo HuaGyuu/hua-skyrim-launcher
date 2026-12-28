@@ -2,7 +2,7 @@
 
 ## 项目许可
 
-Hua Skyrim Launcher  
+Hua Skyrim Launcher（花际启动器）
 Copyright (C) 2026 HuaGyuu
 
 本项目以 **GNU GPL v3 或更高版本** 发布；完整条款见仓库根目录 `LICENSE`（GNU GPL v3 标准文本）。  
@@ -14,7 +14,7 @@ Copyright (C) 2026 HuaGyuu
 
 Copyright (C) 2015-2024 Sebastian Herbord, ModOrganizer2 Team.
 
-Hua Skyrim Launcher 使用 USVFS 在启动游戏时提供进程级虚拟文件系统。随项目分发的
+Hua Skyrim Launcher（花际启动器）使用 USVFS 在启动游戏时提供进程级虚拟文件系统。随项目分发的
 `third_party/usvfs-sdk/` 内容提取自 USVFS 官方 `v0.5.7.2` 发布包；完整对应源码位于
 `third_party/usvfs/`（同一标签），也可以从
 <https://github.com/ModOrganizer2/usvfs> 获取。

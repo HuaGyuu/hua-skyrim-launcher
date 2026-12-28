@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { fade, scale } from "svelte/transition";
+  import { t } from "../i18n.svelte";
   import Icon from "./Icon.svelte";
 
   type Props = {
@@ -35,7 +36,7 @@
 
 {#if open}
   <div class="modal-layer" role="presentation" {@attach portal} transition:fade={{ duration: 160 }}>
-    <button class="modal-backdrop" aria-label="关闭" onclick={onClose}></button>
+    <button class="modal-backdrop" aria-label={t("关闭", "Close")} onclick={onClose}></button>
     <section
       class="modal-panel"
       style={`width: ${width};`}
@@ -49,7 +50,12 @@
           <h2>{title}</h2>
           {#if subtitle}<p>{subtitle}</p>{/if}
         </div>
-        <button class="btn-icon modal-close" onclick={onClose} title="关闭" aria-label="关闭">
+        <button
+          class="btn-icon modal-close"
+          onclick={onClose}
+          title={t("关闭", "Close")}
+          aria-label={t("关闭", "Close")}
+        >
           <Icon name="x" size={18} />
         </button>
       </header>

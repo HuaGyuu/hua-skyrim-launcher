@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { t } from "./i18n.svelte";
 import type {
   ArchiveGroupChoice,
   ArchivePreview,
@@ -20,7 +21,7 @@ import type {
 function cleanError(error: unknown): Error {
   if (typeof error === "string") return new Error(error);
   if (error instanceof Error) return error;
-  return new Error(String(error ?? "未知错误"));
+  return new Error(String(error ?? t("未知错误", "Unknown error")));
 }
 
 async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -56,6 +57,8 @@ export const api = {
     call<InstanceDetail>("remove_mod", { instanceId, modId }),
   launchInstance: (id: string) => call<LaunchResult>("launch_instance", { id }),
   backupSaves: (id: string) => call<InstanceDetail>("backup_saves", { id }),
+  deleteSave: (id: string, fileName: string) =>
+    call<InstanceDetail>("delete_save", { id, fileName }),
   scanBases: () => call<BaseInfo[]>("scan_bases"),
   importSaves: (id: string, sourceId: string) =>
     call<ImportSavesResult>("import_saves", { id, sourceId }),
@@ -81,7 +84,8 @@ export const api = {
   preflightInstance: (id: string) => call<PreflightReport>("preflight_instance", { id }),
   getErrorCenter: (id: string) => call<ErrorCenterReport>("get_error_center", { id }),
   setPapyrusLogging: (instanceId: string, enabled: boolean) =>
-    call<void>("set_papyrus_logging", { instanceId, enabled })
+    call<void>("set_papyrus_logging", { instanceId, enabled }),
+  setLanguage: (language: "zh" | "en") => call<void>("set_language", { language })
 };
 
 export function errorText(error: unknown): string {

@@ -119,8 +119,9 @@ fn archive_format(path: &Path) -> AppResult<ArchiveFormat> {
     match ext.as_str() {
         "zip" => Ok(ArchiveFormat::Zip),
         "7z" => Ok(ArchiveFormat::SevenZ),
-        other => Err(AppError::msg(format!(
-            "仅支持 .zip 和 .7z 格式的 Mod 压缩包（收到：.{other}）"
+        other => Err(AppError::msg(crate::i18n::tr(
+            format!("仅支持 .zip 和 .7z 格式的 Mod 压缩包（收到：.{other}）"),
+            format!("Only .zip and .7z mod archives are supported (received: .{other})"),
         ))),
     }
 }
@@ -349,7 +350,10 @@ fn build_choice_plan(
 ) -> AppResult<Plan> {
     let entries = prepare_entries(raw_files);
     if entries.is_empty() {
-        return Err(AppError::msg("压缩包中没有可安装的文件"));
+        return Err(AppError::msg(crate::i18n::tr(
+            "压缩包中没有可安装的文件",
+            "The archive contains no installable files",
+        )));
     }
 
     let defaults = group_kinds(&entries);
@@ -406,9 +410,10 @@ fn build_choice_plan(
     }
 
     if targets.is_empty() {
-        return Err(AppError::msg(
+        return Err(AppError::msg(crate::i18n::tr(
             "按当前分类没有可安装的文件，请至少保留一类",
-        ));
+            "No installable files remain with the current grouping; keep at least one group",
+        )));
     }
     Ok(Plan { targets })
 }
@@ -416,28 +421,56 @@ fn build_choice_plan(
 fn list_archive_entries(path: &Path, format: ArchiveFormat) -> AppResult<Vec<(String, u64)>> {
     match format {
         ArchiveFormat::Zip => {
-            let file = File::open(path).with_context(|| format!("无法打开 {}", path.display()))?;
-            let mut archive =
-                ZipArchive::new(file).with_context(|| format!("无法读取 ZIP：{}", path.display()))?;
+            let file = File::open(path).with_context(|| {
+                crate::i18n::tr(
+                    format!("无法打开 {}", path.display()),
+                    format!("Failed to open {}", path.display()),
+                )
+            })?;
+            let mut archive = ZipArchive::new(file).with_context(|| {
+                crate::i18n::tr(
+                    format!("无法读取 ZIP：{}", path.display()),
+                    format!("Failed to read ZIP: {}", path.display()),
+                )
+            })?;
             let mut names = Vec::with_capacity(archive.len());
             for index in 0..archive.len() {
                 let entry = archive
                     .by_index_raw(index)
-                    .with_context(|| format!("ZIP 条目损坏（{}）", path.display()))?;
+                    .with_context(|| {
+                        crate::i18n::tr(
+                            format!("ZIP 条目损坏（{}）", path.display()),
+                            format!("Corrupt ZIP entry ({})", path.display()),
+                        )
+                    })?;
                 if entry.is_dir() {
                     continue;
                 }
                 let name = entry
                     .name()
-                    .with_context(|| format!("ZIP 文件名无效（{}）", path.display()))?;
+                    .with_context(|| {
+                        crate::i18n::tr(
+                            format!("ZIP 文件名无效（{}）", path.display()),
+                            format!("Invalid ZIP file name ({})", path.display()),
+                        )
+                    })?;
                 names.push((name.to_string(), entry.size()));
             }
             Ok(names)
         }
         ArchiveFormat::SevenZ => {
-            let file = File::open(path).with_context(|| format!("无法打开 {}", path.display()))?;
-            let reader = ArchiveReader::new(file, Password::empty())
-                .map_err(|e| AppError::msg(format!("无法读取 7z：{}（{e}）", path.display())))?;
+            let file = File::open(path).with_context(|| {
+                crate::i18n::tr(
+                    format!("无法打开 {}", path.display()),
+                    format!("Failed to open {}", path.display()),
+                )
+            })?;
+            let reader = ArchiveReader::new(file, Password::empty()).map_err(|e| {
+                AppError::msg(crate::i18n::tr(
+                    format!("无法读取 7z：{}（{e}）", path.display()),
+                    format!("Failed to read 7z: {} ({e})", path.display()),
+                ))
+            })?;
             Ok(reader
                 .archive()
                 .files
@@ -501,9 +534,9 @@ fn fomod_needs_choice(bytes: &[u8]) -> bool {
 /// installed, so the import wizard can show and adjust it before writing.
 pub fn scan_archive(archive_path: &Path) -> AppResult<ArchivePreview> {
     if !archive_path.is_file() {
-        return Err(AppError::msg(format!(
-            "找不到 Mod 压缩包：{}",
-            archive_path.display()
+        return Err(AppError::msg(crate::i18n::tr(
+            format!("找不到 Mod 压缩包：{}", archive_path.display()),
+            format!("Mod archive not found: {}", archive_path.display()),
         )));
     }
     let format = archive_format(archive_path)?;
@@ -515,7 +548,10 @@ pub fn scan_archive(archive_path: &Path) -> AppResult<ArchivePreview> {
     let raw_files: Vec<String> = raw_entries.into_iter().map(|(name, _)| name).collect();
     let entries = prepare_entries(&raw_files);
     if entries.is_empty() {
-        return Err(AppError::msg("压缩包中没有可安装的文件"));
+        return Err(AppError::msg(crate::i18n::tr(
+            "压缩包中没有可安装的文件",
+            "The archive contains no installable files",
+        )));
     }
 
     let fomod_raw = entries.iter().find_map(|(raw, rel)| {
@@ -570,10 +606,10 @@ pub fn scan_archive(archive_path: &Path) -> AppResult<ArchivePreview> {
     let total_bytes = groups.iter().map(|group| group.size_bytes).sum();
     let mut warnings: Vec<String> = Vec::new();
     if fomod_present {
-        warnings.push(
-            "检测到 FOMOD 安装向导，导入时按文件类型自动分类，不会执行向导里的可选项。"
-                .to_string(),
-        );
+        warnings.push(crate::i18n::tr(
+            "检测到 FOMOD 安装向导，导入时按文件类型自动分类，不会执行向导里的可选项。",
+            "A FOMOD installer was detected; files are grouped by type on import and the wizard options are not executed.",
+        ));
     }
     let overwrites_game = groups.iter().any(|group| {
         group.kind == "root"
@@ -583,18 +619,19 @@ pub fn scan_archive(archive_path: &Path) -> AppResult<ArchivePreview> {
                 .any(|sample| matches!(file_ext(sample).as_str(), "exe" | "dll"))
     });
     if overwrites_game {
-        warnings.push(
-            "根目录分类包含 exe/dll，只会在这个实例启动时覆盖游戏文件，其他实例不受影响。"
-                .to_string(),
-        );
+        warnings.push(crate::i18n::tr(
+            "根目录分类包含 exe/dll，只会在这个实例启动时覆盖游戏文件，其他实例不受影响。",
+            "The root group contains exe/dll files; they only override game files when this instance launches and do not affect other instances.",
+        ));
     }
     let skipped = groups
         .iter()
         .filter(|group| group.kind == "skip")
         .count();
     if skipped > 0 {
-        warnings.push(format!(
-            "有 {skipped} 个顶层目录默认跳过（源码、说明或工具），可在下方改成安装。"
+        warnings.push(crate::i18n::tr(
+            format!("有 {skipped} 个顶层目录默认跳过（源码、说明或工具），可在下方改成安装。"),
+            format!("Skipping {skipped} top-level folder(s) by default (source, docs or tools); you can install them below."),
         ));
     }
 
@@ -618,7 +655,10 @@ fn safe_join(base: &Path, rel: &str) -> AppResult<PathBuf> {
     let mut path = base.to_path_buf();
     for part in rel.split('/') {
         if part.is_empty() || part == "." || part == ".." || part.contains(':') {
-            return Err(AppError::msg(format!("压缩包包含不安全的路径：{rel}")));
+            return Err(AppError::msg(crate::i18n::tr(
+                format!("压缩包包含不安全的路径：{rel}"),
+                format!("The archive contains an unsafe path: {rel}"),
+            )));
         }
         path.push(part);
     }
@@ -639,10 +679,18 @@ fn write_target(
     if let Some(parent) = destination.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut output = File::create(&destination)
-        .with_context(|| format!("无法写入 {}", destination.display()))?;
-    let bytes = io::copy(reader, &mut output)
-        .with_context(|| format!("解压 {} 失败", destination.display()))?;
+    let mut output = File::create(&destination).with_context(|| {
+        crate::i18n::tr(
+            format!("无法写入 {}", destination.display()),
+            format!("Failed to write {}", destination.display()),
+        )
+    })?;
+    let bytes = io::copy(reader, &mut output).with_context(|| {
+        crate::i18n::tr(
+            format!("解压 {} 失败", destination.display()),
+            format!("Failed to extract {}", destination.display()),
+        )
+    })?;
     stats.add(layer, bytes);
     Ok(())
 }
@@ -653,19 +701,38 @@ fn extract_zip(
     plan: &Plan,
     stats: &mut Stats,
 ) -> AppResult<()> {
-    let file = File::open(archive_path).with_context(|| format!("无法打开 {}", archive_path.display()))?;
-    let mut archive =
-        ZipArchive::new(file).with_context(|| format!("无法读取 ZIP：{}", archive_path.display()))?;
+    let file = File::open(archive_path).with_context(|| {
+        crate::i18n::tr(
+            format!("无法打开 {}", archive_path.display()),
+            format!("Failed to open {}", archive_path.display()),
+        )
+    })?;
+    let mut archive = ZipArchive::new(file).with_context(|| {
+        crate::i18n::tr(
+            format!("无法读取 ZIP：{}", archive_path.display()),
+            format!("Failed to read ZIP: {}", archive_path.display()),
+        )
+    })?;
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
-            .with_context(|| format!("ZIP 条目损坏（{}）", archive_path.display()))?;
+            .with_context(|| {
+                crate::i18n::tr(
+                    format!("ZIP 条目损坏（{}）", archive_path.display()),
+                    format!("Corrupt ZIP entry ({})", archive_path.display()),
+                )
+            })?;
         if entry.is_dir() {
             continue;
         }
         let name = entry
             .name()
-            .with_context(|| format!("ZIP 文件名无效（{}）", archive_path.display()))?
+            .with_context(|| {
+                crate::i18n::tr(
+                    format!("ZIP 文件名无效（{}）", archive_path.display()),
+                    format!("Invalid ZIP file name ({})", archive_path.display()),
+                )
+            })?
             .to_string();
         write_target(temp_dir, plan, &name, &mut entry, stats)?;
     }
@@ -678,9 +745,18 @@ fn extract_7z(
     plan: &Plan,
     stats: &mut Stats,
 ) -> AppResult<()> {
-    let file = File::open(archive_path).with_context(|| format!("无法打开 {}", archive_path.display()))?;
-    let mut reader = ArchiveReader::new(file, Password::empty())
-        .map_err(|e| AppError::msg(format!("无法读取 7z：{}（{e}）", archive_path.display())))?;
+    let file = File::open(archive_path).with_context(|| {
+        crate::i18n::tr(
+            format!("无法打开 {}", archive_path.display()),
+            format!("Failed to open {}", archive_path.display()),
+        )
+    })?;
+    let mut reader = ArchiveReader::new(file, Password::empty()).map_err(|e| {
+        AppError::msg(crate::i18n::tr(
+            format!("无法读取 7z：{}（{e}）", archive_path.display()),
+            format!("Failed to read 7z: {} ({e})", archive_path.display()),
+        ))
+    })?;
     reader
         .for_each_entries(|entry, data| {
             if entry.is_directory() {
@@ -691,7 +767,12 @@ fn extract_7z(
             })?;
             Ok(true)
         })
-        .map_err(|e| AppError::msg(format!("解压 7z 失败：{e}")))?;
+        .map_err(|e| {
+            AppError::msg(crate::i18n::tr(
+                format!("解压 7z 失败：{e}"),
+                format!("Failed to extract 7z: {e}"),
+            ))
+        })?;
     Ok(())
 }
 
@@ -766,17 +847,22 @@ fn extract_into_mod(
     plan: &Plan,
 ) -> AppResult<ModEntry> {
     if !archive_path.is_file() {
-        return Err(AppError::msg(format!(
-            "找不到 Mod 压缩包：{}",
-            archive_path.display()
+        return Err(AppError::msg(crate::i18n::tr(
+            format!("找不到 Mod 压缩包：{}", archive_path.display()),
+            format!("Mod archive not found: {}", archive_path.display()),
         )));
     }
-    fs::create_dir_all(mods_dir).with_context(|| "无法创建 mods 目录".to_string())?;
+    fs::create_dir_all(mods_dir).with_context(|| {
+        crate::i18n::tr("无法创建 mods 目录", "Failed to create the mods directory")
+    })?;
     let mod_id = new_id("m");
     let temp_dir = mods_dir.join(format!("{mod_id}.partial"));
     let final_dir = mods_dir.join(&mod_id);
     if temp_dir.exists() || final_dir.exists() {
-        return Err(AppError::msg("生成的 Mod 标识发生冲突，请重试"));
+        return Err(AppError::msg(crate::i18n::tr(
+            "生成的 Mod 标识发生冲突，请重试",
+            "Generated mod id collided; please try again",
+        )));
     }
     fs::create_dir_all(&temp_dir)?;
 
@@ -801,11 +887,15 @@ fn extract_into_mod(
     if stats.data_files == 0 && stats.root_files == 0 {
         let _ = fs::remove_dir_all(&temp_dir);
         if stats.config_files > 0 {
-            return Err(AppError::msg(
+            return Err(AppError::msg(crate::i18n::tr(
                 "这个压缩包只包含 INI 配置，配置已写入当前实例，没有需要安装的 Mod 文件",
-            ));
+                "This archive only contains INI configuration; it was written into the current instance and there are no mod files to install",
+            )));
         }
-        return Err(AppError::msg("压缩包中没有可安装的文件"));
+        return Err(AppError::msg(crate::i18n::tr(
+            "压缩包中没有可安装的文件",
+            "The archive contains no installable files",
+        )));
     }
 
     if stats.data_files == 0 {
@@ -816,14 +906,18 @@ fn extract_into_mod(
     }
 
     let plugin_headers = collect_plugins(&temp_dir);
-    fs::rename(&temp_dir, &final_dir)
-        .with_context(|| format!("无法完成 Mod 安装：{}", final_dir.display()))?;
+    fs::rename(&temp_dir, &final_dir).with_context(|| {
+        crate::i18n::tr(
+            format!("无法完成 Mod 安装：{}", final_dir.display()),
+            format!("Failed to finish the mod installation: {}", final_dir.display()),
+        )
+    })?;
 
     let name = archive_path
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "未命名 Mod".to_string());
+        .unwrap_or_else(|| crate::i18n::tr("未命名 Mod", "Unnamed Mod"));
     Ok(ModEntry {
         id: mod_id,
         name,

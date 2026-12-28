@@ -9,6 +9,7 @@
   } from "../types";
   import { api, errorText } from "../api";
   import { fileName, formatBytes } from "../format";
+  import { t } from "../i18n.svelte";
   import { toast } from "../toast.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -27,12 +28,12 @@
     choices: WizardChoice[];
   };
 
-  const KIND_OPTIONS: { value: ArchiveGroupKind; label: string }[] = [
-    { value: "data", label: "游戏 Data 目录" },
-    { value: "root", label: "游戏根目录" },
-    { value: "config", label: "实例配置（INI）" },
-    { value: "skip", label: "跳过不安装" }
-  ];
+  const KIND_OPTIONS = $derived<{ value: ArchiveGroupKind; label: string }[]>([
+    { value: "data", label: t("游戏 Data 目录", "Game Data folder") },
+    { value: "root", label: t("游戏根目录", "Game root folder") },
+    { value: "config", label: t("实例配置（INI）", "Instance config (INI)") },
+    { value: "skip", label: t("跳过不安装", "Do not install") }
+  ]);
 
   let installing = $state<{ current: number; total: number; name: string } | null>(null);
   let scanning = $state<{ current: number; total: number; name: string } | null>(null);
@@ -52,7 +53,7 @@
       const paths = await api.pickArchives();
       if (paths.length > 0) await installPaths(paths);
     } catch (error) {
-      toast.error(errorText(error), "导入失败");
+      toast.error(errorText(error), t("导入失败", "Import failed"));
     }
   }
 
@@ -94,7 +95,7 @@
   async function installPaths(paths: string[]) {
     const archives = paths.filter((path) => /\.(zip|7z)$/i.test(path));
     if (archives.length === 0) {
-      toast.error("请选择 .zip 或 .7z 格式的 Mod 压缩包");
+      toast.error(t("请选择 .zip 或 .7z 格式的 Mod 压缩包", "Choose .zip or .7z mod archives"));
       return;
     }
     const instanceId = detail.summary.id;
@@ -126,7 +127,10 @@
           resolveWizard = null;
           wizard = null;
           queue = queue.slice(1);
-          toast.error(`${label}：${errorText(error)}`, "安装失败");
+          toast.error(
+            t(`${label}：${errorText(error)}`, `${label}: ${errorText(error)}`),
+            t("安装失败", "Install failed")
+          );
         }
       }
     } finally {
@@ -134,7 +138,7 @@
       installing = null;
     }
     if (succeeded > 0) {
-      toast.success(`已导入 ${succeeded} 个 Mod`);
+      toast.success(t(`已导入 ${succeeded} 个 Mod`, `Imported ${succeeded} mod(s)`));
     }
   }
 
@@ -143,7 +147,7 @@
       const updated = await api.setModEnabled(detail.summary.id, mod.id, enabled);
       onUpdate(updated);
     } catch (error) {
-      toast.error(errorText(error), "无法切换 Mod");
+      toast.error(errorText(error), t("无法切换 Mod", "Cannot toggle mod"));
     }
   }
 
@@ -152,7 +156,7 @@
       const updated = await api.moveMod(detail.summary.id, mod.id, direction);
       onUpdate(updated);
     } catch (error) {
-      toast.error(errorText(error), "无法调整顺序");
+      toast.error(errorText(error), t("无法调整顺序", "Cannot reorder"));
     }
   }
 
@@ -162,10 +166,10 @@
     try {
       const updated = await api.removeMod(detail.summary.id, removeTarget.id);
       onUpdate(updated);
-      toast.success(`已移除 ${removeTarget.name}`);
+      toast.success(t(`已移除 ${removeTarget.name}`, `Removed ${removeTarget.name}`));
       removeTarget = null;
     } catch (error) {
-      toast.error(errorText(error), "移除失败");
+      toast.error(errorText(error), t("移除失败", "Remove failed"));
     } finally {
       removing = false;
     }
@@ -175,7 +179,10 @@
 <div class="mods-toolbar">
   <div class="toolbar-copy">
     <h3>Mod</h3>
-    <p>支持 .zip / .7z 本地导入；导入前会预扫描压缩包并按文件类型归类，确认后再安装，只影响当前实例。排在列表顶部的 Mod 文件优先级更高；新导入的 Mod 默认排在底部（最低优先级）。</p>
+    <p>{t(
+      "支持 .zip / .7z 本地导入；导入前会预扫描压缩包并按文件类型归类，确认后再安装，只影响当前实例。排在列表顶部的 Mod 文件优先级更高；新导入的 Mod 默认排在底部（最低优先级）。",
+      "Supports local .zip / .7z archives. Each archive is pre-scanned and grouped by file type for confirmation before installing, and only this instance is affected. Mods higher in the list win conflicts; newly imported mods are added at the bottom (lowest priority)."
+    )}</p>
   </div>
   <div class="toolbar-actions">
     <button class="btn btn-primary" onclick={importMods} disabled={isBusy}>
@@ -184,7 +191,7 @@
       {:else}
         <Icon name="upload" size={15} />
       {/if}
-      导入 Mod
+      {t("导入 Mod", "Import Mods")}
     </button>
   </div>
 </div>
@@ -192,8 +199,13 @@
 {#if busyProgress}
   <div class="install-panel">
     <span class="spinner" style="width: 15px; height: 15px;"></span>
-    <span>正在{busyProgress === installing ? "安装" : "扫描"} {busyProgress.current} / {busyProgress.total}：{busyProgress.name}</span>
-    <span class="muted">请不要关闭启动器</span>
+    <span>
+      {t(
+        `正在${busyProgress === installing ? "安装" : "扫描"} ${busyProgress.current} / ${busyProgress.total}：${busyProgress.name}`,
+        `${busyProgress === installing ? "Installing" : "Scanning"} ${busyProgress.current} / ${busyProgress.total}: ${busyProgress.name}`
+      )}
+    </span>
+    <span class="muted">{t("请不要关闭启动器", "Please keep the launcher open")}</span>
     <div class="modal-progress"><span style={`width: ${(busyProgress.current / busyProgress.total) * 100}%`}></span></div>
   </div>
 {/if}
@@ -201,10 +213,13 @@
 {#if detail.mods.length === 0}
   <div class="empty-state">
     <div class="empty-icon"><Icon name="package" size={24} /></div>
-    <h3>这个实例是干净的</h3>
-    <p>把本地 .zip / .7z 压缩包导入进来。每个 Mod 都会单独存放，启用与停用不会污染共享本体。</p>
+    <h3>{t("这个实例是干净的", "This instance is clean")}</h3>
+    <p>{t(
+      "把本地 .zip / .7z 压缩包导入进来。每个 Mod 都会单独存放，启用与停用不会污染共享本体。",
+      "Import local .zip / .7z archives. Each mod is stored separately, so enabling or disabling it never touches the shared game base."
+    )}</p>
     <button class="btn btn-primary" onclick={importMods} disabled={isBusy}>
-      <Icon name="plus" size={15} />导入第一个 Mod
+      <Icon name="plus" size={15} />{t("导入第一个 Mod", "Import your first mod")}
     </button>
   </div>
 {:else}
@@ -215,17 +230,19 @@
         <div class="mod-main">
           <div class="mod-name" title={mod.name}>{mod.name}</div>
           <div class="mod-badges">
-            <span class="tag">{mod.plugins.length} 插件</span>
-            {#if mod.rootFileCount > 0}<span class="tag">根目录 {mod.rootFileCount}</span>{/if}
-            <span class="tag">{mod.fileCount} 文件</span>
+            <span class="tag">{t(`${mod.plugins.length} 插件`, `${mod.plugins.length} plugins`)}</span>
+            {#if mod.rootFileCount > 0}
+              <span class="tag">{t(`根目录 ${mod.rootFileCount}`, `Root ${mod.rootFileCount}`)}</span>
+            {/if}
+            <span class="tag">{t(`${mod.fileCount} 文件`, `${mod.fileCount} files`)}</span>
             <span class="tag">{formatBytes(mod.sizeBytes)}</span>
           </div>
         </div>
         <div class="mod-actions">
           <button
             class="btn-icon"
-            title="提高优先级"
-            aria-label="提高优先级"
+            title={t("提高优先级", "Increase priority")}
+            aria-label={t("提高优先级", "Increase priority")}
             onclick={() => move(mod, 1)}
             disabled={index === 0}
           >
@@ -233,14 +250,14 @@
           </button>
           <button
             class="btn-icon"
-            title="降低优先级"
-            aria-label="降低优先级"
+            title={t("降低优先级", "Decrease priority")}
+            aria-label={t("降低优先级", "Decrease priority")}
             onclick={() => move(mod, -1)}
             disabled={index === detail.mods.length - 1}
           >
             <Icon name="chevronDown" size={16} />
           </button>
-          <label class="switch" title={mod.enabled ? "停用" : "启用"}>
+          <label class="switch" title={mod.enabled ? t("停用", "Disable") : t("启用", "Enable")}>
             <input
               type="checkbox"
               checked={mod.enabled}
@@ -250,8 +267,8 @@
           </label>
           <button
             class="btn-icon danger"
-            title="移除"
-            aria-label="移除"
+            title={t("移除", "Remove")}
+            aria-label={t("移除", "Remove")}
             onclick={() => (removeTarget = mod)}
           >
             <Icon name="trash" size={16} />
@@ -264,24 +281,27 @@
 
 <Modal
   open={wizard !== null}
-  title="导入 Mod"
-  subtitle="预扫描完成，请确认各分组的安装位置。"
+  title={t("导入 Mod", "Import Mods")}
+  subtitle={t("预扫描完成，请确认各分组的安装位置。", "Pre-scan complete. Confirm where each group should be installed.")}
   width="760px"
   onClose={cancelWizard}
 >
   {#if wizard}
     <div class="archive-summary">
       <strong class="archive-name" title={wizard.path}>{fileName(wizard.path)}</strong>
-      <span class="tag">{wizard.preview.totalFiles} 个文件</span>
+      <span class="tag">{t(`${wizard.preview.totalFiles} 个文件`, `${wizard.preview.totalFiles} files`)}</span>
       <span class="tag">{formatBytes(wizard.preview.totalBytes)}</span>
-      {#if wizard.preview.fomodPresent}<span class="tag gold">含 FOMOD</span>{/if}
+      {#if wizard.preview.fomodPresent}<span class="tag gold">{t("含 FOMOD", "FOMOD included")}</span>{/if}
     </div>
 
     {#if wizard.preview.fomodRequiresChoice}
       <div class="notice-strip import-notice">
         <span class="notice-icon"><Icon name="alert" size={15} /></span>
         <span>
-          该 FOMOD 含可选文件组，当前会按你选择的分类安装全部文件，如需精细选择请先用其他工具安装。
+          {t(
+            "该 FOMOD 含可选文件组，当前会按你选择的分类安装全部文件，如需精细选择请先用其他工具安装。",
+            "This FOMOD contains optional file groups. All files will be installed according to the categories you choose; use another tool first if you need fine-grained selection."
+          )}
         </span>
       </div>
     {/if}
@@ -294,15 +314,17 @@
     {/each}
 
     {#if wizard.choices.length === 0}
-      <p class="muted empty-groups">压缩包内没有可安装的文件</p>
+      <p class="muted empty-groups">{t("压缩包内没有可安装的文件", "The archive contains no installable files")}</p>
     {:else}
       <div class="group-list">
         {#each wizard.choices as choice (choice.prefix)}
           <div class="group-row">
             <div class="group-main">
               <div class="group-head">
-                <span class="group-prefix">{choice.prefix || "压缩包根目录的散落文件"}</span>
-                <span class="tag">{choice.group.fileCount} 个文件</span>
+                <span class="group-prefix">
+                  {choice.prefix || t("压缩包根目录的散落文件", "Loose files at the archive root")}
+                </span>
+                <span class="tag">{t(`${choice.group.fileCount} 个文件`, `${choice.group.fileCount} files`)}</span>
                 <span class="tag">{formatBytes(choice.group.sizeBytes)}</span>
               </div>
               {#if choice.group.samples.length > 0}
@@ -315,7 +337,10 @@
               <select
                 bind:value={choice.kind}
                 disabled={installing !== null}
-                aria-label={`${choice.prefix || "压缩包根目录的散落文件"} 的安装位置`}
+                aria-label={t(
+                  `${choice.prefix || "压缩包根目录的散落文件"} 的安装位置`,
+                  `Install location for ${choice.prefix || "loose files at the archive root"}`
+                )}
               >
                 {#each KIND_OPTIONS as option (option.value)}
                   <option value={option.value}>{option.label}</option>
@@ -328,20 +353,23 @@
       </div>
     {/if}
 
-    <p class="muted config-hint">仅当压缩包内含 INI 预设时使用，会写入本实例配置</p>
+    <p class="muted config-hint">{t(
+      "仅当压缩包内含 INI 预设时使用，会写入本实例配置",
+      "Only needed when the archive contains INI presets; they are written to this instance configuration"
+    )}</p>
   {/if}
   {#snippet footer()}
-    <button class="btn" onclick={cancelWizard} disabled={installing !== null}>取消</button>
+    <button class="btn" onclick={cancelWizard} disabled={installing !== null}>{t("取消", "Cancel")}</button>
     <button class="btn btn-primary" onclick={confirmWizard} disabled={installing !== null}>
       {#if installing}<span class="spinner" style="width: 14px; height: 14px;"></span>{/if}
-      开始导入
+      {t("开始导入", "Start import")}
     </button>
   {/snippet}
 </Modal>
 
 <Modal
   open={removeTarget !== null}
-  title="移除 Mod"
+  title={t("移除 Mod", "Remove Mod")}
   width="440px"
   onClose={() => {
     if (!removing) removeTarget = null;
@@ -349,14 +377,17 @@
 >
   <div class="modal-icon-badge danger"><Icon name="trash" size={19} /></div>
   <div class="modal-copy">
-    将从本实例中删除 <strong>{removeTarget?.name ?? "这个 Mod"}</strong> 的文件与配置。
-    这不会影响共享游戏本体，也不会影响其他实例。
+    {t("将从本实例中删除 ", "This will delete the files and config of ")}<strong>{removeTarget?.name ?? t("这个 Mod", "this mod")}</strong>{t(" 的文件与配置。", " from this instance.")}
+    {t(
+      "这不会影响共享游戏本体，也不会影响其他实例。",
+      "It does not affect the shared game base or any other instance."
+    )}
   </div>
   <div class="form-actions" style="margin-top:20px;">
-    <button class="btn" onclick={() => (removeTarget = null)} disabled={removing}>取消</button>
+    <button class="btn" onclick={() => (removeTarget = null)} disabled={removing}>{t("取消", "Cancel")}</button>
     <button class="btn btn-danger" onclick={confirmRemove} disabled={removing}>
       {#if removing}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
-      确认移除
+      {t("确认移除", "Confirm removal")}
     </button>
   </div>
 </Modal>

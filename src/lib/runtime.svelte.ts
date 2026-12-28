@@ -1,6 +1,7 @@
 import { api, errorText } from "./api";
 import { errorDialog } from "./errorDialog.svelte";
 import { formatDurationShort } from "./format";
+import { t } from "./i18n.svelte";
 import type { GameDialog, RunningGame, RuntimeStatus } from "./types";
 
 const POLL_INTERVAL_MS = 1500;
@@ -29,21 +30,37 @@ function notifyGameError(
 
   const logPath = dialog.logPath ?? fallbackLogPath;
   const lines = [
-    "游戏运行期间检测到游戏进程弹出的错误对话框：",
+    t(
+      "游戏运行期间检测到游戏进程弹出的错误对话框：",
+      "An error dialog was detected while the game was running:"
+    ),
     "",
     `【${dialog.title}】`,
     dialog.message,
     ""
   ];
-  if (durationMs > 0) lines.push(`游戏会话时长：${formatDurationShort(durationMs)}。`);
-  if (logPath) lines.push(`错误记录：${logPath}`);
+  if (durationMs > 0) {
+    lines.push(
+      t(
+        `游戏会话时长：${formatDurationShort(durationMs)}。`,
+        `Session length: ${formatDurationShort(durationMs)}.`
+      )
+    );
+  }
+  if (logPath) lines.push(t(`错误记录：${logPath}`, `Error log: ${logPath}`));
   lines.push(
     "",
-    "这通常由 Mod / SKSE 插件与游戏版本不匹配或缺少前置引起（例如 1.5.97 本体使用了 AE 版插件）。",
-    "可点击“导出错误信息”生成包含该弹窗内容和相关日志的诊断报告。"
+    t(
+      "这通常由 Mod / SKSE 插件与游戏版本不匹配或缺少前置引起（例如 1.5.97 本体使用了 AE 版插件）。",
+      "This is usually caused by a Mod or SKSE plugin that does not match the game version, or by a missing dependency (for example, using AE plugins with a 1.5.97 game)."
+    ),
+    t(
+      "可点击“导出错误信息”生成包含该弹窗内容和相关日志的诊断报告。",
+      "Choose “Export error info” to generate a report that contains this dialog and the related logs."
+    )
   );
   errorDialog.show({
-    title: `游戏内错误提示：${dialog.title}`,
+    title: t(`游戏内错误提示：${dialog.title}`, `In-game error: ${dialog.title}`),
     message: lines.join("\n"),
     instanceId
   });

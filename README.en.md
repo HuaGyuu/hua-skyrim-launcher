@@ -1,0 +1,195 @@
+# HSL · Hua Skyrim Launcher
+
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.html)
+[![GitHub release](https://img.shields.io/github/v/release/HuaGyuu/hua-skyrim-launcher)](https://github.com/HuaGyuu/hua-skyrim-launcher/releases)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-2f7ff0.svg)](#)
+[![GitHub stars](https://img.shields.io/github/stars/HuaGyuu/hua-skyrim-launcher)](https://github.com/HuaGyuu/hua-skyrim-launcher)
+
+[简体中文](README.md) | English
+
+**HSL** (**Hua Skyrim Launcher**, Chinese name 花际启动器) is a lightweight instance launcher for *The Elder Scrolls V: Skyrim Special Edition*.
+
+It does not provide game downloads; it uses a game base that you prepare yourself. On top of that shared base you can create
+multiple instances that are isolated from one another. Each instance has its own Mods, saves, INI files, plugin list, and root layer.
+At launch, SKSE enters the selected instance. The current instance's Mod files are never written back to the shared base, and saves
+are never shared with other instances.
+
+> Current version: `0.1.7` · License: GPL-3.0-or-later · Platform: Windows 10/11 x64
+>
+> Releases and installers: [github.com/HuaGyuu/hua-skyrim-launcher/releases](https://github.com/HuaGyuu/hua-skyrim-launcher/releases)
+
+## Screenshots
+
+The default look is a white base with a Skyrim blue accent. In Settings you can switch between the "Clear Sky" (light) and "Nightfall" (dark) themes, as well as five accent colors: blue, cyan, purple, gold, and rose. The interface is available in Simplified Chinese and English, and switching languages takes effect immediately.
+
+![Light home screen](docs/screenshots/home-light.png)
+
+![Light instance page](docs/screenshots/instance-light.png)
+
+![Choosing a save source when creating an instance](docs/screenshots/create-instance.png)
+
+![Importing saves from another instance](docs/screenshots/saves-import.png)
+
+![Light settings page](docs/screenshots/settings-light.png)
+
+![Dark settings page](docs/screenshots/settings-dark.png)
+
+## Features
+
+- **One shared base, isolated instances**: A single Skyrim SE game base can serve multiple instances; each instance keeps its own `mods`, `saves`, `config`, `plugins.txt`, and `overwrite`.
+- **Automatic game base detection**: Automatically checks the Steam registry, Steam library folders, Bethesda registry keys, and common installation locations. You can also point it to a folder manually at any time.
+- **Choose a save source when creating an instance**: Pick "New saves" to start with an empty set of saves, or "Reuse Steam cloud saves" to copy the saves already synced with Steam Cloud from `Documents\My Games\Skyrim Special Edition\Saves` into the new instance (the original saves are not modified).
+- **Running status and stopping the game**: The launcher monitors a game session through the liveness of the USVFS helper process. While the game is running, the home card and the "Launch Game" button on the instance page change to "Stop Game" and show the elapsed time. Stopping ends the game process tree for that instance only and does not affect other instances. If you close and reopen the launcher, it does its best to reattach to game sessions that are still running (session records are kept in `runtime/sessions/` under the Data Directory).
+- **In-game error dialog capture**: Watches for error dialogs raised by the game process (for example, `skee64.dll` plugin errors, version mismatches, or a missing Address Library), shows the error in the launcher immediately, and writes the dialog text to the instance's `logs/game-error-*.log`. These entries are also included in the "Export diagnostics" report, so failures are no longer silent and unlogged.
+- **Pre-launch Compatibility Check**: Before launching the game, the launcher automatically checks enabled Mods: whether SKSE runtime DLLs match the game base version (for example, AE SKSE 2.3.1 enabled on a 1.5.97 base), whether an SKSE script package overwrites `Data\Scripts`, whether RaceMenu SE and AE builds are mixed, and whether Address Library provides a database that matches the game base. When an issue is found, a dialog explains the cause and suggests what to do; you can resolve it first or choose "Launch anyway". The instance overview also shows the preflight result, and you can re-run the check at any time.
+- **Instance Error Center**: The "Error Center" in the instance overview collects Compatibility Check findings, system dialog records, and error summaries from SKSE, RaceMenu (skee64), CrashLogger, and Papyrus logs. Expand an entry to read the original log. At the end of every game session, SKSE, Papyrus, and crash logs from the shared Documents folder are saved as per-instance snapshots under `logs/skse-*/`. From the Error Center you can also turn Papyrus script logging for the instance on or off with one click (this writes `[Papyrus] bEnableLogging` to the instance's `config\Skyrim.ini`).
+- **Playtime tracking**: Automatically accumulates playtime for each instance (settled when the game exits or is stopped). The "Stats" page shows total playtime, a ranking of instances by playtime and their share, the last played time, and any game currently running.
+- **In-app update checks and downloads**: "Software update" in Settings checks GitHub for the latest Release. When a new version is available, it shows the release notes and installer size, downloads the installer in-app with a progress bar, and starts it (in `/UPDATE` mode, which preserves existing data and the installation location).
+- **Changeable Data Directory**: Settings can migrate the Data Directory to any empty folder: existing instances, Mods, saves, and settings are copied automatically (the old directory is left in place as a backup), and `%APPDATA%\HuaSkyrimLauncher\data-root.txt` is written to remember the new location. You can also restore the default directory. Migration is not allowed while the game is running. The current Data Directory can also be opened directly from Settings.
+- **Import saves between instances**: On an instance's "Saves" page you can import saves from another instance into the current one. Current saves are backed up automatically before the import, and a same-named `.ess` file is never overwritten.
+- **Delete saves**: Every save card on the instance's "Saves" page has a delete button. After you confirm, the `.ess` save and its same-named `.skse` co-save are deleted. Before deleting, the current saves are backed up automatically (the backup appears in the "Backups" list, and older backups are not removed). Deleting saves is not allowed while the game is running. A deleted save itself cannot be undone; only the copy in a backup can be recovered.
+- **Automatic repair of missing masters**: If a plugin's missing master happens to be provided by an imported (but disabled) Mod, the launcher automatically enables that Mod when importing Mods or launching the game, and moves it ahead of the Mod that depends on it. The overview also provides an "Auto-fix masters" button.
+- **Error details and export**: Errors such as launch failures show full details that you can copy or export as a diagnostic report. The report includes the instance's Mod/plugin lists, missing masters, the latest launch log, SKSE logs, and crash logs. The instance page also has an "Export diagnostics" button, so you can export troubleshooting material after an in-game plugin error as well.
+- **Universal Mod import wizard**: Supports `.zip` and `.7z`. Before importing, the archive is pre-scanned and its entries are automatically classified by top-level folder into game `Data`, game root, instance configuration INI (written to that instance's `config/`), or skip. The wizard shows file counts and sample paths for each group, and you can change each group's category manually before installing. With USVFS, an imported modpack or requirement bundle takes effect only as a single Mod in that instance; other instances and the shared base are unaffected. FOMOD archives are classified by file type only and their option scripts are not executed; `.rar` is still not supported.
+- **Enable, disable, and priority**: Override priority follows list order; Mods near the top of the list win. Newly imported Mods are placed at the bottom of the list by default (largest priority number, lowest priority), so they do not override existing Mods right away.
+- **Plugin list and master checks**: Reads MAST records from TES4 plugin headers, sorts plugins by master dependencies, and blocks launch with an explanation when a missing master is found.
+- **Isolated saves and automatic backups**: Each instance uses its own virtual save directory. Existing saves are backed up automatically before launch (the 12 most recent automatic backups are kept), and you can also back up manually.
+- **Isolated INI files**: Each instance has its own `Skyrim.ini` and `SkyrimPrefs.ini`; the configuration in the real Documents folder is never changed.
+- **Per-instance ENB / ReShade / DLSS layers**: Files outside `Data` can be imported as root Mods and apply only to the current instance.
+- **Polished desktop experience**: A custom frameless title bar, a white base with a blue accent, switchable light/dark themes and five accent colors, instance cards, and animated pages, tabs, dialogs, and lists. `prefers-reduced-motion` is supported.
+- **Bilingual interface (Simplified Chinese / English)**: Settings offers an "Interface Language" switch (简体中文 / English). Changes take effect immediately and are remembered; the entire interface, messages, backend errors, Compatibility Check, and Error Center follow the selected language. On first launch, when no preference has been saved, the launcher follows the system language (Chinese on Chinese systems, English elsewhere).
+- **No blank window at startup**: The main window is shown only after the frontend has painted its first frame (with a timeout fallback), so you no longer see an empty dark window first.
+
+### Current Limitations
+
+- FOMOD option scripts are not executed: when a `fomod/` folder is detected it is skipped by default, and the remaining files are classified by top-level folder (you can change this in the wizard). For Mods that need fine-grained options, use another tool first, or reorganize the option files into an ordinary directory structure before importing.
+- `.rar` is not supported yet; convert it to `.zip` / `.7z`.
+- Load order uses a deterministic sort of official masters first, then plugin master dependencies, then Mod priority. LOOT rule databases are not integrated yet, and conflict patches are not generated.
+- There is no UI yet for disabling an individual plugin, and still no one-click way to restore historical backups. To recover a backup, copy it manually from the instance's `backups\saves\` folder in the Data Directory. A deleted save cannot be undone; only copies in backups can be recovered.
+- ENB / ReShade / game base files already present in the game root belong to the shared layer. To isolate them per instance, import them as root Mods into the instance and keep the shared base clean.
+- Playtime only counts game sessions **started by the launcher**, and is settled when the game exits or is stopped. If the launcher is closed while the game is running, the time is credited on the next launcher start using the last heartbeat timestamp. Time from games started directly in Steam is not counted.
+- In-game error dialog capture only covers Windows standard dialogs (`#32770`) that belong to games started by the launcher and are created by the game process tree; it does not capture in-game rendered UI (such as SkyUI notifications or RaceMenu's custom "SKSE script version mismatch" message) or dialogs from other tool processes. For such custom messages that leave no logs, the Compatibility Check before launch looks for common causes in advance (SKSE runtime/script version, RaceMenu SE/AE, Address Library).
+- Papyrus logs are written by the game to the shared `Documents\My Games\Skyrim Special Edition\Logs\Script` folder. At the end of a game session, the launcher snapshots them, together with SKSE / CrashLogger logs, into `logs\skse-*/` for that instance; logs produced by running the game directly outside the launcher are not included in instance snapshots.
+- Update checks need access to GitHub; if the network is restricted, the check reports a failure without affecting other features.
+- An instance is bound to one registered game base; if you manage both 1.5.97 and 1.6.x, register two separate game bases.
+- "Reuse Steam cloud saves" only copies locally available Steam Cloud saves into the instance when it is created; after that, instance saves are stored locally and independently. The launcher never writes instance saves back to Steam Cloud or syncs them there.
+- **Mods and SKSE plugins must match the game base version**: For example, a 1.5.97 base should use SE SKSE 2.0.20, SE RaceMenu, and the matching Address Library. AE builds such as RaceMenu Anniversary Edition 0.5.x, the AE build of OpenRaceMenu, and SKSE64 2.3.1 (`skse64_1_7_104.dll`) cannot be used with 1.5.97, or plugin errors such as `skee64.dll ... failed to open address library file` will occur.
+- Error messages raised by in-game plugins (such as `skee64.dll` errors) are displayed directly by the game process and cannot be intercepted by the launcher. Use "Export diagnostics" on the instance page to collect SKSE and crash logs for troubleshooting.
+
+## Usage
+
+1. Prepare a clean **Skyrim Special Edition** game base through Steam, and install **SKSE** matching the game version.
+2. Launch HSL (Hua Skyrim Launcher) and click "Scan for game base"; you can also manually choose the folder containing `SkyrimSE.exe` and `Data\Skyrim.esm`.
+3. Create an instance, set its name and accent color, and choose "New saves" or "Reuse Steam cloud saves".
+4. On the instance's "Mods" page, click "Import Mods" and select `.zip` / `.7z` archives. In the import wizard, confirm the pre-scanned top-level categories (game Data / game root / instance configuration INI / skip), then start the import; afterwards you can adjust each Mod's enabled state and priority. On the "Saves" page you can import saves from other instances, back up manually, or delete saves (deleting automatically backs up the current saves first and also removes the same-named `.skse` co-save).
+5. Click "Launch Game". The launcher prepares USVFS mappings and starts the game through `skse64_loader.exe`. While it is running, the button changes to "Stop Game"; you can end that instance's game at any time, and playtime is settled automatically. If the game shows a plugin error dialog, the launcher captures it and notifies you.
+6. The "Stats" page in the sidebar shows total playtime and playtime for each instance. In "Settings" you can check for updates, change or open the Data Directory, switch the interface language, and adjust the theme and appearance.
+
+By default, launcher data is stored in:
+
+```text
+%LOCALAPPDATA%\hua-skyrim-launcher\
+  config.json
+  instances\<Instance ID>\
+    instance.json
+    mods\<Mod ID>\data|root
+    saves\
+    config\          # virtual "Documents\My Games\Skyrim Special Edition"
+    localappdata\    # virtual %LOCALAPPDATA%\Skyrim Special Edition
+    overwrite\data|root
+    logs\
+    backups\saves\
+  runtime\           # bundled USVFS launch helper and runtime
+```
+
+## Building
+
+### Requirements
+
+- Windows 10/11 x64
+- [Rust](https://rustup.rs/) stable MSVC toolchain
+- Node.js 20+ and pnpm
+- Visual Studio (with Desktop development with C++ and CMake; used to build the USVFS launch helper)
+- WebView2 Runtime (included with Windows 11; on Windows 10 it is usually installed with Edge)
+
+### Steps
+
+```powershell
+# 1. Frontend dependencies
+pnpm install
+
+# 2. Build the C++ USVFS launch helper (outputs to helper/bin)
+.\scripts\build-helper.ps1
+
+# 3. Run in development
+pnpm tauri dev
+
+# 4. Build only the executable
+pnpm tauri build --no-bundle
+
+# 5. Build the Windows NSIS installer (setup.exe)
+pnpm tauri build
+```
+
+The NSIS installer is written to `src-tauri\target\release\bundle\nsis\` with a filename like
+`Hua Skyrim Launcher_0.1.7_x64-setup.exe`.
+
+> In-app update checks rely on the `curl.exe` bundled with Windows to access the GitHub API and Release assets; `/UPDATE` install mode preserves the Data Directory, shortcuts, and the remembered installation location.
+
+The installer remembers the installation directory you last selected independently (it can recover it even if the uninstall registration is lost), and upgrades do not reset it to the default location.
+
+If the CMake generator for VS 18 runs into v143 toolset issues, `scripts/build-helper.ps1` automatically builds with
+the Visual Studio developer environment + Ninja instead; this is the currently verified path.
+
+### Tests
+
+```powershell
+cd src-tauri
+cargo test
+cd ..
+pnpm check
+pnpm build
+```
+
+## Architecture
+
+```text
+Svelte UI
+   │ Tauri commands
+Rust core (instances / Mods / plugins / saves / launch configuration)
+   │ generates TSV launch plan + embedded launch helper
+C++ USVFS helper (virtual filesystem visible only inside the game process tree)
+   └─ skse64_loader.exe → SkyrimSE.exe
+```
+
+- The game base itself participates in the mapping read-only; Mod directories and each instance's overwrite directory are layered onto `Data` and the game root by priority.
+- Saves are redirected through the per-instance `sLocalSavePath=Saves\__HSL_<id>__\`, and that virtual directory is mapped to the instance's `saves`.
+- `Skyrim.ini`, `SkyrimPrefs.ini`, `plugins.txt`, and `loadorder.txt` are redirected to the instance directory through file-level mappings.
+- New files created by the game or tools in `Data` / the game root are written to the instance's `overwrite` and never pollute the shared base.
+
+## License
+
+This project is released under the **GNU General Public License v3.0 or later** (GPL-3.0-or-later):
+
+- Full terms: [LICENSE](LICENSE) (the standard GNU GPL v3 text, unmodified)
+- Copyright (C) 2026 HuaGyuu
+- Third-party components and corresponding source code: see [NOTICE.md](NOTICE.md)
+
+## Third-Party and Licensing
+
+This project is released under the **GNU GPL v3 or later**; see [LICENSE](LICENSE) for the full terms and [NOTICE.md](NOTICE.md) for third-party notices.
+
+USVFS attribution notice (as required by the USVFS license):
+
+> **usvfs - User-Space Virtual File System, Copyright (C) Sebastian Herbord**
+>
+> ModOrganizer2 Team · <https://github.com/ModOrganizer2/usvfs>
+
+USVFS is licensed under GPLv3 with the additional permissions of GPLv3 Section 7; the corresponding source is in `third_party/usvfs/` (v0.5.7.2),
+and the SDK and runtime are in `third_party/usvfs-sdk/`. `helper/bin/` also bundles redistributable files from the Microsoft Visual C++
+runtime, which are subject to Microsoft's license; see `NOTICE.md` for details.
+
+## Acknowledgments
+
+- [Mod Organizer 2](https://github.com/ModOrganizer2/modorganizer) and the USVFS project: the virtual filesystem and a wealth of reference implementations for launching and mapping.
+- The authors of Svelte, Tauri, zip-rs, sevenz-rust2, rfd, and all other open-source dependencies.

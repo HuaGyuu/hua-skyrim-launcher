@@ -1,6 +1,7 @@
 <script lang="ts">
   import { ACCENTS, type Accent, type InstanceDetail } from "../types";
   import { api, errorText } from "../api";
+  import { accentLabel, t } from "../i18n.svelte";
   import Modal from "./Modal.svelte";
   import Icon from "./Icon.svelte";
   import RuneArt from "./RuneArt.svelte";
@@ -31,7 +32,7 @@
   async function submit(event?: SubmitEvent) {
     event?.preventDefault();
     if (!name.trim()) {
-      error = "给这个实例起个名字吧";
+      error = t("给这个实例起个名字吧", "Give this instance a name first");
       return;
     }
     busy = true;
@@ -49,8 +50,11 @@
 
 <Modal
   {open}
-  title="新建实例"
-  subtitle="每个实例都会拥有独立的 mods、存档、INI 与根目录层。"
+  title={t("新建实例", "New Instance")}
+  subtitle={t(
+    "每个实例都会拥有独立的 mods、存档、INI 与根目录层。",
+    "Each instance gets its own mods, saves, INI files and root-layer files."
+  )}
   width="540px"
   {onClose}
 >
@@ -58,37 +62,38 @@
     <div class={`create-preview accent-${accent}`}>
       <div class="preview-emblem"><Icon name="spark" size={21} /></div>
       <div>
-        <strong>{name.trim() || "未命名实例"}</strong>
+        <strong>{name.trim() || t("未命名实例", "Untitled instance")}</strong>
         <span>
-          {steamSaves ? "沿用 Steam 云存档 · 独立 Mod · 独立配置" : "从新存档开始 · 独立 Mod · 独立配置"}
+          {steamSaves
+            ? t("沿用 Steam 云存档 · 独立 Mod · 独立配置", "Steam cloud saves · Isolated mods · Isolated config")
+            : t("从新存档开始 · 独立 Mod · 独立配置", "Start with new saves · Isolated mods · Isolated config")}
         </span>
       </div>
       <div class="preview-art"><RuneArt size={140} /></div>
     </div>
 
     <div class="form-row">
-      <label class="field-label" for="instance-name">实例名称</label>
+      <label class="field-label" for="instance-name">{t("实例名称", "Instance name")}</label>
       <input
         id="instance-name"
         class="input"
         bind:value={name}
         maxlength="48"
-        placeholder="例如：纯净档、整合包、测试环境"
+        placeholder={t("例如：纯净档、整合包、测试环境", "e.g. Vanilla, Modpack, Testing")}
         autofocus
       />
     </div>
 
     <div class="form-row">
-      <span class="field-label">主题色</span>
+      <span class="field-label">{t("主题色", "Accent color")}</span>
       <div class="accent-picker">
         {#each ACCENTS as item}
           <button
             type="button"
-            class="accent-swatch"
-            class:selected={accent === item.id}
+            class={`accent-swatch${accent === item.id ? " selected" : ""}`}
             style={`--swatch:${item.color};`}
-            title={item.label}
-            aria-label={item.label}
+            title={accentLabel(item.id)}
+            aria-label={accentLabel(item.id)}
             onclick={() => (accent = item.id)}
           ></button>
         {/each}
@@ -96,8 +101,8 @@
     </div>
 
     <div class="form-row">
-      <span class="field-label">存档来源</span>
-      <div class="save-choices" role="radiogroup" aria-label="存档来源">
+      <span class="field-label">{t("存档来源", "Save source")}</span>
+      <div class="save-choices" role="radiogroup" aria-label={t("存档来源", "Save source")}>
         <button
           type="button"
           class={`save-choice${!steamSaves ? " selected" : ""}`}
@@ -107,8 +112,8 @@
         >
           <span class="save-choice-icon"><Icon name="file" size={17} /></span>
           <span class="save-choice-copy">
-            <strong>新存档</strong>
-            <small>从空存档开始，适合全新角色或纯净体验。</small>
+            <strong>{t("新存档", "New saves")}</strong>
+            <small>{t("从空存档开始，适合全新角色或纯净体验。", "Start with no saves, ideal for a new character or a clean playthrough.")}</small>
           </span>
           <span class={`save-choice-radio${!steamSaves ? " on" : ""}`}></span>
         </button>
@@ -121,16 +126,17 @@
         >
           <span class="save-choice-icon"><Icon name="database" size={17} /></span>
           <span class="save-choice-copy">
-            <strong>沿用 Steam 云存档</strong>
-            <small>在创建时复制本机已与 Steam 云同步的 Skyrim SE 存档到新实例，不修改原存档。</small>
+            <strong>{t("沿用 Steam 云存档", "Reuse Steam cloud saves")}</strong>
+            <small>{t("在创建时复制本机已与 Steam 云同步的 Skyrim SE 存档到新实例，不修改原存档。", "Copy Skyrim SE saves that are already synced with Steam on this PC into the new instance. The original saves are not modified.")}</small>
           </span>
           <span class={`save-choice-radio${steamSaves ? " on" : ""}`}></span>
         </button>
       </div>
       <p class="save-source-hint">
-        “沿用 Steam 云存档”只会在创建实例时把本机
-        <code>Documents\My Games\Skyrim Special Edition\Saves</code>
-        中已同步的存档复制到该实例，原存档不会被修改；之后实例的存档独立保存在本地，不会自动回写 Steam 云。
+        {t(
+          "“沿用 Steam 云存档”只会在创建实例时把本机 Documents\\My Games\\Skyrim Special Edition\\Saves 中已同步的存档复制到该实例，原存档不会被修改；之后实例的存档独立保存在本地，不会自动回写 Steam 云。",
+          "“Reuse Steam cloud saves” only copies already-synced saves from Documents\\My Games\\Skyrim Special Edition\\Saves on this PC into the instance when it is created; the originals are not modified. After that, the instance keeps its own saves locally and never writes back to Steam Cloud."
+        )}
       </p>
     </div>
 
@@ -141,10 +147,10 @@
     {/if}
 
     <div class="form-actions">
-      <button type="button" class="btn" onclick={onClose} disabled={busy}>取消</button>
+      <button type="button" class="btn" onclick={onClose} disabled={busy}>{t("取消", "Cancel")}</button>
       <button type="submit" class="btn btn-primary" disabled={busy}>
         {#if busy}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
-        创建实例
+        {t("创建实例", "Create Instance")}
       </button>
     </div>
   </form>

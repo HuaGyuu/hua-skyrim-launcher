@@ -1,5 +1,6 @@
 <script lang="ts">
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { t } from "../i18n.svelte";
   import Icon from "./Icon.svelte";
   import BrandMark from "./BrandMark.svelte";
 
@@ -45,21 +46,31 @@
     <span class="titlebar-mark"><BrandMark size={21} /></span>
     <span class="titlebar-word">HSL</span>
     <span class="titlebar-divider" data-tauri-drag-region></span>
-    <span class="titlebar-product" data-tauri-drag-region>Hua Skyrim Launcher</span>
+    <span class="titlebar-product" data-tauri-drag-region>{t("花际启动器", "Hua Skyrim Launcher")}</span>
   </div>
   <div class="titlebar-window-controls">
-    <button class="window-control" onclick={minimize} title="最小化" aria-label="最小化">
+    <button
+      class="window-control"
+      onclick={minimize}
+      title={t("最小化", "Minimize")}
+      aria-label={t("最小化", "Minimize")}
+    >
       <Icon name="minimize" size={14} />
     </button>
     <button
       class="window-control"
       onclick={toggleMaximize}
-      title={maximized ? "还原" : "最大化"}
-      aria-label={maximized ? "还原" : "最大化"}
+      title={maximized ? t("还原", "Restore") : t("最大化", "Maximize")}
+      aria-label={maximized ? t("还原", "Restore") : t("最大化", "Maximize")}
     >
       <Icon name={maximized ? "restore" : "maximize"} size={13} />
     </button>
-    <button class="window-control window-control-close" onclick={close} title="关闭" aria-label="关闭">
+    <button
+      class="window-control window-control-close"
+      onclick={close}
+      title={t("关闭", "Close")}
+      aria-label={t("关闭", "Close")}
+    >
       <Icon name="x" size={15} />
     </button>
   </div>

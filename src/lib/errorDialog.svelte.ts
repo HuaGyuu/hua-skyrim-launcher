@@ -1,3 +1,5 @@
+import { t } from "./i18n.svelte";
+
 export type ErrorDialogOptions = {
   title: string;
   message: string;
@@ -13,7 +15,7 @@ class ErrorDialogStore {
   version = $state(0);
 
   show(options: ErrorDialogOptions) {
-    this.title = options.title;
+    this.title = options.title || t("错误", "Error");
     this.message = options.message;
     this.instanceId = options.instanceId ?? null;
     this.version += 1;
