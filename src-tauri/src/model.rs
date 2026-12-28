@@ -174,6 +174,32 @@ pub struct OrderSnapshot {
     pub disabled_plugins: Vec<String>,
 }
 
+/// A named state preset (for example one ENB setup or one Community Shaders
+/// setup). Applying it restores the same fields an `OrderSnapshot` stores.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Preset {
+    pub id: String,
+    pub name: String,
+    /// `enb`, `cs` or `custom`.
+    pub kind: String,
+    #[serde(default)]
+    pub note: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub mods: Vec<SnapshotMod>,
+    pub plugin_order: Vec<String>,
+    pub disabled_plugins: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresetList {
+    pub presets: Vec<Preset>,
+    /// The preset whose stored state matches the instance right now.
+    pub active_id: Option<String>,
+}
+
 fn default_true() -> bool {
     true
 }

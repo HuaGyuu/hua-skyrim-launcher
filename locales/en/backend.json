@@ -258,5 +258,9 @@
   "官方 master 插件不能禁用": "Official master plugins cannot be disabled",
   "手动快照 {}": "Manual snapshot {}",
   "找不到这份排序快照": "Sort snapshot not found",
-  "插件名不能为空": "Plugin name cannot be empty"
+  "插件名不能为空": "Plugin name cannot be empty",
+  "已有同名预设：{}": "A preset with this name already exists: {}",
+  "找不到这个预设": "Preset not found",
+  "预设名称不能为空": "Preset name cannot be empty",
+  "预设数量已达上限（{} 个）": "Preset limit reached ({} presets)"
 }

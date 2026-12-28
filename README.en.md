@@ -14,7 +14,7 @@ multiple instances that are isolated from one another. Each instance has its own
 At launch, SKSE enters the selected instance. The current instance's Mod files are never written back to the shared base, and saves
 are never shared with other instances.
 
-> Current version: `0.1.20` · License: GPL-3.0-or-later · Platform: Windows 10/11 x64
+> Current version: `0.1.21` · License: GPL-3.0-or-later · Platform: Windows 10/11 x64
 >
 > Releases and installers: [github.com/HuaGyuu/hua-skyrim-launcher/releases](https://github.com/HuaGyuu/hua-skyrim-launcher/releases)
 
@@ -56,6 +56,7 @@ The default look is a white base with a Skyrim blue accent. In Settings you can 
 - **Mod conflict inspector**: The "Conflict check" panel on the right of the Mods page counts same-path file conflicts among enabled Mods in real time: for each conflicting path it lists the provider chain in priority order, marks the winner and the overridden copies, and whether file sizes differ. Search by path or Mod name, or click a Mod's "Conflicts N" badge to filter to that Mod. The panel's "Plugin order" tab lists every ESP / ESL in load order (source Mod, ESM/ESP/ESL type, master count) and flags plugin names provided by multiple Mods (only the highest-priority copy takes effect).
 - **Manual ESP / ESL order and plugin disable**: In the "Plugin order" tab on the right of the Mods page, drag a plugin to change the load order — dropping saves it as a manual order ("Restore automatic order" clears it). You can also disable/enable an individual plugin (official masters cannot be disabled). Official masters always stay first and master dependencies always win.
 - **Sort snapshots**: Every change to the Mod order, enabled state or plugin order automatically saves a snapshot (the last 30 are kept); you can also save a named snapshot in the "Sort snapshots" tab. Restore one with one click (restoring the Mod order, enabled state and plugin order) or delete it.
+- **One-click ENB / Community Shaders presets**: At the top of the Mods page, save the current Mod enabled state, order and plugin order as a "preset" (tag it ENB / Community Shaders / Custom with an optional note). Then click a preset button to switch in one click — the whole set is enabled / disabled and the order restored ("In use" marks the preset matching the current state). The state before a switch is saved as a sort snapshot automatically; the "Presets" tab on the right lets you rename a preset, overwrite it with the current state, or delete it.
 - **Plugin list and master checks**: Reads MAST records from TES4 plugin headers, sorts plugins by master dependencies, and blocks launch with an explanation when a missing master is found.
 - **Isolated saves**: Each instance uses its own virtual save directory. Nothing is backed up automatically by default; enable automatic backups on the Saves page and choose the triggers, interval, and retention. The save list shows the first two rows by default and can be expanded or collapsed.
 - **Isolated INI files**: Each instance has its own `Skyrim.ini` and `SkyrimPrefs.ini`; the configuration in the real Documents folder is never changed. Before each launch the launcher writes `bInvalidateOlderFiles=1` into the `[Archive]` section of the instance's `Skyrim.ini`, so loose files shipped by Mods (translation `Strings`, `Interface`, etc.) override the same-named files packed in the base BSAs.
@@ -70,6 +71,7 @@ The default look is a white base with a Skyrim blue accent. In Settings you can 
 - The FOMOD wizard supports installStep, optional file groups and each option's file/folder mappings; it does not evaluate conditionalFileInstalls or flag dependencies — those entries are shown with their default state and can be ticked manually.
 - `.rar` is not supported yet; convert it to `.zip` / `.7z`.
 - Without a manual order, load order uses a deterministic sort of official masters first, then plugin master dependencies, then Mod priority (drag in the "Plugin order" tab to set a manual order). LOOT rule databases are not integrated yet, and conflict patches are not generated. The conflict check compares same-named files and plugin names / load order only; it does not parse record-level ESP conflicts.
+- An ENB / Community Shaders preset records only the instance's Mod enabled state, Mod order and plugin order; it does not copy files. Mods added after the preset was saved stay at the end of the list with their current enabled state.
 - A deleted save cannot be undone and can only be restored from the "Backups" list; restoring replaces all current saves with that backup, so back up manually first when in doubt.
 - ENB / ReShade / game base files already present in the game root belong to the shared layer. To isolate them per instance, import them as root Mods into the instance and keep the shared base clean.
 - Playtime only counts game sessions **started by the launcher**, and is settled when the game exits or is stopped. If the launcher is closed while the game is running, the time is credited on the next launcher start using the last heartbeat timestamp. Time from games started directly in Steam is not counted.
@@ -137,7 +139,7 @@ pnpm tauri build
 ```
 
 The NSIS installer is written to `src-tauri\target\release\bundle\nsis\` with a filename like
-`Hua Skyrim Launcher_0.1.20_x64-setup.exe`.
+`Hua Skyrim Launcher_0.1.21_x64-setup.exe`.
 
 > In-app update checks rely on the `curl.exe` bundled with Windows to access the GitHub API and Release assets; `/UPDATE` install mode preserves the Data Directory, shortcuts, and the remembered installation location.
 

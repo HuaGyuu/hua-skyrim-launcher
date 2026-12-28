@@ -11,6 +11,7 @@ mod inifile;
 mod launch;
 mod model;
 mod plugins;
+mod presets;
 mod report;
 mod runtime;
 mod saves;
@@ -78,6 +79,12 @@ pub fn run() {
             commands::create_order_snapshot,
             commands::restore_order_snapshot,
             commands::delete_order_snapshot,
+            commands::list_presets,
+            commands::create_preset,
+            commands::apply_preset,
+            commands::overwrite_preset,
+            commands::edit_preset,
+            commands::delete_preset,
             commands::move_mod,
             commands::reorder_mods,
             commands::remove_mod,

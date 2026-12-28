@@ -13,6 +13,8 @@
     ModConflictReport,
     ModInstallProgress,
     OrderSnapshot,
+    Preset,
+    PresetList,
     PluginOrderReport
   } from "../types";
   import { api, errorText } from "../api";
@@ -76,7 +78,7 @@
 
   // 右侧「冲突检查」面板：文件冲突与插件顺序都按当前 Mod 列表实时重算。
   let conflictPanelOpen = $state(true);
-  let conflictTab = $state<"files" | "plugins" | "snapshots">("files");
+  let conflictTab = $state<"files" | "plugins" | "snapshots" | "presets">("files");
   let conflictReport = $state<ModConflictReport | null>(null);
   let conflictLoading = $state(false);
   let conflictError = $state("");
@@ -100,6 +102,20 @@
   let snapshotTicket = 0;
   let conflictTicket = 0;
   let pluginTicket = 0;
+  // ENB / Community Shaders 预设：一个预设 = 命名的 Mod 启用组合 + 排序 + 插件顺序。
+  let presetList = $state<PresetList>({ presets: [], activeId: null });
+  let presetLoading = $state(false);
+  let presetError = $state("");
+  let presetSaving = $state(false);
+  let presetTicket = 0;
+  let presetCreateOpen = $state(false);
+  let presetName = $state("");
+  let presetKind = $state("enb");
+  let presetNote = $state("");
+  let presetEditingId = $state<string | null>(null);
+  let presetEditName = $state("");
+  let presetEditNote = $state("");
+  let presetConfirm = $state<{ action: "apply" | "overwrite" | "delete"; preset: Preset } | null>(null);
 
   let queue: string[] = [];
   let resolveWizard: ((result: WizardResult | null) => void) | null = null;
@@ -157,6 +173,20 @@
   const pluginCanDrag = $derived(
     pluginQuery.trim() === "" && !pluginDuplicateOnly && !pluginSaving
   );
+  const presetSignature = $derived(
+    [conflictSignature, pluginSignature, detail.mods.map((mod) => mod.id).join(",")].join("|")
+  );
+  const presetKindOptions = $derived([
+    { value: "enb", label: "ENB" },
+    { value: "cs", label: t("Community Shaders") },
+    { value: "custom", label: t("自定义") }
+  ]);
+
+  function presetKindLabel(kind: string): string {
+    if (kind === "enb") return "ENB";
+    if (kind === "cs") return "Community Shaders";
+    return t("自定义");
+  }
 
   function loadFomodImage(archivePath: string, imagePath: string | null): Promise<string | null> {
     if (!imagePath) return Promise.resolve(null);
@@ -238,12 +268,32 @@
     }
   }
 
+  async function refreshPresets(showError = false) {
+    const ticket = ++presetTicket;
+    presetLoading = true;
+    try {
+      const report = await api.listPresets(detail.summary.id);
+      if (ticket !== presetTicket) return;
+      presetList = report;
+      presetError = "";
+    } catch (error) {
+      if (ticket === presetTicket) {
+        presetError = errorText(error);
+        if (showError) toast.error(errorText(error), t("无法读取预设"));
+      }
+    } finally {
+      if (ticket === presetTicket) presetLoading = false;
+    }
+  }
+
   $effect(() => {
     conflictSignature;
     pluginSignature;
+    presetSignature;
     void refreshConflicts();
     void refreshPluginOrder();
     void refreshSnapshots();
+    void refreshPresets();
   });
 
   function focusConflictMod(modId: string) {
@@ -366,6 +416,89 @@
       toast.error(errorText(error), t("删除排序快照失败"));
     } finally {
       snapshotSaving = false;
+    }
+  }
+
+  function presetEnabledCount(preset: Preset): number {
+    return preset.mods.filter((mod) => mod.enabled).length;
+  }
+
+  async function createPreset() {
+    if (presetSaving) return;
+    const name = presetName.trim();
+    if (!name) {
+      toast.error(t("请填写预设名称"), t("无法保存预设"));
+      return;
+    }
+    presetSaving = true;
+    try {
+      presetList = await api.createPreset(detail.summary.id, name, presetKind, presetNote);
+      presetName = "";
+      presetNote = "";
+      presetCreateOpen = false;
+      toast.success(t("已保存预设「{0}」", [name]));
+    } catch (error) {
+      toast.error(errorText(error), t("保存预设失败"));
+    } finally {
+      presetSaving = false;
+    }
+  }
+
+  async function confirmPresetAction() {
+    const pending = presetConfirm;
+    if (!pending || presetSaving) return;
+    presetSaving = true;
+    try {
+      if (pending.action === "apply") {
+        const updated = await api.applyPreset(detail.summary.id, pending.preset.id);
+        onUpdate(updated);
+        await refreshPresets();
+        toast.success(t("已切换到预设「{0}」", [pending.preset.name]));
+      } else if (pending.action === "overwrite") {
+        presetList = await api.overwritePreset(detail.summary.id, pending.preset.id);
+        toast.success(t("已用当前状态覆盖预设「{0}」", [pending.preset.name]));
+      } else {
+        presetList = await api.deletePreset(detail.summary.id, pending.preset.id);
+        toast.success(t("已删除预设「{0}」", [pending.preset.name]));
+      }
+      presetConfirm = null;
+    } catch (error) {
+      toast.error(
+        errorText(error),
+        pending.action === "apply"
+          ? t("切换预设失败")
+          : pending.action === "overwrite"
+            ? t("覆盖预设失败")
+            : t("删除预设失败")
+      );
+    } finally {
+      presetSaving = false;
+    }
+  }
+
+  function beginEditPreset(preset: Preset) {
+    presetEditingId = preset.id;
+    presetEditName = preset.name;
+    presetEditNote = preset.note;
+  }
+
+  function cancelEditPreset() {
+    presetEditingId = null;
+    presetEditName = "";
+    presetEditNote = "";
+  }
+
+  async function savePresetEdit(preset: Preset) {
+    if (presetSaving) return;
+    presetSaving = true;
+    try {
+      presetList = await api.editPreset(detail.summary.id, preset.id, presetEditName, presetEditNote);
+      presetEditingId = null;
+      toast.success(t("已更新预设「{0}」", [preset.name]));
+    } catch (error) {
+      toast.error(errorText(error), t("更新预设失败"));
+    } finally {
+      presetSaving = false;
     }
   }
 
@@ -644,6 +777,92 @@
   </div>
 </div>
 
+<div class="preset-bar">
+  <div class="preset-bar-head">
+    <div class="preset-bar-titles">
+      <span class="preset-bar-title">{t("ENB / CS 预设")}</span>
+      <span class="preset-bar-hint">{t("一键切换整套 Mod 启用状态、顺序与插件顺序")}</span>
+    </div>
+    <button class="btn btn-sm" onclick={() => (presetCreateOpen = !presetCreateOpen)} disabled={presetSaving}>
+      <Icon name="plus" size={13} />{t("保存当前为预设")}
+    </button>
+  </div>
+
+  {#if presetCreateOpen}
+    <div class="preset-form">
+      <input
+        class="preset-input"
+        type="text"
+        bind:value={presetName}
+        placeholder={t("预设名称，如：ENB 夜晚")}
+        aria-label={t("预设名称")}
+        maxlength="60"
+      />
+      <select class="preset-select" bind:value={presetKind} aria-label={t("预设类型")}>
+        {#each presetKindOptions as option (option.value)}
+          <option value={option.value}>{option.label}</option>
+        {/each}
+      </select>
+      <input
+        class="preset-input"
+        type="text"
+        bind:value={presetNote}
+        placeholder={t("备注（可选）")}
+        aria-label={t("预设备注")}
+        maxlength="200"
+      />
+      <button class="btn btn-sm btn-primary" onclick={() => void createPreset()} disabled={presetSaving}>
+        {t("保存")}
+      </button>
+      <button class="btn btn-sm" onclick={() => (presetCreateOpen = false)} disabled={presetSaving}>
+        {t("取消")}
+      </button>
+    </div>
+  {/if}
+
+  {#if presetLoading && presetList.presets.length === 0}
+    <p class="preset-empty">{t("正在读取预设…")}</p>
+  {:else if presetError && presetList.presets.length === 0}
+    <p class="preset-empty preset-error-text">
+      {t("无法读取预设：{0}", [presetError])}
+      <button class="btn btn-sm" onclick={() => void refreshPresets(true)}>{t("重试")}</button>
+    </p>
+  {:else if presetList.presets.length === 0}
+    <p class="preset-empty">
+      {t("还没有预设。把当前的 Mod 启用状态、顺序和插件顺序保存成预设（比如一个 ENB、一个 Community Shaders），之后点按钮就能一键切换。")}
+    </p>
+  {:else}
+    <div class="preset-cards">
+      {#each presetList.presets as preset (preset.id)}
+        <button
+          class={`preset-card${presetList.activeId === preset.id ? " active" : ""}`}
+          onclick={() => (presetConfirm = { action: "apply", preset })}
+          disabled={presetSaving}
+          title={preset.note || t("点击切换到预设「{0}」", [preset.name])}
+        >
+          <span class={`preset-kind${preset.kind === "enb" ? " enb" : preset.kind === "cs" ? " cs" : ""}`}>
+            {presetKindLabel(preset.kind)}
+          </span>
+          <span class="preset-card-name">{preset.name}</span>
+          <span class="preset-card-meta">{t("{0} 个 Mod", [presetEnabledCount(preset)])}</span>
+          {#if presetList.activeId === preset.id}
+            <span class="preset-card-active">{t("使用中")}</span>
+          {/if}
+        </button>
+      {/each}
+      <button
+        class="preset-manage-link"
+        onclick={() => {
+          conflictTab = "presets";
+          conflictPanelOpen = true;
+        }}
+      >
+        {t("管理预设")}
+      </button>
+    </div>
+  {/if}
+</div>
+
 {#if busyProgress && !wizard}
   <div class="install-panel">
     <span class="spinner" style="width: 15px; height: 15px;"></span>
@@ -776,6 +995,10 @@
         <button class={`conflict-tab${conflictTab === "snapshots" ? " active" : ""}`} onclick={() => (conflictTab = "snapshots")}>
           {t("排序快照")}
           {#if snapshotList.length > 0}<span class="conflict-tab-count">{snapshotList.length}</span>{/if}
+        </button>
+        <button class={`conflict-tab${conflictTab === "presets" ? " active" : ""}`} onclick={() => (conflictTab = "presets")}>
+          {t("预设")}
+          {#if presetList.presets.length > 0}<span class="conflict-tab-count">{presetList.presets.length}</span>{/if}
         </button>
       </div>
 
@@ -1045,6 +1268,76 @@
             </div>
           {/if}
         {/if}
+      {:else if conflictTab === "presets"}
+        {#if presetLoading && presetList.presets.length === 0}
+          <div class="conflict-status">
+            <span class="spinner" style="width:14px;height:14px;"></span>
+            {t("正在读取预设…")}
+          </div>
+        {:else if presetError && presetList.presets.length === 0}
+          <div class="conflict-status conflict-error">
+            <span>{t("无法读取预设：{0}", [presetError])}</span>
+            <button class="btn btn-sm" onclick={() => void refreshPresets(true)}>{t("重试")}</button>
+          </div>
+        {:else if presetList.presets.length === 0}
+          <p class="conflict-empty">{t("还没有预设。在 Mod 列表上方点「保存当前为预设」，就能把当前的 Mod 启用状态和排序保存下来。")}</p>
+        {:else}
+          <p class="conflict-note">{t("点 Mod 列表上方的大按钮可一键切换预设；切换前会自动存一份排序快照。")}</p>
+          <div class="conflict-list">
+            {#each presetList.presets as preset (preset.id)}
+              <div class="preset-manage-row">
+                {#if presetEditingId === preset.id}
+                  <div class="preset-edit-form">
+                    <input
+                      class="conflict-search"
+                      type="text"
+                      bind:value={presetEditName}
+                      placeholder={t("预设名称")}
+                      aria-label={t("预设名称")}
+                    />
+                    <input
+                      class="conflict-search"
+                      type="text"
+                      bind:value={presetEditNote}
+                      placeholder={t("备注（可选）")}
+                      aria-label={t("预设备注")}
+                    />
+                    <div class="preset-manage-actions">
+                      <button class="btn btn-sm btn-primary" onclick={() => void savePresetEdit(preset)} disabled={presetSaving}>{t("保存")}</button>
+                      <button class="btn btn-sm" onclick={cancelEditPreset} disabled={presetSaving}>{t("取消")}</button>
+                    </div>
+                  </div>
+                {:else}
+                  <div class="preset-manage-main">
+                    <div class="snapshot-title-line">
+                      <span class="preset-manage-name">{preset.name}</span>
+                      <span class="tag">{presetKindLabel(preset.kind)}</span>
+                      {#if presetList.activeId === preset.id}<span class="tag gold">{t("使用中")}</span>{/if}
+                    </div>
+                    {#if preset.note}<div class="snapshot-meta">{preset.note}</div>{/if}
+                    <div class="snapshot-meta">
+                      {t("{0} 个 Mod 启用 · 更新于 {1}", [presetEnabledCount(preset), formatDateTime(preset.updatedAt)])}
+                    </div>
+                  </div>
+                  <div class="preset-manage-actions">
+                    <button class="btn btn-sm" onclick={() => (presetConfirm = { action: "apply", preset })} disabled={presetSaving}>{t("切换")}</button>
+                    <button class="btn btn-sm" onclick={() => (presetConfirm = { action: "overwrite", preset })} disabled={presetSaving}>{t("用当前状态覆盖")}</button>
+                    <button class="btn btn-sm" onclick={() => beginEditPreset(preset)} disabled={presetSaving}>{t("编辑")}</button>
+                    <button
+                      class="btn-icon danger"
+                      title={t("删除")}
+                      aria-label={t("删除")}
+                      onclick={() => (presetConfirm = { action: "delete", preset })}
+                      disabled={presetSaving}
+                    >
+                      <Icon name="trash" size={14} />
+                    </button>
+                  </div>
+                {/if}
+              </div>
+            {/each}
+          </div>
+        {/if}
       {/if}
     </aside>
   {/if}
@@ -1212,6 +1505,46 @@
       {t("确认移除")}
     </button>
   </div>
+</Modal>
+
+<Modal
+  open={presetConfirm !== null}
+  title={presetConfirm?.action === "delete"
+    ? t("删除预设")
+    : presetConfirm?.action === "overwrite"
+      ? t("覆盖预设")
+      : t("切换预设")}
+  width="460px"
+  onClose={() => {
+    if (!presetSaving) presetConfirm = null;
+  }}
+>
+  {#if presetConfirm}
+    <div class="modal-copy">
+      {#if presetConfirm.action === "apply"}
+        {t("将把当前实例切换到预设「{0}」：按它保存的状态启用 / 停用 Mod，并恢复 Mod 顺序与插件顺序。切换前会自动把现在的状态存成一份排序快照，可在「排序快照」页签恢复。", [presetConfirm.preset.name])}
+      {:else if presetConfirm.action === "overwrite"}
+        {t("将用当前状态覆盖预设「{0}」保存的 Mod 启用状态、顺序和插件顺序。原来的预设状态无法恢复。", [presetConfirm.preset.name])}
+      {:else}
+        {t("将删除预设「{0}」。这不会改动 Mod 或排序，只会删掉这个预设。", [presetConfirm.preset.name])}
+      {/if}
+    </div>
+    <div class="form-actions" style="margin-top:20px;">
+      <button class="btn" onclick={() => (presetConfirm = null)} disabled={presetSaving}>{t("取消")}</button>
+      <button
+        class={`btn ${presetConfirm.action === "delete" ? "btn-danger" : "btn-primary"}`}
+        onclick={() => void confirmPresetAction()}
+        disabled={presetSaving}
+      >
+        {#if presetSaving}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
+        {presetConfirm.action === "apply"
+          ? t("切换到此预设")
+          : presetConfirm.action === "overwrite"
+            ? t("确认覆盖")
+            : t("确认删除")}
+      </button>
+    </div>
+  {/if}
 </Modal>
 
 <style>
@@ -1448,12 +1781,15 @@
     flex: 1;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 4px;
+    min-width: 0;
     min-height: 30px;
+    padding: 0 3px;
     border-radius: 8px;
     color: var(--muted);
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 550;
+    white-space: nowrap;
   }
 
   .conflict-tab.active {
@@ -1838,6 +2174,196 @@
     align-items: center;
     gap: 4px;
     flex: 0 0 auto;
+  }
+
+  .preset-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: rgba(var(--accent-rgb), 0.04);
+  }
+
+  .preset-bar-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .preset-bar-titles {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .preset-bar-title {
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+
+  .preset-bar-hint {
+    color: var(--muted-2);
+    font-size: 11px;
+  }
+
+  .preset-form {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .preset-input,
+  .preset-select {
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface-soft);
+    color: var(--text);
+    font-size: 11.5px;
+  }
+
+  .preset-input {
+    flex: 1 1 130px;
+    min-width: 0;
+  }
+
+  .preset-select {
+    flex: 0 0 auto;
+  }
+
+  .preset-empty {
+    margin: 0;
+    color: var(--muted-2);
+    font-size: 11px;
+    line-height: 1.5;
+  }
+
+  .preset-error-text {
+    color: var(--danger);
+  }
+
+  .preset-cards {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .preset-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-width: 120px;
+    max-width: 240px;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.025);
+    text-align: left;
+    transition:
+      border-color 0.18s ease,
+      background 0.18s ease;
+  }
+
+  .preset-card:hover {
+    border-color: rgba(var(--accent-rgb), 0.4);
+    background: rgba(var(--accent-rgb), 0.07);
+  }
+
+  .preset-card.active {
+    border-color: rgba(var(--accent-rgb), 0.55);
+    background: rgba(var(--accent-rgb), 0.12);
+  }
+
+  .preset-kind {
+    color: var(--muted);
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+  }
+
+  .preset-kind.enb {
+    color: var(--accent-strong);
+  }
+
+  .preset-kind.cs {
+    color: var(--ice);
+  }
+
+  .preset-card-name {
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .preset-card-meta {
+    color: var(--muted-2);
+    font-size: 10px;
+  }
+
+  .preset-card-active {
+    position: absolute;
+    top: 5px;
+    right: 6px;
+    color: var(--accent-strong);
+    font-size: 9.5px;
+  }
+
+  .preset-manage-link {
+    align-self: center;
+    padding: 4px 6px;
+    color: var(--muted);
+    font-size: 10.5px;
+    text-decoration: underline;
+  }
+
+  .preset-manage-link:hover {
+    color: var(--text);
+  }
+
+  .preset-manage-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 9px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.022);
+  }
+
+  .preset-manage-main {
+    min-width: 0;
+  }
+
+  .preset-manage-name {
+    font-size: 11.5px;
+    font-weight: 550;
+    overflow-wrap: anywhere;
+  }
+
+  .preset-manage-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .preset-edit-form {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
   }
 
   @media (max-width: 1050px) {

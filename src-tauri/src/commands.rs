@@ -8,7 +8,7 @@ use crate::error::AppResult;
 use crate::launch;
 use crate::model::{
     ArchiveGroupChoice, BaseInfo, Dashboard, DataDirChangeResult, DataDirInfo, DownloadedUpdate,
-    ErrorCenterReport, InstanceDetail, LaunchResult, ModConflictReport, OrderSnapshot,
+    ErrorCenterReport, InstanceDetail, LaunchResult, ModConflictReport, OrderSnapshot, PresetList,
     PluginOrderReport, PreflightReport, RepairResult, SaveBackupSettings, SaveImportResult,
     RuntimeStatus, UpdateInfo,
 };
@@ -301,6 +301,66 @@ pub fn delete_order_snapshot(
     snapshot_id: String,
 ) -> Result<Vec<OrderSnapshot>, String> {
     cmd(crate::snapshots::delete(&store(&state), &id, &snapshot_id))
+}
+
+#[tauri::command(async)]
+pub fn list_presets(state: State<'_, AppState>, instance_id: String) -> Result<PresetList, String> {
+    cmd(crate::presets::report(&store(&state), &instance_id))
+}
+
+#[tauri::command(async)]
+pub fn create_preset(
+    state: State<'_, AppState>,
+    instance_id: String,
+    name: String,
+    kind: String,
+    note: String,
+) -> Result<PresetList, String> {
+    cmd(crate::presets::create(&store(&state), &instance_id, &name, &kind, &note))
+}
+
+#[tauri::command(async)]
+pub fn apply_preset(
+    state: State<'_, AppState>,
+    instance_id: String,
+    preset_id: String,
+) -> Result<InstanceDetail, String> {
+    cmd(crate::presets::apply(&store(&state), &instance_id, &preset_id))
+}
+
+#[tauri::command(async)]
+pub fn overwrite_preset(
+    state: State<'_, AppState>,
+    instance_id: String,
+    preset_id: String,
+) -> Result<PresetList, String> {
+    cmd(crate::presets::overwrite(&store(&state), &instance_id, &preset_id))
+}
+
+#[tauri::command(async)]
+pub fn edit_preset(
+    state: State<'_, AppState>,
+    instance_id: String,
+    preset_id: String,
+    name: Option<String>,
+    note: Option<String>,
+) -> Result<PresetList, String> {
+    cmd(crate::presets::edit(
+        &store(&state),
+        &instance_id,
+        &preset_id,
+        name.as_deref(),
+        note.as_deref(),
+    ))
+}
+
+#[tauri::command(async)]
+pub fn delete_preset(
+    state: State<'_, AppState>,
+    instance_id: String,
+    preset_id: String,
+) -> Result<PresetList, String> {
+    cmd(crate::presets::delete(&store(&state), &instance_id, &preset_id))
 }
 
 #[tauri::command(async)]

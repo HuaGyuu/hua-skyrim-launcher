@@ -14,6 +14,7 @@ import type {
   LaunchResult,
   ModConflictReport,
   OrderSnapshot,
+  PresetList,
   PluginOrderReport,
   PreflightReport,
   RepairResult,
@@ -74,6 +75,17 @@ export const api = {
     call<InstanceDetail>("restore_order_snapshot", { id, snapshotId }),
   deleteOrderSnapshot: (id: string, snapshotId: string) =>
     call<OrderSnapshot[]>("delete_order_snapshot", { id, snapshotId }),
+  listPresets: (instanceId: string) => call<PresetList>("list_presets", { instanceId }),
+  createPreset: (instanceId: string, name: string, kind: string, note: string) =>
+    call<PresetList>("create_preset", { instanceId, name, kind, note }),
+  applyPreset: (instanceId: string, presetId: string) =>
+    call<InstanceDetail>("apply_preset", { instanceId, presetId }),
+  overwritePreset: (instanceId: string, presetId: string) =>
+    call<PresetList>("overwrite_preset", { instanceId, presetId }),
+  editPreset: (instanceId: string, presetId: string, name: string | null, note: string | null) =>
+    call<PresetList>("edit_preset", { instanceId, presetId, name, note }),
+  deletePreset: (instanceId: string, presetId: string) =>
+    call<PresetList>("delete_preset", { instanceId, presetId }),
   moveMod: (instanceId: string, modId: string, direction: 1 | -1) =>
     call<InstanceDetail>("move_mod", { instanceId, modId, direction }),
   reorderMods: (instanceId: string, orderedIds: string[]) =>

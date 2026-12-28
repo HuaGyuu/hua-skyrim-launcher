@@ -20,7 +20,7 @@ pub fn list(store: &Store, id: &str) -> AppResult<Vec<OrderSnapshot>> {
     Ok(read_json(&path).unwrap_or_default())
 }
 
-fn current_snapshot(store: &Store, id: &str) -> AppResult<OrderSnapshot> {
+pub(crate) fn current_snapshot(store: &Store, id: &str) -> AppResult<OrderSnapshot> {
     let meta = store.load_meta(id)?;
     let detail = store.instance_detail(id)?;
     Ok(OrderSnapshot {
@@ -94,31 +94,49 @@ pub fn create_manual(store: &Store, id: &str, label: &str) -> AppResult<OrderSna
     Ok(snapshot)
 }
 
-pub fn restore(store: &Store, id: &str, snapshot_id: &str) -> AppResult<InstanceDetail> {
-    let list = list(store, id)?;
-    let snapshot = list
-        .into_iter()
-        .find(|entry| entry.id == snapshot_id)
-        .ok_or_else(|| AppError::msg(crate::tr!("找不到这份排序快照")))?;
-
+/// Applies a stored state (Mod order + enabled flags, manual plugin order and
+/// disabled plugins). Mods the state does not mention stay at the end.
+pub(crate) fn apply_state(
+    store: &Store,
+    id: &str,
+    mods: &[SnapshotMod],
+    plugin_order: &[String],
+    disabled_plugins: &[String],
+) -> AppResult<InstanceDetail> {
     let mut meta = store.load_meta(id)?;
     let mut remaining = meta.mods.clone();
     let mut next = Vec::with_capacity(meta.mods.len());
-    for saved in &snapshot.mods {
+    for saved in mods {
         if let Some(position) = remaining.iter().position(|entry| entry.id == saved.id) {
             let mut entry = remaining.remove(position);
             entry.enabled = saved.enabled;
             next.push(entry);
         }
     }
-    // Mods added after the snapshot stay at the end (lowest priority).
+    // Mods added after the state was saved stay at the end (lowest priority).
     next.extend(remaining);
     meta.mods = next;
-    meta.plugin_order = snapshot.plugin_order.clone();
-    meta.disabled_plugins = snapshot.disabled_plugins.clone();
+    meta.plugin_order = plugin_order.to_vec();
+    meta.disabled_plugins = disabled_plugins.to_vec();
     store.save_meta(&meta)?;
-    let _ = record_auto(store, id);
     store.instance_detail(id)
+}
+
+pub fn restore(store: &Store, id: &str, snapshot_id: &str) -> AppResult<InstanceDetail> {
+    let list = list(store, id)?;
+    let snapshot = list
+        .into_iter()
+        .find(|entry| entry.id == snapshot_id)
+        .ok_or_else(|| AppError::msg(crate::tr!("找不到这份排序快照")))?;
+    let detail = apply_state(
+        store,
+        id,
+        &snapshot.mods,
+        &snapshot.plugin_order,
+        &snapshot.disabled_plugins,
+    )?;
+    let _ = record_auto(store, id);
+    Ok(detail)
 }
 
 pub fn delete(store: &Store, id: &str, snapshot_id: &str) -> AppResult<Vec<OrderSnapshot>> {

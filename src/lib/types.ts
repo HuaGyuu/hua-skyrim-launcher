@@ -118,6 +118,23 @@ export type OrderSnapshot = {
   disabledPlugins: string[];
 };
 
+export type Preset = {
+  id: string;
+  name: string;
+  kind: "enb" | "cs" | "custom" | string;
+  note: string;
+  createdAt: number;
+  updatedAt: number;
+  mods: SnapshotMod[];
+  pluginOrder: string[];
+  disabledPlugins: string[];
+};
+
+export type PresetList = {
+  presets: Preset[];
+  activeId: string | null;
+};
+
 export type SaveEntry = {
   fileName: string;
   modifiedAt: number;
