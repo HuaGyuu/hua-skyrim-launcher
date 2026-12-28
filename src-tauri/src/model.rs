@@ -187,6 +187,18 @@ pub struct SaveImportResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct RepairResult {
+    /// Mods that were switched on because they provide a missing master.
+    pub enabled_mods: Vec<String>,
+    /// Mods whose priority was lowered so they load before their dependents.
+    pub moved_mods: Vec<String>,
+    /// Missing masters that are still unresolved after the repair pass.
+    pub remaining_count: usize,
+    pub detail: InstanceDetail,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Dashboard {
     pub base: Option<BaseInfo>,
     pub instances: Vec<InstanceSummary>,

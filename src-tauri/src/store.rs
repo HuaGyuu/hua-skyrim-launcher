@@ -8,7 +8,7 @@ use crate::inifile::seed_config_files;
 use crate::launch::{latest_log_info, read_latest_log};
 use crate::model::{
     BaseInfo, Config, Dashboard, InstanceDetail, InstanceMeta, InstancePaths, InstanceSummary,
-    SaveImportResult,
+    RepairResult, SaveImportResult,
 };
 use crate::plugins::compute_load_order;
 use crate::saves::{
@@ -359,7 +359,9 @@ impl Store {
         // priority) instead of silently overriding existing mods.
         meta.mods.insert(0, entry);
         self.save_meta(&meta)?;
-        self.instance_detail(id)
+        // A newly imported mod may satisfy a missing master of an existing
+        // mod, or may itself need a master provided by an installed mod.
+        Ok(self.repair_missing_masters(id)?.detail)
     }
 
     pub fn set_mod_enabled(&self, id: &str, mod_id: &str, enabled: bool) -> AppResult<InstanceDetail> {
@@ -445,6 +447,105 @@ impl Store {
         })
     }
 
+    /// Enables installed mods that provide currently missing master plugins and
+    /// moves those providers below (lower priority than) the mods that need
+    /// them, so the master plugin loads before its dependents.
+    pub fn repair_missing_masters(&self, id: &str) -> AppResult<RepairResult> {
+        let mut meta = self.load_meta(id)?;
+        let base = self.base_info();
+        let base_plugins = base.as_ref().map(|b| b.plugins.as_slice()).unwrap_or(&[]);
+        let global_active = read_global_active_plugins();
+        let mut enabled_mods: Vec<String> = Vec::new();
+        let mut moved_mods: Vec<String> = Vec::new();
+        let mut changed = false;
+
+        for _round in 0..128 {
+            let load = compute_load_order(base_plugins, &meta.mods, global_active.as_ref());
+            if load.missing_masters.is_empty() {
+                break;
+            }
+            let mut round_changed = false;
+            for missing in &load.missing_masters {
+                let master = missing.master.to_ascii_lowercase();
+                // Prefer the highest-priority disabled mod that provides the
+                // missing master plugin.
+                let provider_index = meta
+                    .mods
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .find(|(_, entry)| {
+                        !entry.enabled
+                            && entry
+                                .effective_plugin_headers()
+                                .iter()
+                                .any(|plugin| plugin.name.eq_ignore_ascii_case(&master))
+                    })
+                    .map(|(index, _)| index);
+                let Some(provider_index) = provider_index else {
+                    continue;
+                };
+                meta.mods[provider_index].enabled = true;
+                let provider_id = meta.mods[provider_index].id.clone();
+                let provider_name = meta.mods[provider_index].name.clone();
+                if !enabled_mods.contains(&provider_name) {
+                    enabled_mods.push(provider_name.clone());
+                }
+                round_changed = true;
+                changed = true;
+
+                // Find the highest-priority enabled mod that needs this master
+                // and make sure the provider loads before it.
+                let dependent_index = meta
+                    .mods
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| entry.id != provider_id && entry.enabled)
+                    .filter(|(_, entry)| {
+                        entry.effective_plugin_headers().iter().any(|plugin| {
+                            plugin
+                                .masters
+                                .iter()
+                                .any(|candidate| candidate.eq_ignore_ascii_case(&master))
+                        })
+                    })
+                    .map(|(index, _)| index)
+                    .min();
+                if let Some(dependent_index) = dependent_index {
+                    let current_index = meta
+                        .mods
+                        .iter()
+                        .position(|entry| entry.id == provider_id)
+                        .unwrap_or(provider_index);
+                    if current_index > dependent_index {
+                        let provider = meta.mods.remove(current_index);
+                        meta.mods.insert(dependent_index, provider);
+                        if !moved_mods.contains(&provider_name) {
+                            moved_mods.push(provider_name);
+                        }
+                    }
+                }
+                // Recompute after each change because indices and active
+                // plugins may have shifted.
+                break;
+            }
+            if !round_changed {
+                break;
+            }
+        }
+
+        if changed {
+            self.save_meta(&meta)?;
+        }
+        let detail = self.instance_detail(id)?;
+        Ok(RepairResult {
+            enabled_mods,
+            moved_mods,
+            remaining_count: detail.missing_masters.len(),
+            detail,
+        })
+    }
+
     pub fn latest_log(&self, id: &str) -> AppResult<Option<String>> {
         let _ = self.load_meta(id)?;
         let dir = self.instance_dir(id)?;
@@ -462,7 +563,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::ModEntry;
+    use crate::model::{ModEntry, PluginRef};
     use std::io::Write;
 
     fn tes4_bytes() -> Vec<u8> {
@@ -609,5 +710,120 @@ mod tests {
         let moved = store.move_mod(&id, &second_id, 1).unwrap();
         let moved_names: Vec<&str> = moved.mods.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(moved_names, vec!["SecondMod", "FirstMod"]);
+    }
+
+    #[test]
+    fn repair_enables_provider_mods_and_moves_them_before_dependents() {
+        let (_temp, store, base) = make_store();
+        store.register_base(&base).unwrap();
+        let detail = store.create_instance("自动修复", "frost", false).unwrap();
+        let id = detail.summary.id;
+        let mut meta = store.load_meta(&id).unwrap();
+        meta.mods.push(ModEntry {
+            id: "m_dependent".into(),
+            name: "Dependent".into(),
+            enabled: true,
+            plugins: vec!["Dependent.esp".into()],
+            file_count: 1,
+            size_bytes: 1,
+            root_file_count: 0,
+            source_archive: String::new(),
+            installed_at: 0,
+            plugin_headers: vec![PluginRef {
+                name: "Dependent.esp".into(),
+                masters: vec!["MissingMaster.esm".into()],
+                is_light: false,
+            }],
+        });
+        meta.mods.push(ModEntry {
+            id: "m_provider".into(),
+            name: "Provider".into(),
+            enabled: false,
+            plugins: vec!["MissingMaster.esm".into()],
+            file_count: 1,
+            size_bytes: 1,
+            root_file_count: 0,
+            source_archive: String::new(),
+            installed_at: 0,
+            plugin_headers: vec![PluginRef {
+                name: "MissingMaster.esm".into(),
+                masters: vec![],
+                is_light: false,
+            }],
+        });
+        meta.mods.push(ModEntry {
+            id: "m_unrelated".into(),
+            name: "Unrelated".into(),
+            enabled: false,
+            plugins: vec!["Other.esp".into()],
+            file_count: 1,
+            size_bytes: 1,
+            root_file_count: 0,
+            source_archive: String::new(),
+            installed_at: 0,
+            plugin_headers: vec![PluginRef {
+                name: "Other.esp".into(),
+                masters: vec![],
+                is_light: false,
+            }],
+        });
+        store.save_meta(&meta).unwrap();
+        let before = store.instance_detail(&id).unwrap();
+        assert_eq!(before.summary.missing_master_count, 1);
+
+        let result = store.repair_missing_masters(&id).unwrap();
+        assert_eq!(result.enabled_mods, vec!["Provider"]);
+        assert_eq!(result.moved_mods, vec!["Provider"]);
+        assert_eq!(result.remaining_count, 0);
+        assert_eq!(result.detail.summary.missing_master_count, 0);
+        let repaired = store.load_meta(&id).unwrap();
+        let provider_index = repaired.mods.iter().position(|m| m.name == "Provider").unwrap();
+        let dependent_index = repaired.mods.iter().position(|m| m.name == "Dependent").unwrap();
+        let unrelated = repaired.mods.iter().find(|m| m.name == "Unrelated").unwrap();
+        assert!(repaired.mods[provider_index].enabled);
+        assert!(provider_index < dependent_index);
+        assert!(!unrelated.enabled);
+        let names: Vec<&str> = result.detail.mods.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, vec!["Unrelated", "Dependent", "Provider"]);
+    }
+
+    #[test]
+    fn error_report_contains_instance_and_missing_masters() {
+        let (_temp, store, base) = make_store();
+        store.register_base(&base).unwrap();
+        let detail = store.create_instance("报告实例", "frost", false).unwrap();
+        let id = detail.summary.id;
+        let mut meta = store.load_meta(&id).unwrap();
+        let now = now_ms();
+        meta.mods.push(ModEntry {
+            id: "m_report".into(),
+            name: "ReportMod".into(),
+            enabled: true,
+            plugins: vec!["Report.esp".into()],
+            file_count: 1,
+            size_bytes: 1,
+            root_file_count: 0,
+            source_archive: String::new(),
+            installed_at: now,
+            plugin_headers: vec![PluginRef {
+                name: "Report.esp".into(),
+                masters: vec!["ReportMissing.esm".into()],
+                is_light: false,
+            }],
+        });
+        store.save_meta(&meta).unwrap();
+
+        let report =
+            crate::report::build_error_report(&store, Some(&id), "启动失败", "缺少前置插件");
+        assert!(report.contains("Hua Skyrim Launcher 错误报告"));
+        assert!(report.contains("错误标题：启动失败"));
+        assert!(report.contains("缺少前置插件"));
+        assert!(report.contains("实例：报告实例"));
+        assert!(report.contains("ReportMod"));
+        assert!(report.contains("ReportMissing.esm"));
+
+        let global = crate::report::build_error_report(&store, None, "本体错误", "无法识别本体");
+        assert!(global.contains("启动器信息"));
+        assert!(global.contains("无法识别本体"));
     }
 }

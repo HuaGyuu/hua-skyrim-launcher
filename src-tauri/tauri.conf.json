@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Hua Skyrim Launcher",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "identifier": "com.hua.skyrimlauncher",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -37,6 +37,11 @@
     "copyright": "Copyright (C) 2026 HuaGyuu",
     "shortDescription": "轻量、隔离的《上古卷轴5：天际特别版》实例启动器",
     "longDescription": "Hua Skyrim Launcher 让你基于一份共享的 Skyrim Special Edition 本体创建多个互相隔离的实例：mod、存档、INI、插件列表和根目录层互不打扰，并通过 SKSE 启动游戏。",
+    "windows": {
+      "nsis": {
+        "template": "nsis/installer.nsi"
+      }
+    },
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

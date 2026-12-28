@@ -6,6 +6,7 @@ mod inifile;
 mod launch;
 mod model;
 mod plugins;
+mod report;
 mod saves;
 mod store;
 mod util;
@@ -40,6 +41,9 @@ pub fn run() {
             commands::launch_instance,
             commands::backup_saves,
             commands::import_saves,
+            commands::repair_missing_masters,
+            commands::export_error_report,
+            commands::open_report_folder,
             commands::read_latest_log,
             commands::open_instance_folder,
             commands::open_saves_folder,

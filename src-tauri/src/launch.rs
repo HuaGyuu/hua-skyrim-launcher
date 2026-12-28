@@ -159,6 +159,9 @@ fn read_log_tail(path: &Path) -> String {
 }
 
 pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
+    // If an installed (possibly disabled) mod provides a missing master, enable
+    // it and put it before its dependents instead of blocking the launch.
+    let _ = store.repair_missing_masters(id)?;
     let meta = store.load_meta(id)?;
     let dir = store.instance_dir(id)?;
     let base_path = store

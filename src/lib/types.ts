@@ -109,3 +109,10 @@ export type ImportSavesResult = {
   skipped: number;
   detail: InstanceDetail;
 };
+
+export type RepairResult = {
+  enabledMods: string[];
+  movedMods: string[];
+  remainingCount: number;
+  detail: InstanceDetail;
+};

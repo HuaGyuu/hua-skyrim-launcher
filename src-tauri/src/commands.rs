@@ -5,8 +5,9 @@ use tauri::State;
 use crate::error::AppResult;
 use crate::launch;
 use crate::model::{
-    BaseInfo, Dashboard, InstanceDetail, LaunchResult, SaveImportResult,
+    BaseInfo, Dashboard, InstanceDetail, LaunchResult, RepairResult, SaveImportResult,
 };
+use crate::report;
 use crate::store::Store;
 use crate::util::open_in_explorer;
 
@@ -147,6 +148,45 @@ pub fn import_saves(
     source_id: String,
 ) -> Result<SaveImportResult, String> {
     cmd(store(&state).import_saves(&id, &source_id))
+}
+
+#[tauri::command(async)]
+pub fn repair_missing_masters(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<RepairResult, String> {
+    cmd(store(&state).repair_missing_masters(&id))
+}
+
+#[tauri::command]
+pub fn export_error_report(
+    state: State<'_, AppState>,
+    id: Option<String>,
+    title: String,
+    message: String,
+) -> Result<Option<String>, String> {
+    let store = store(&state);
+    let report_text = report::build_error_report(&store, id.as_deref(), &title, &message);
+    let default_name = report::default_error_file_name();
+    let Some(path) = rfd::FileDialog::new()
+        .set_title("导出错误信息")
+        .set_file_name(default_name.as_str())
+        .add_filter("文本文件", &["txt"])
+        .save_file()
+    else {
+        return Ok(None);
+    };
+    report::write_report(&path, &report_text).map_err(|error| format!("无法写入错误报告：{error}"))?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+pub fn open_report_folder(path: String) -> Result<(), String> {
+    let report_path = Path::new(&path);
+    let parent = report_path
+        .parent()
+        .ok_or_else(|| "无效的报告路径".to_string())?;
+    cmd(open_in_explorer(parent))
 }
 
 #[tauri::command(async)]

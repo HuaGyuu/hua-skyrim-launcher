@@ -3,6 +3,7 @@
   import type { BaseInfo, Dashboard, InstanceDetail } from "./lib/types";
   import { api, errorText } from "./lib/api";
   import { toast } from "./lib/toast.svelte";
+  import { errorDialog } from "./lib/errorDialog.svelte";
   import { theme } from "./lib/theme.svelte";
   import TitleBar from "./lib/components/TitleBar.svelte";
   import SideRail from "./lib/components/SideRail.svelte";
@@ -12,6 +13,7 @@
   import SettingsView from "./lib/components/SettingsView.svelte";
   import InstanceView from "./lib/components/InstanceView.svelte";
   import CreateInstanceModal from "./lib/components/CreateInstanceModal.svelte";
+  import ErrorDialog from "./lib/components/ErrorDialog.svelte";
 
   type View = "home" | "settings" | "instance";
 
@@ -60,7 +62,7 @@
       detail = await api.getInstance(id);
     } catch (error) {
       detailError = errorText(error);
-      toast.error(detailError, "无法打开实例");
+      errorDialog.show({ title: "无法打开实例", message: detailError, instanceId: id });
     } finally {
       detailLoading = false;
     }
@@ -128,7 +130,7 @@
         await loadDashboard();
       }
     } catch (error) {
-      toast.error(errorText(error), "启动失败");
+      errorDialog.show({ title: "启动失败", message: errorText(error), instanceId: id });
     } finally {
       busyId = null;
     }
@@ -233,6 +235,7 @@
 </div>
 
 <Toasts />
+<ErrorDialog />
 
 <CreateInstanceModal
   open={showCreate}

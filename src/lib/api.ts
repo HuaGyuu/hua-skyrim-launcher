@@ -4,7 +4,8 @@ import type {
   Dashboard,
   ImportSavesResult,
   InstanceDetail,
-  LaunchResult
+  LaunchResult,
+  RepairResult
 } from "./types";
 
 function cleanError(error: unknown): Error {
@@ -46,6 +47,11 @@ export const api = {
   scanBases: () => call<BaseInfo[]>("scan_bases"),
   importSaves: (id: string, sourceId: string) =>
     call<ImportSavesResult>("import_saves", { id, sourceId }),
+  repairMissingMasters: (id: string) =>
+    call<RepairResult>("repair_missing_masters", { id }),
+  exportErrorReport: (id: string | null, title: string, message: string) =>
+    call<string | null>("export_error_report", { id, title, message }),
+  openReportFolder: (path: string) => call<void>("open_report_folder", { path }),
   readLatestLog: (id: string) => call<string | null>("read_latest_log", { id }),
   openInstanceFolder: (id: string) => call<void>("open_instance_folder", { id }),
   openSavesFolder: (id: string) => call<void>("open_saves_folder", { id }),

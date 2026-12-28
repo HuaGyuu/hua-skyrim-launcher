@@ -9,8 +9,26 @@
     onOpenLog: () => void;
     onBackup: () => void;
     onOpenFolder: () => void;
+    onRepair: () => void;
+    repairing: boolean;
+    onExportDiagnostics: () => void;
+    diagnosticsBusy: boolean;
+    diagnosticsPath: string;
+    onOpenReportFolder: () => void;
   };
-  let { detail, onOpenTab, onOpenLog, onBackup, onOpenFolder }: Props = $props();
+  let {
+    detail,
+    onOpenTab,
+    onOpenLog,
+    onBackup,
+    onOpenFolder,
+    onRepair,
+    repairing,
+    onExportDiagnostics,
+    diagnosticsBusy,
+    diagnosticsPath,
+    onOpenReportFolder
+  }: Props = $props();
 
   const base = $derived(detail.base);
   const latestBackup = $derived(detail.backups[0]);
@@ -23,14 +41,36 @@
     <span>{base?.errors.join("；") || "游戏本体不可用，请到设置中重新选择。"}</span>
   </div>
 {:else if detail.missingMasters.length > 0}
-  <div class="notice-strip danger">
+  <div class="notice-strip danger missing-notice">
     <Icon name="alert" size={17} />
-    <span>
+    <span class="notice-text">
       有 {detail.missingMasters.length} 项缺失前置，启动会被阻止：
       {#each missingPreview as item, index}
         {index > 0 ? "；" : ""}{item.plugin} 需要 {item.master}
       {/each}{detail.missingMasters.length > 3 ? "…" : ""}
     </span>
+    <button class="btn btn-sm repair-btn" onclick={onRepair} disabled={repairing}>
+      {#if repairing}
+        <span class="spinner" style="width:13px;height:13px;"></span>
+        正在修复…
+      {:else}
+        <Icon name="spark" size={14} />
+        自动修复前置
+      {/if}
+    </button>
+  </div>
+{/if}
+
+{#if diagnosticsPath}
+  <div class="notice-strip diagnostic-result">
+    <Icon name="check" size={16} />
+    <span class="notice-text">
+      诊断信息已导出：<code title={diagnosticsPath}>{diagnosticsPath}</code>
+    </span>
+    <button class="btn btn-sm" onclick={onOpenReportFolder}>
+      <Icon name="folder" size={14} />
+      打开所在文件夹
+    </button>
   </div>
 {/if}
 
@@ -118,6 +158,14 @@
       <button class="quick-action" onclick={onOpenFolder}>
         <Icon name="folder" size={17} />打开实例目录
       </button>
+      <button class="quick-action" onclick={onExportDiagnostics} disabled={diagnosticsBusy}>
+        {#if diagnosticsBusy}
+          <span class="spinner" style="width:14px;height:14px;"></span>
+        {:else}
+          <Icon name="file" size={17} />
+        {/if}
+        导出诊断信息
+      </button>
     </div>
     <div class="section-title" style="margin-top:18px;"><h3>最近记录</h3></div>
     <div class="recent-list">
@@ -149,3 +197,31 @@
     </div>
   </section>
 </div>
+
+<style>
+  .notice-text {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .missing-notice {
+    align-items: center;
+  }
+
+  .repair-btn {
+    flex: 0 0 auto;
+  }
+
+  .diagnostic-result {
+    align-items: center;
+  }
+
+  .diagnostic-result code {
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--surface-soft);
+    font-family: "Cascadia Code", Consolas, monospace;
+    font-size: 10.5px;
+    word-break: break-all;
+  }
+</style>

@@ -4,6 +4,7 @@
   import { api, errorText } from "../api";
   import { relativeTime } from "../format";
   import { toast } from "../toast.svelte";
+  import { errorDialog } from "../errorDialog.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
   import RuneArt from "./RuneArt.svelte";
@@ -30,6 +31,9 @@
   ];
   let activeTab = $state<Tab>("overview");
   let launching = $state(false);
+  let repairing = $state(false);
+  let diagnosticsBusy = $state(false);
+  let diagnosticsPath = $state("");
   let showLog = $state(false);
   let logText = $state("");
   let logLoading = $state(false);
@@ -50,9 +54,70 @@
         // The game launched; a failed refresh only affects the last-played label.
       }
     } catch (error) {
-      toast.error(errorText(error), "启动失败");
+      errorDialog.show({ title: "启动失败", message: errorText(error), instanceId: detail.summary.id });
     } finally {
       launching = false;
+    }
+  }
+
+  async function repairMissingMasters() {
+    if (repairing) return;
+    repairing = true;
+    try {
+      const result = await api.repairMissingMasters(detail.summary.id);
+      onUpdate(result.detail);
+      const enabled = result.enabledMods.length;
+      const moved = result.movedMods.length;
+      if (enabled === 0 && moved === 0) {
+        toast.info(
+          result.remainingCount > 0
+            ? `没有可自动修复的缺失前置（仍有 ${result.remainingCount} 个缺失前置）`
+            : "没有可自动修复的缺失前置",
+          "自动修复前置"
+        );
+        return;
+      }
+      const parts: string[] = [];
+      if (enabled > 0) parts.push(`已启用 ${enabled} 个前置 Mod`);
+      if (moved > 0) parts.push(`调整 ${moved} 个 Mod 顺序`);
+      if (result.remainingCount > 0) {
+        toast.info(`${parts.join("、")}，仍有 ${result.remainingCount} 个缺失前置`, "自动修复完成");
+      } else {
+        toast.success(`${parts.join("、")}，缺失前置已全部解决`, "自动修复完成");
+      }
+    } catch (error) {
+      toast.error(errorText(error), "自动修复失败");
+    } finally {
+      repairing = false;
+    }
+  }
+
+  async function exportDiagnostics() {
+    if (diagnosticsBusy) return;
+    diagnosticsBusy = true;
+    try {
+      const path = await api.exportErrorReport(
+        detail.summary.id,
+        "诊断信息",
+        "用户主动导出的诊断信息"
+      );
+      if (path) {
+        diagnosticsPath = path;
+        toast.success(`诊断信息已导出：${path}`, "导出成功");
+      }
+    } catch (error) {
+      toast.error(errorText(error), "导出诊断信息失败");
+    } finally {
+      diagnosticsBusy = false;
+    }
+  }
+
+  async function openReportFolder() {
+    if (!diagnosticsPath) return;
+    try {
+      await api.openReportFolder(diagnosticsPath);
+    } catch (error) {
+      toast.error(errorText(error), "无法打开文件夹");
     }
   }
 
@@ -147,6 +212,12 @@
           onOpenLog={openLog}
           onBackup={backup}
           onOpenFolder={openInstanceFolder}
+          onRepair={repairMissingMasters}
+          {repairing}
+          onExportDiagnostics={exportDiagnostics}
+          {diagnosticsBusy}
+          {diagnosticsPath}
+          onOpenReportFolder={openReportFolder}
         />
       {:else if activeTab === "mods"}
         <ModsTab {detail} {onUpdate} />
