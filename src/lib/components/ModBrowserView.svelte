@@ -81,6 +81,7 @@
   let detailTranslation = $state<{ name?: string; summary?: string; description?: string }>({});
   let detailShowOriginal = $state(false);
   let translatingDetail = $state(false);
+  let galleryOpen = $state<string | null>(null);
   let fileTranslations = $state<Record<string, string>>({});
   let fileShowOriginal = $state<Record<string, boolean>>({});
   let translatingFiles = $state<Record<string, boolean>>({});
@@ -112,6 +113,27 @@
     files.find((file) => file.versionUid === selectedVersionUid) ?? null
   );
   const plainDescription = $derived(detail ? bbcodeToPlain(detail.description) : "");
+  const galleryImages = $derived.by<
+    { id: string; url: string; thumbnailUrl: string; title: string }[]
+  >(() => {
+    if (!detail) return [];
+    const list: { id: string; url: string; thumbnailUrl: string; title: string }[] = [];
+    const seen = new Set<string>();
+    const push = (id: string, url: string, thumbnailUrl: string, title: string) => {
+      const clean = url.trim();
+      if (!clean || seen.has(clean)) return;
+      seen.add(clean);
+      list.push({ id, url: clean, thumbnailUrl: thumbnailUrl || clean, title: title || "" });
+    };
+    if (detail.primaryImageUrl) push("primary", detail.primaryImageUrl, detail.thumbnailUrl, detail.name);
+    for (const image of detail.galleryImages ?? []) push(image.id, image.url, image.thumbnailUrl, image.title);
+    const re = /\[img\]([^\[\]]+?)\[\/img\]/gi;
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(detail.description)) !== null) {
+      push(`desc-${list.length}`, match[1] ?? "", match[1] ?? "", "");
+    }
+    return list;
+  });
   const instanceMods = $derived(instanceDetail?.mods ?? []);
   const mainMatches = $derived(
     selectedFile ? findMatches(selectedFile, instanceMods) : { exact: [] as ModEntry[], fuzzy: [] as ModEntry[] }
@@ -145,10 +167,21 @@
   });
   const unsupportedSelected = $derived(
     (selectedFile !== null && !selectedFile.supportsModManagers) ||
-      depRows.some((row) => row.action === "download" && !row.candidate.supportsModManagers)
+      (includePrereqs && depRows.some((row) => row.action === "download" && !row.candidate.supportsModManagers))
   );
   const plannedDownloads = $derived(
-    depRows.filter((row) => row.action === "download").length + (selectedFile ? 1 : 0)
+    (includePrereqs ? depRows.filter((row) => row.action === "download").length : 0) +
+      (selectedFile ? 1 : 0)
+  );
+  const authRemaining = $derived(
+    tasks.reduce(
+      (sum, task) =>
+        sum +
+        (task.state === "waiting_auth"
+          ? task.items.filter((item) => item.state === "waiting_auth" || item.state === "pending").length
+          : 0),
+      0
+    )
   );
   const autoEnabledPreview = $derived(settings?.autoEnable ?? true);
   const effectiveDownloadDir = $derived(
@@ -503,10 +536,8 @@
         filesError = t("请先在「Mod 浏览 → 设置」中填写 Nexus API Key，才能读取文件列表、前置与下载。");
       } else {
         await loadFiles(loaded);
-        if (instanceId) {
-          if (!instanceDetail) await loadInstanceDetail();
-          if (includePrereqs) await loadDependencies();
-        }
+        if (instanceId && !instanceDetail) await loadInstanceDetail();
+        if (includePrereqs) await loadDependencies();
       }
     } catch (error) {
       detailError = errorText(error);
@@ -564,7 +595,8 @@
     depOverrides = {};
     dependencies = null;
     dependenciesError = "";
-    if (instanceId && includePrereqs) await loadDependencies();
+    depsVersionUid = "";
+    await loadDependencies();
   }
 
   async function translateDetail(manual = true) {
@@ -675,23 +707,11 @@
     depOverrides = {};
     if (!value) return;
     await loadInstanceDetail();
-    if (detail && selectedVersionUid && includePrereqs) {
-      await loadDependencies();
-    }
+    if (detail && selectedVersionUid) await loadDependencies();
   }
 
   async function handlePrereqToggle() {
-    if (!includePrereqs) {
-      dependencies = null;
-      dependenciesError = "";
-      depsVersionUid = "";
-      depOverrides = {};
-      return;
-    }
-    if (instanceId && detail && selectedVersionUid) {
-      if (!instanceDetail) await loadInstanceDetail();
-      await loadDependencies();
-    }
+    if (includePrereqs && detail && selectedVersionUid && !dependencies) await loadDependencies();
   }
 
   async function loadDependencies() {
@@ -724,7 +744,7 @@
   }
 
   function depStatusLabel(row: DepRow): string {
-    if (row.action === "download") return t("将下载并安装");
+    if (row.action === "download") return instanceId ? t("将下载并安装") : t("将下载");
     if (row.exact.length > 0) return t("已安装，跳过下载");
     if (row.fuzzy.length > 0) return t("已确认已有，跳过下载");
     return t("跳过不下载");
@@ -741,16 +761,14 @@
     preflightError = "";
     if (instanceId) {
       if (!instanceDetail) await loadInstanceDetail();
-      if (includePrereqs && depsVersionUid !== selectedVersionUid) {
-        await loadDependencies();
-      }
-      if (includePrereqs && dependenciesError) {
-        toast.error(dependenciesError, t("无法解析前置 Mod"));
-        return;
-      }
     } else if (!downloadDirConfigured) {
       toast.error(t("请先在「Mod 浏览 → 设置」中选择无实例时的下载位置"));
       tab = "settings";
+      return;
+    }
+    if (includePrereqs && depsVersionUid !== selectedVersionUid) await loadDependencies();
+    if (includePrereqs && dependenciesError) {
+      toast.error(dependenciesError, t("无法解析前置 Mod"));
       return;
     }
     preflightOpen = true;
@@ -767,7 +785,7 @@
     try {
       const items: NexusTaskRequest["items"] = [];
       const enableIds: string[] = [];
-      if (instanceId) {
+      if (includePrereqs) {
         for (const row of depRows) {
           if (row.action === "download") {
             items.push({
@@ -1078,6 +1096,14 @@
         {/if}
       </div>
       <p class="hint">{t("等待浏览器授权时已自动打开浏览器；如果页面被关闭，可点「重新打开授权页」。在网页对应文件旁点「Vortex」（Mod manager download）。")}</p>
+      {#if authRemaining > 0}
+        <div class="notice-strip warning" style="margin-bottom: 10px;">
+          <Icon name="alert" size={15} />
+          <span>
+            {t("还有 {0} 个文件需要浏览器授权（含当前文件）。完成当前文件的「Vortex」授权后，会自动打开下一个文件页面。", [authRemaining])}
+          </span>
+        </div>
+      {/if}
       {#if tasks.length === 0}
         <p class="muted task-empty">{t("还没有下载任务。选择 Mod、文件与实例后点「下载」即可开始。")}</p>
       {:else}
@@ -1168,7 +1194,7 @@
       {:else if detail}
         <div class="detail-top">
           <button class="btn btn-sm" onclick={backToList}><Icon name="back" size={14} />{t("返回 Mod 列表")}</button>
-          <button class="btn btn-sm" onclick={() => void api.nexusOpenModPage(detail!.gameScopedId, selectedFile?.versionGameScopedId ?? null).catch((error) => toast.error(errorText(error)))}>
+          <button class="btn btn-sm" onclick={() => void api.nexusOpenModPage(detail!.gameScopedId, selectedFile?.versionGameScopedId || detail!.mainFileVersion?.gameScopedId || null).catch((error) => toast.error(errorText(error)))}>
             <Icon name="globe" size={14} />{t("在浏览器打开所选文件")}
           </button>
         </div>
@@ -1223,6 +1249,27 @@
           </div>
         </section>
 
+        {#if galleryImages.length > 0}
+          <section class="panel panel-pad detail-gallery-panel">
+            <div class="section-title">
+              <h3>{t("Mod 图片")}</h3>
+              <span class="tag">{t("{0} 张", [galleryImages.length])}</span>
+            </div>
+            <div class="detail-gallery">
+              {#each galleryImages as image (image.id)}
+                <button
+                  type="button"
+                  class="detail-gallery-item"
+                  title={image.title || detail.name}
+                  onclick={() => (galleryOpen = image.url)}
+                >
+                  <img src={image.thumbnailUrl} alt={image.title || detail.name} loading="lazy" />
+                </button>
+              {/each}
+            </div>
+          </section>
+        {/if}
+
         <div class="detail-grid">
           <div class="detail-col">
             <section class="panel panel-pad">
@@ -1243,6 +1290,37 @@
               {:else}
                 <p class="muted">{t("这个 Mod 没有填写介绍。")}</p>
               {/if}
+            </section>
+
+            <section class="panel panel-pad">
+              <div class="section-title">
+                <h3>{t("前置 Mod")}</h3>
+                {#if dependencies && dependencies.length > 0}
+                  <span class="tag">{t("{0} 组", [dependencies.length])}</span>
+                {/if}
+              </div>
+              {#if dependenciesLoading}
+                <div class="browser-status"><span class="spinner" style="width:14px;height:14px;"></span>{t("正在解析前置 Mod…")}</div>
+              {:else if dependenciesError}
+                <div class="notice-strip danger"><Icon name="alert" size={15} /><span>{dependenciesError}</span></div>
+                <button class="btn btn-sm" onclick={() => void loadDependencies()}>{t("重试")}</button>
+              {:else if dependencies === null}
+                <p class="muted">{t("选择文件后会自动读取 Nexus 声明的前置 Mod。")}</p>
+              {:else if dependencies.length === 0}
+                <p class="muted">{t("Nexus 没有为这个文件声明前置 Mod。像 SKSE64 这类外部前置请查看简介并单独安装。")}</p>
+              {:else}
+                <div class="prereq-preview">
+                  {#each depRows as row (row.group.id)}
+                    <div class="prereq-preview-row">
+                      <span class="prereq-name">{row.candidate.modName}</span>
+                      <span class="tag" class:success={row.action === "skip"} class:gold={row.action === "download"}>
+                        {depStatusLabel(row)}
+                      </span>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
+              <p class="hint">{t("以上是 Nexus 为所选文件声明的依赖；只在简介中写明的前置（如 SKSE64）不会出现在这里。")}</p>
             </section>
           </div>
 
@@ -1349,40 +1427,6 @@
                 {:else if instanceError}
                   <div class="notice-strip danger"><Icon name="alert" size={15} /><span>{instanceError}</span></div>
                 {/if}
-                <label class="check-row">
-                  <input type="checkbox" bind:checked={includePrereqs} onchange={() => void handlePrereqToggle()} />
-                  <span>
-                    <strong>{t("同时下载前置 Mod")}</strong>
-                    <small>{t("会自动检测当前实例中是否已有主 Mod 与前置。已有前置会提示并跳过；主 Mod 已存在时仍可点「仍然下载」，但新副本会以停用状态导入。")}</small>
-                  </span>
-                </label>
-                {#if includePrereqs}
-                  {#if dependenciesLoading}
-                    <div class="browser-status"><span class="spinner" style="width:14px;height:14px;"></span>{t("正在解析前置 Mod…")}</div>
-                  {:else if dependenciesError}
-                    <div class="notice-strip danger">
-                      <Icon name="alert" size={15} /><span>{dependenciesError}</span>
-                      <button class="btn btn-sm" onclick={() => void loadDependencies()}>{t("重试")}</button>
-                    </div>
-                  {:else if depRows.length > 0}
-                    <div class="prereq-preview">
-                      <div class="prereq-preview-head">
-                        <strong>{t("前置 Mod")}</strong>
-                        <span class="muted">{t("共 {0} 组，点下方按钮进入预检确认", [depRows.length])}</span>
-                      </div>
-                      {#each depRows as row (row.group.id)}
-                        <div class="prereq-preview-row">
-                          <span class="prereq-name">{row.candidate.modName}</span>
-                          <span class="tag" class:success={row.action === "skip"} class:gold={row.action === "download"}>
-                            {depStatusLabel(row)}
-                          </span>
-                        </div>
-                      {/each}
-                    </div>
-                  {:else if dependencies}
-                    <p class="muted" style="font-size:11.5px;">{t("这个文件没有检测到前置 Mod。")}</p>
-                  {/if}
-                {/if}
               {:else}
                 <p class="hint">
                   {downloadDirConfigured
@@ -1392,13 +1436,50 @@
                 </p>
               {/if}
 
+              <label class="check-row">
+                <input type="checkbox" bind:checked={includePrereqs} onchange={() => void handlePrereqToggle()} />
+                <span>
+                  <strong>{t("同时下载前置 Mod")}</strong>
+                  <small>{instanceId
+                    ? t("会自动检测当前实例中是否已有主 Mod 与前置。已有前置会提示并跳过；主 Mod 已存在时仍可点「仍然下载」，但新副本会以停用状态导入。")
+                    : t("会读取 Nexus 为所选文件声明的前置 Mod，并按「前置 → 主 Mod」顺序下载到下载位置。")}</small>
+                </span>
+              </label>
+              {#if includePrereqs}
+                {#if dependenciesLoading}
+                  <div class="browser-status"><span class="spinner" style="width:14px;height:14px;"></span>{t("正在解析前置 Mod…")}</div>
+                {:else if dependenciesError}
+                  <div class="notice-strip danger">
+                    <Icon name="alert" size={15} /><span>{dependenciesError}</span>
+                    <button class="btn btn-sm" onclick={() => void loadDependencies()}>{t("重试")}</button>
+                  </div>
+                {:else if depRows.length > 0}
+                  <div class="prereq-preview">
+                    <div class="prereq-preview-head">
+                      <strong>{t("前置 Mod")}</strong>
+                      <span class="muted">{t("共 {0} 组，点下方按钮进入预检确认", [depRows.length])}</span>
+                    </div>
+                    {#each depRows as row (row.group.id)}
+                      <div class="prereq-preview-row">
+                        <span class="prereq-name">{row.candidate.modName}</span>
+                        <span class="tag" class:success={row.action === "skip"} class:gold={row.action === "download"}>
+                          {depStatusLabel(row)}
+                        </span>
+                      </div>
+                    {/each}
+                  </div>
+                {:else if dependencies}
+                  <p class="muted" style="font-size:11.5px;">{t("这个文件没有检测到前置 Mod。")}</p>
+                {/if}
+              {/if}
+
               <div class="download-bar">
                 <div class="download-summary">
                   {#if selectedFile}
                     <strong>{selectedFile.fileName || selectedFile.versionName}</strong>
                     <span class="muted">
                       {selectedFile.version ? `v${selectedFile.version} · ` : ""}{formatBytes(selectedFile.sizeBytes)}
-                      {#if instanceId && includePrereqs && depRows.length > 0}
+                      {#if includePrereqs && depRows.length > 0}
                         {" · "}{t("共 {0} 个文件", [plannedDownloads])}
                       {/if}
                     </span>
@@ -1413,14 +1494,14 @@
                   {instanceId ? t("下载并安装") : t("下载到文件夹")}
                 </button>
               </div>
-              {#if instanceId}
-                <p class="hint" style="margin:10px 0 0;">
+              <p class="hint" style="margin:10px 0 0;">
+                {#if instanceId}
                   {autoEnabledPreview
                     ? t("当前设置：新下载并导入的 Mod 会自动启用。")
                     : t("当前设置：新下载并导入的 Mod 会保持停用。")}
-                  {t(" 免费账号在下载每个文件时，需要在浏览器点一次「Vortex」（Mod manager download）。")}
-                </p>
-              {/if}
+                {/if}
+                {t(" 免费账号在下载每个文件时，需要在浏览器点一次「Vortex」（Mod manager download）。")}
+              </p>
             </section>
           </div>
         </div>
@@ -1654,6 +1735,16 @@
             {t("主 Mod 与缺失前置导入后会保持停用，可在 Mod 页手动启用。")}
           {/if}
         </div>
+      {:else}
+        <div class="preflight-dir">
+          <span class="field-label">{t("下载位置")}</span>
+          <code>{effectiveDownloadDir}</code>
+          <p class="muted" style="font-size:11.5px; line-height:1.6;">
+            {t("没有选择实例：下载完成后压缩包会保留在这个文件夹，不会自动安装或删除。")}
+          </p>
+        </div>
+      {/if}
+
         {#if includePrereqs}
           <div class="preflight-section-title">
             <strong>{t("前置 Mod")}</strong>
@@ -1754,17 +1845,10 @@
           {/if}
         {/if}
         <p class="preflight-footnote">
-          {t("免费账号下载每个文件时，启动器会打开浏览器对应页面；请在网页点击「Vortex」（Mod manager download）完成授权。授权后会自动下载并按顺序导入（前置先装、主 Mod 后装）。")}
+          {instanceId
+            ? t("免费账号下载每个文件时，启动器会打开浏览器对应页面；请在网页点击「Vortex」（Mod manager download）完成授权。授权后会自动下载并按顺序导入（前置先装、主 Mod 后装）。")
+            : t("免费账号下载每个文件时，启动器会打开浏览器对应页面；请在网页点击「Vortex」（Mod manager download）完成授权。授权后会自动下载（前置先装、主 Mod 后装）。")}
         </p>
-      {:else}
-        <div class="preflight-dir">
-          <span class="field-label">{t("下载位置")}</span>
-          <code>{effectiveDownloadDir}</code>
-          <p class="muted" style="font-size:11.5px; line-height:1.6;">
-            {t("没有选择实例：下载完成后压缩包会保留在这个文件夹，不会自动安装或删除。免费账号需要在浏览器逐个文件点击「Vortex」（Mod manager download）完成授权。")}
-          </p>
-        </div>
-      {/if}
 
       {#if unsupportedSelected}
         <div class="notice-strip danger" style="margin-top:10px;">
@@ -1793,7 +1877,7 @@
         </button>
       {/if}
     {:else}
-      <button class="btn btn-primary" onclick={() => void startFromPreflight(false)} disabled={preflightBusy || unsupportedSelected}>
+      <button class="btn btn-primary" onclick={() => void startFromPreflight(false)} disabled={preflightBusy || unsupportedSelected || (includePrereqs && dependenciesLoading)}>
         {#if preflightBusy}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
         {t("开始下载")}
       </button>
@@ -1810,6 +1894,17 @@
     if (!fomodBusy) fomodPicker = null;
   }}
 />
+
+<Modal
+  open={galleryOpen !== null}
+  title={detail?.name ?? ""}
+  width="960px"
+  onClose={() => (galleryOpen = null)}
+>
+  {#if galleryOpen}
+    <img class="gallery-full" src={galleryOpen} alt="" />
+  {/if}
+</Modal>
 
 <style>
   .browser-page {
@@ -2254,6 +2349,46 @@
     flex: 0 0 auto;
     flex-wrap: wrap;
     gap: 6px;
+  }
+
+  .detail-gallery-panel {
+    margin-bottom: 12px;
+  }
+
+  .detail-gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 8px;
+    max-height: 360px;
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+
+  .detail-gallery-item {
+    display: block;
+    overflow: hidden;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-soft);
+    aspect-ratio: 16 / 9;
+    cursor: zoom-in;
+  }
+
+  .detail-gallery-item img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  .gallery-full {
+    display: block;
+    max-width: 100%;
+    max-height: 70vh;
+    margin: 0 auto;
+    border-radius: 10px;
+    object-fit: contain;
   }
 
   .detail-grid {

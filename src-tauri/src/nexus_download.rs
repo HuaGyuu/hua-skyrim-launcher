@@ -4,6 +4,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU16, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -17,7 +18,7 @@ use crate::nexus::{self, DownloadLinkResult, NexusFileVersion};
 use crate::store::Store;
 use crate::util::{new_id, now_ms};
 
-const NXM_PORT: u16 = 47632;
+pub const NXM_PORT: u16 = 47632;
 const AUTH_TIMEOUT: Duration = Duration::from_secs(600);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -31,6 +32,14 @@ fn default_download_dir() -> String {
 static TASKS: LazyLock<Mutex<HashMap<String, NexusDownloadTask>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static INITIAL_NXM: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+/// Port the listener in this process actually bound. A previous launcher
+/// version may still hold the preferred port; in that case a random port is
+/// chosen and handed to the nxm command line (see `register_nxm`).
+static NXM_ACTIVE_PORT: AtomicU16 = AtomicU16::new(0);
+
+pub fn nxm_active_port() -> u16 {
+    NXM_ACTIVE_PORT.load(Ordering::SeqCst)
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -538,13 +547,24 @@ fn run_task(app: AppHandle, root: PathBuf, task_id: String, install_only: bool) 
                         let now = Instant::now();
                         let started = *wait_started.get_or_insert(now);
                         let _ = with_task(Some(&app), &task_id, |task| {
+                            let position = task
+                                .items
+                                .iter()
+                                .position(|entry| entry.id == item_id)
+                                .map(|index| index + 1)
+                                .unwrap_or(1);
+                            let total = task.items.len();
                             task.state = "waiting_auth".to_string();
                             if let Some(item) = task.items.iter_mut().find(|item| item.id == item_id) {
                                 item.state = "waiting_auth".to_string();
                                 item.message = if expired {
                                     crate::tr!("授权已过期，请在浏览器重新点击「Vortex」（Mod manager download）")
                                 } else {
-                                    crate::tr!("等待浏览器授权：在网页点击「Vortex」（Mod manager download）")
+                                    crate::tr!(
+                                        "等待浏览器授权（第 {}/{} 个文件）：在网页点击「Vortex」（Mod manager download）",
+                                        position,
+                                        total
+                                    )
                                 };
                                 item.auth_key = None;
                                 item.auth_expires = None;
@@ -951,9 +971,9 @@ pub fn handle_nxm(app: &AppHandle, url: &str) -> AppResult<()> {
 
 /// Forwards an nxm URL to the already running launcher. Returns true when a
 /// listener accepted it.
-pub fn forward_nxm(url: &str) -> bool {
+pub fn forward_nxm(port: u16, url: &str) -> bool {
     use std::net::SocketAddr;
-    let addr: SocketAddr = ([127, 0, 0, 1], NXM_PORT).into();
+    let addr: SocketAddr = ([127, 0, 0, 1], port).into();
     let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(500)) else {
         return false;
     };
@@ -975,10 +995,24 @@ pub fn take_initial_nxm() -> Vec<String> {
 
 pub fn start_nxm_listener(app: AppHandle) {
     std::thread::spawn(move || {
-        let addr = format!("127.0.0.1:{NXM_PORT}");
-        let Ok(listener) = TcpListener::bind(&addr) else {
-            return;
+        let preferred = format!("127.0.0.1:{NXM_PORT}");
+        // A launcher of an older version (or another copy) may still be
+        // listening on the default port. Fall back to an ephemeral port; the
+        // registry command line carries `--nxm-port` so browser hand-offs
+        // still reach this process.
+        let listener = match TcpListener::bind(&preferred) {
+            Ok(listener) => listener,
+            Err(_) => match TcpListener::bind("127.0.0.1:0") {
+                Ok(listener) => listener,
+                Err(_) => return,
+            },
         };
+        let port = listener
+            .local_addr()
+            .map(|addr| addr.port())
+            .unwrap_or(NXM_PORT);
+        NXM_ACTIVE_PORT.store(port, Ordering::SeqCst);
+        ensure_nxm_registration(port);
         for stream in listener.incoming().flatten() {
             let app = app.clone();
             std::thread::spawn(move || {
@@ -1031,7 +1065,12 @@ pub fn register_nxm() -> AppResult<()> {
     let exe = std::env::current_exe()
         .map_err(|error| AppError::msg(crate::tr!("无法确定启动器路径：{}", error)))?;
     let exe = exe.to_string_lossy().to_string();
-    let command_value = format!("\"{exe}\" \"%1\"");
+    let port = nxm_active_port();
+    let command_value = if port == 0 {
+        format!("\"{exe}\" \"%1\"")
+    } else {
+        format!("\"{exe}\" --nxm-port {port} \"%1\"")
+    };
     let outputs = [
         reg_command(&[
             "add",
@@ -1066,6 +1105,39 @@ pub fn register_nxm() -> AppResult<()> {
         )));
     }
     Ok(())
+}
+
+fn nxm_command_text() -> Option<String> {
+    let output = reg_command(&[
+        "query",
+        r"HKCU\Software\Classes\nxm\shell\open\command",
+        "/ve",
+    ])
+    .ok()?;
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).to_ascii_lowercase())
+}
+
+/// Upgrade migration: if the nxm protocol was registered by this launcher (a
+/// previous version or a copy at another path), repoint it at the running
+/// executable and its actual port. Never touch another manager's registration
+/// (e.g. Vortex).
+fn ensure_nxm_registration(port: u16) {
+    let Some(text) = nxm_command_text() else {
+        return;
+    };
+    if !text.contains("hua-skyrim-launcher") {
+        return;
+    }
+    let exe = std::env::current_exe()
+        .map(|path| path.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if text.contains(&exe) && text.contains(&format!("--nxm-port {port}")) {
+        return;
+    }
+    let _ = register_nxm();
 }
 
 pub fn open_task_page(app: &AppHandle, task_id: &str, item_id: &str) -> AppResult<()> {

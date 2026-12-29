@@ -367,5 +367,6 @@
   "微软翻译免登录服务暂时不可用，请稍后再试或改用其他引擎": "The sign-in-free Microsoft translation service is temporarily unavailable; try again later or switch engines",
   "微软翻译请求过于频繁，请稍后再试": "Too many Microsoft translation requests; try again later",
   "授权已过期，请在浏览器重新点击「Vortex」（Mod manager download）": "Authorization expired; click \"Vortex\" (Mod manager download) in the browser again",
-  "等待浏览器授权：在网页点击「Vortex」（Mod manager download）": "Waiting for browser authorization: click \"Vortex\" (Mod manager download) on the web page"
+  "等待浏览器授权：在网页点击「Vortex」（Mod manager download）": "Waiting for browser authorization: click \"Vortex\" (Mod manager download) on the web page",
+  "等待浏览器授权（第 {}/{} 个文件）：在网页点击「Vortex」（Mod manager download）": "Waiting for browser authorization (file {0} of {1}): click “Vortex” (Mod manager download) on the page"
 }

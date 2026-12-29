@@ -934,5 +934,15 @@
   "跳转": "Go",
   "跳转到页码": "Jump to page",
   "重新打开授权页": "Reopen authorization page",
-  "页码": "Page"
+  "页码": "Page",
+  "Mod 图片": "Mod images",
+  "Nexus 没有为这个文件声明前置 Mod。像 SKSE64 这类外部前置请查看简介并单独安装。": "Nexus declares no prerequisite mods for this file. External prerequisites such as SKSE64 are mentioned in the description and must be installed separately.",
+  "{0} 张": "{0} images",
+  "以上是 Nexus 为所选文件声明的依赖；只在简介中写明的前置（如 SKSE64）不会出现在这里。": "These are the dependencies Nexus declares for the selected file; prerequisites mentioned only in the description (such as SKSE64) are not listed here.",
+  "会读取 Nexus 为所选文件声明的前置 Mod，并按「前置 → 主 Mod」顺序下载到下载位置。": "Nexus-declared prerequisites for the selected file are also read and downloaded to the download folder in “prerequisite → main mod” order.",
+  "免费账号下载每个文件时，启动器会打开浏览器对应页面；请在网页点击「Vortex」（Mod manager download）完成授权。授权后会自动下载（前置先装、主 Mod 后装）。": "With a free account, the launcher opens the corresponding browser page for each file; click “Vortex” (Mod manager download) there to authorize it. After authorization the file downloads automatically (prerequisites first, main mod last).",
+  "将下载": "Will download",
+  "没有选择实例：下载完成后压缩包会保留在这个文件夹，不会自动安装或删除。": "No instance selected: archives are kept in this folder after download and are not installed or deleted.",
+  "还有 {0} 个文件需要浏览器授权（含当前文件）。完成当前文件的「Vortex」授权后，会自动打开下一个文件页面。": "{0} files still need browser authorization (including the current file). After you complete “Vortex” authorization for the current file, the next file page opens automatically.",
+  "选择文件后会自动读取 Nexus 声明的前置 Mod。": "The Nexus-declared prerequisites are loaded automatically after a file is selected."
 }

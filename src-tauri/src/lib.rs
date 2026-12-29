@@ -33,13 +33,23 @@ use tauri::Manager;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // A second launch caused by an nxm:// link is forwarded to the running
-    // launcher and exits immediately.
-    for arg in std::env::args().skip(1) {
+    // launcher and exits immediately. The registered command line also
+    // carries `--nxm-port <port>` because the listener may have fallen back
+    // to a random port when an older launcher still held the default one.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut nxm_forward_port: Option<u16> = None;
+    for index in 0..args.len() {
+        if args[index] == "--nxm-port" {
+            nxm_forward_port = args.get(index + 1).and_then(|value| value.parse().ok());
+        }
+    }
+    for arg in &args {
         if arg.starts_with("nxm://") {
-            if crate::nexus_download::forward_nxm(&arg) {
+            let port = nxm_forward_port.unwrap_or(crate::nexus_download::NXM_PORT);
+            if crate::nexus_download::forward_nxm(port, arg) {
                 std::process::exit(0);
             }
-            crate::nexus_download::push_initial_nxm(&arg);
+            crate::nexus_download::push_initial_nxm(arg);
         }
     }
     let root = Store::default_root();

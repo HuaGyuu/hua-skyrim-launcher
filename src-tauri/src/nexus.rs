@@ -13,7 +13,7 @@ pub const GAME_DOMAIN: &str = "skyrimspecialedition";
 const API_BASE: &str = "https://api.nexusmods.com/v3";
 const SITE_BASE: &str = "https://www.nexusmods.com";
 const APP_NAME: &str = "Hua-Skyrim-Launcher";
-const APP_VERSION: &str = "0.2.1";
+const APP_VERSION: &str = "0.2.2";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -69,10 +69,21 @@ pub struct NexusModDetail {
     pub downloads: u64,
     pub endorsements: u64,
     pub thumbnail_url: String,
+    pub primary_image_url: String,
+    pub gallery_images: Vec<NexusGalleryImage>,
     pub adult: bool,
     pub status: String,
     pub main_file_version: Option<NexusMainFile>,
     pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NexusGalleryImage {
+    pub id: String,
+    pub url: String,
+    pub thumbnail_url: String,
+    pub title: String,
 }
 
 /// One downloadable mod file version. Also used for prerequisite candidates.
@@ -407,6 +418,28 @@ pub fn get_mod(root: &Path, mod_id: &str) -> AppResult<NexusModDetail> {
         })
     });
     let stats = item.get("stats").cloned().unwrap_or(Value::Null);
+    let primary_image = item.get("primary_image").cloned().unwrap_or(Value::Null);
+    let gallery_images = item
+        .get("gallery_images")
+        .and_then(Value::as_array)
+        .map(|images| {
+            images
+                .iter()
+                .filter_map(|image| {
+                    let url = text(image, "url");
+                    if url.is_empty() {
+                        return None;
+                    }
+                    Some(NexusGalleryImage {
+                        id: text(image, "id"),
+                        url,
+                        thumbnail_url: text(image, "thumbnail_url"),
+                        title: text(image, "title"),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     Ok(NexusModDetail {
         id: text(item, "id"),
         game_scoped_id: text(item, "game_scoped_id"),
@@ -425,10 +458,9 @@ pub fn get_mod(root: &Path, mod_id: &str) -> AppResult<NexusModDetail> {
             .unwrap_or_default(),
         downloads: num(&stats, "downloads"),
         endorsements: num(&stats, "endorsements"),
-        thumbnail_url: item
-            .get("primary_image")
-            .map(|image| text(image, "thumbnail_url"))
-            .unwrap_or_default(),
+        thumbnail_url: text(&primary_image, "thumbnail_url"),
+        primary_image_url: text(&primary_image, "url"),
+        gallery_images,
         adult: bool_field(item, "adult_content"),
         status: text(item, "status"),
         main_file_version: main,

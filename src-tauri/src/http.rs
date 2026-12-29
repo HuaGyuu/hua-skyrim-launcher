@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use crate::error::{AppError, AppResult, ResultExt};
 
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-pub const USER_AGENT: &str = "Hua-Skyrim-Launcher/0.2.1";
+pub const USER_AGENT: &str = "Hua-Skyrim-Launcher/0.2.2";
 
 #[derive(Debug, Clone)]
 pub struct HttpResponse {
@@ -225,7 +225,7 @@ pub fn open_url(url: &str) -> AppResult<()> {
     }
     let mut command = Command::new("cmd.exe");
     command
-        .args(["/C", "start", "", url])
+        .args(["/C", "start", ""])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -233,6 +233,10 @@ pub fn open_url(url: &str) -> AppResult<()> {
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(CREATE_NO_WINDOW);
+        // `cmd /C start` treats an unquoted `&` in the URL as a command
+        // separator (e.g. `...?tab=files&file_id=851754` loses `file_id`).
+        // Pass the quoted URL as a raw argument so cmd keeps it intact.
+        command.raw_arg(format!("\"{url}\""));
     }
     command
         .spawn()

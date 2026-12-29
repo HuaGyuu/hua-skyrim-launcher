@@ -479,6 +479,13 @@ export type NexusMainFile = {
   supportsModManagers: boolean;
 };
 
+export type NexusGalleryImage = {
+  id: string;
+  url: string;
+  thumbnailUrl: string;
+  title: string;
+};
+
 export type NexusModDetail = {
   id: string;
   gameScopedId: string;
@@ -491,6 +498,8 @@ export type NexusModDetail = {
   downloads: number;
   endorsements: number;
   thumbnailUrl: string;
+  primaryImageUrl: string;
+  galleryImages: NexusGalleryImage[];
   adult: boolean;
   status: string;
   mainFileVersion: NexusMainFile | null;
