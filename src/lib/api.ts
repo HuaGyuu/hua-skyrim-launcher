@@ -194,6 +194,7 @@ export const api = {
     call<void>("nexus_open_mod_page", { modId, fileId: fileId ?? null }),
   nexusOpenModWebsite: (modId: string) =>
     call<void>("nexus_open_mod_website", { modId }),
+  nexusOpenApiKeyPage: () => call<void>("nexus_open_api_key_page"),
   translateTexts: (engine: string, target: string, texts: string[]) =>
     call<TranslateResult>("translate_texts", { engine, target, texts }),
   translateTest: (engine: string, target: string) =>

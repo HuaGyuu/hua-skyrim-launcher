@@ -103,6 +103,14 @@
     }
   }
 
+  async function openApiKeyPage() {
+    try {
+      await api.nexusOpenApiKeyPage();
+    } catch (error) {
+      toast.error(errorText(error), t("无法打开浏览器"));
+    }
+  }
+
   async function clearCache() {
     if (clearingCache) return;
     clearingCache = true;
@@ -121,9 +129,18 @@
   <section class="panel panel-pad">
     <div class="section-title">
       <h3>{t("Nexus API Key")}</h3>
-      <span class="tag" class:success={current.hasNexusKey} class:gold={!current.hasNexusKey}>
-        {current.hasNexusKey ? t("已保存") : t("未配置")}
-      </span>
+      <div class="section-actions">
+        <button
+          class="btn btn-sm"
+          onclick={() => void openApiKeyPage()}
+          title={t("在浏览器打开 Nexus 的 API Keys 设置页（查看或申请个人 API Key）")}
+        >
+          <Icon name="globe" size={14} />{t("前往申请 API Key")}
+        </button>
+        <span class="tag" class:success={current.hasNexusKey} class:gold={!current.hasNexusKey}>
+          {current.hasNexusKey ? t("已保存") : t("未配置")}
+        </span>
+      </div>
     </div>
     <p class="hint">
       {t("用于读取 Mod 文件列表和 Nexus 声明的前置依赖，以便检测实例中是否已导入；搜索与详情可以匿名使用。密钥会使用 Windows 凭据保护保存在本机。")}
@@ -302,6 +319,13 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
+    gap: 8px;
+  }
+
+  .section-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
     gap: 8px;
   }
 

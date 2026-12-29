@@ -445,7 +445,7 @@
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 14px;
-    background: rgba(8, 12, 19, 0.35);
+    background: var(--surface-soft);
   }
 
   .install-row {
@@ -466,7 +466,7 @@
     height: 6px;
     margin-top: 10px;
     border-radius: 99px;
-    background: rgba(255, 255, 255, 0.08);
+    background: rgba(var(--accent-rgb), 0.14);
     overflow: hidden;
   }
 
@@ -523,7 +523,7 @@
     border: 1px solid var(--border);
     border-radius: 12px;
     padding: 12px 14px;
-    background: rgba(8, 12, 19, 0.3);
+    background: var(--surface-soft);
   }
 
   .tool-main {
@@ -634,7 +634,7 @@
     overflow: auto;
     border: 1px solid var(--border);
     border-radius: 10px;
-    background: rgba(8, 12, 19, 0.45);
+    background: var(--surface-soft);
     color: var(--text);
     font-size: 11.5px;
     line-height: 1.55;

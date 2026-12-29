@@ -814,6 +814,7 @@
       {:else if detailError && !detail}
         <div class="notice-strip danger">
           <Icon name="alert" size={16} /><span>{detailError}</span>
+          <button class="btn btn-sm btn-primary" onclick={() => { if (detailModId) void openModDetail(detailModId, detailSummary); }}>{t("重试")}</button>
           <button class="btn btn-sm" onclick={backToList}>{t("返回 Mod 列表")}</button>
         </div>
       {:else if detail}

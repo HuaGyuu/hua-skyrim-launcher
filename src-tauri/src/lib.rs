@@ -142,6 +142,7 @@ pub fn run() {
             commands::nexus_get_dependencies,
             commands::nexus_open_mod_page,
             commands::nexus_open_mod_website,
+            commands::nexus_open_api_key_page,
             commands::translate_texts,
             commands::translate_test,
             commands::clear_translation_cache,

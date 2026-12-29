@@ -895,11 +895,7 @@
       aria-pressed={conflictPanelOpen}
       title={t("显示或收起右侧的 Mod 面板")}
     >
-      <Icon name="alert" size={15} />
       {t("Mod 面板")}
-      {#if conflictReport}
-        <span class="conflict-toolbar-count">{conflictReport.conflictCount}</span>
-      {/if}
     </button>
     <button class="btn btn-primary" onclick={importMods} disabled={isBusy}>
       {#if isBusy}
@@ -1882,20 +1878,6 @@
 
   .mods-main {
     min-width: 0;
-  }
-
-  .conflict-toolbar-count {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 18px;
-    height: 18px;
-    padding: 0 5px;
-    border-radius: 99px;
-    background: rgba(var(--gold-rgb), 0.15);
-    color: var(--gold-strong);
-    font-size: 10px;
-    font-variant-numeric: tabular-nums;
   }
 
   .conflict-badge {

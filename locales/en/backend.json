@@ -372,5 +372,6 @@
   "授权已过期：请重新在网页顶部 Download 区点「Vortex」按钮（不要点 Slow download）": "Authorization expired: click the “Vortex” button in the Download area at the top of the page again (do not click Slow download)",
   "等待浏览器授权超时，请重试（注意：不要点 Slow download）": "Timed out waiting for browser authorization. Try again (do not click Slow download).",
   "等待浏览器授权（第 {}/{} 个文件）：请到网页顶部 Download 区点「Vortex」按钮（不要点 Slow download）": "Waiting for browser authorization (file {0} of {1}): click the “Vortex” button in the Download area at the top of the page (do not click Slow download)",
-  "Nexus GraphQL 错误：{}": "Nexus GraphQL error: {}"
+  "Nexus GraphQL 错误：{}": "Nexus GraphQL error: {}",
+  "Nexus 服务器暂时出错（HTTP {}），请稍后重试": "Nexus server is temporarily unavailable (HTTP {}), please try again later"
 }

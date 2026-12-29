@@ -14,7 +14,7 @@ const API_BASE: &str = "https://api.nexusmods.com/v3";
 const GRAPHQL_URL: &str = "https://api.nexusmods.com/v2/graphql";
 const SITE_BASE: &str = "https://www.nexusmods.com";
 const APP_NAME: &str = "Hua-Skyrim-Launcher";
-const APP_VERSION: &str = "0.2.5";
+const APP_VERSION: &str = "0.2.6";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -203,6 +203,7 @@ fn api_error(status: u16, body: &Value) -> AppError {
         410 => crate::tr!("下载授权已过期，请重新打开网页获取"),
         429 => crate::tr!("Nexus 请求过于频繁，请稍后再试"),
         451 => crate::tr!("这个 Mod 需要年龄验证，请先在 Nexus 网页确认年龄设置"),
+        500..=599 => crate::tr!("Nexus 服务器暂时出错（HTTP {}），请稍后重试", status),
         _ => {
             if detail.is_empty() {
                 crate::tr!("Nexus 返回错误（HTTP {}）", status)
@@ -218,6 +219,34 @@ fn parse_json(response: &http::HttpResponse) -> Value {
     serde_json::from_slice(&response.body).unwrap_or(Value::Null)
 }
 
+const NEXUS_MAX_ATTEMPTS: u32 = 3;
+
+/// Nexus 的 500/502/503/504 多为服务端临时故障，稍等后重试往往就能恢复。
+fn transient_status(status: u16) -> bool {
+    matches!(status, 500 | 502 | 503 | 504)
+}
+
+/// 发送一次 Nexus API 请求：遇到 5xx 时最多再重试两次（400ms / 800ms 退避）。
+fn nexus_request(
+    method: &str,
+    url: &str,
+    headers: &[(String, String)],
+    body: Option<&[u8]>,
+    timeout_secs: u64,
+) -> AppResult<http::HttpResponse> {
+    let mut attempt = 1;
+    loop {
+        let response = http::request(method, url, headers, body, timeout_secs)?;
+        if !transient_status(response.status) || attempt >= NEXUS_MAX_ATTEMPTS {
+            return Ok(response);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(
+            400 * u64::from(attempt),
+        ));
+        attempt += 1;
+    }
+}
+
 fn request_api(
     method: &str,
     path: &str,
@@ -231,7 +260,7 @@ fn request_api(
         headers.push(("Content-Type".to_string(), "application/json".to_string()));
     }
     let body_bytes = body.map(|value| value.to_string().into_bytes());
-    let response = http::request(
+    let response = nexus_request(
         method,
         &url,
         &headers,
@@ -377,7 +406,7 @@ pub fn search_mods(
 fn graphql_request(query: &str, variables: Value, timeout_secs: u64) -> AppResult<Value> {
     let body = json!({ "query": query, "variables": variables }).to_string();
     let headers = vec![("Content-Type".to_string(), "application/json".to_string())];
-    let response = http::request(
+    let response = nexus_request(
         "POST",
         GRAPHQL_URL,
         &headers,
@@ -845,6 +874,16 @@ pub fn open_mod_website(root: &Path, mod_id: &str) -> AppResult<()> {
     http::open_url(&mod_website_url(mod_id))
 }
 
+fn api_key_page_url() -> String {
+    format!("{SITE_BASE}/settings/api-keys")
+}
+
+/// 在浏览器打开 Nexus 的 API Keys 设置页（查看或申请个人 API Key）。
+pub fn open_api_key_page(root: &Path) -> AppResult<()> {
+    let _ = root;
+    http::open_url(&api_key_page_url())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -921,6 +960,60 @@ mod tests {
             mod_website_url("19080"),
             "https://www.nexusmods.com/skyrimspecialedition/mods/19080"
         );
+    }
+
+    #[test]
+    fn builds_api_key_page_url() {
+        assert_eq!(
+            api_key_page_url(),
+            "https://www.nexusmods.com/settings/api-keys"
+        );
+    }
+
+    #[test]
+    fn retries_only_transient_server_errors() {
+        assert!(transient_status(500));
+        assert!(transient_status(502));
+        assert!(transient_status(503));
+        assert!(transient_status(504));
+        assert!(!transient_status(429));
+        assert!(!transient_status(404));
+        assert!(!transient_status(200));
+    }
+
+    #[test]
+    fn reports_server_errors_as_temporary() {
+        let message = api_error(500, &json!({})).to_string();
+        assert!(message.contains("HTTP 500"));
+        assert!(message.contains("稍后重试"));
+    }
+
+    #[test]
+    fn retries_transient_server_errors_up_to_three_attempts() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&hits);
+        std::thread::spawn(move || {
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 1024];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\nConnection: close\r\n\r\noops",
+                );
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        let url = format!("http://{addr}/test");
+        let response = nexus_request("GET", &url, &[], None, 5).unwrap();
+        assert_eq!(response.status, 500);
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
     }
 
     #[test]

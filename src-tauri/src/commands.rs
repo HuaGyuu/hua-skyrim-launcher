@@ -903,6 +903,11 @@ pub fn nexus_open_mod_website(state: State<'_, AppState>, mod_id: String) -> Res
 }
 
 #[tauri::command(async)]
+pub fn nexus_open_api_key_page(state: State<'_, AppState>) -> Result<(), String> {
+    cmd(crate::nexus::open_api_key_page(&state.root()))
+}
+
+#[tauri::command(async)]
 pub fn translate_texts(
     state: State<'_, AppState>,
     engine: String,
