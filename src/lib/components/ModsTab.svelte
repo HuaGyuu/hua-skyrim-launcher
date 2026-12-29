@@ -1,6 +1,6 @@
 <script lang="ts">
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import type {
     ArchiveGroup,
     ArchiveGroupChoice,
@@ -77,7 +77,28 @@
   let reordering = $state(false);
 
   // 右侧「冲突检查」面板：文件冲突与插件顺序都按当前 Mod 列表实时重算。
-  let conflictPanelOpen = $state(true);
+  // 开合状态按实例记在本地存储里，离开再进入该实例的 Mod 页时沿用上次的选择。
+  const MOD_SIDEBAR_STORAGE_PREFIX = "hsl:mod-sidebar-open:";
+
+  function storedSidebarOpen(instanceId: string): boolean {
+    try {
+      return localStorage.getItem(MOD_SIDEBAR_STORAGE_PREFIX + instanceId) !== "0";
+    } catch {
+      return true;
+    }
+  }
+
+  function rememberSidebarOpen(instanceId: string, open: boolean) {
+    try {
+      localStorage.setItem(MOD_SIDEBAR_STORAGE_PREFIX + instanceId, open ? "1" : "0");
+    } catch {
+      // 无法写入本地存储时只保留当前会话内的开合状态。
+    }
+  }
+
+  const initialInstanceId = untrack(() => detail.summary.id);
+  let conflictPanelOpen = $state(storedSidebarOpen(initialInstanceId));
+  let sidebarPrefInstance = initialInstanceId;
   let conflictTab = $state<"files" | "plugins" | "snapshots" | "presets">("files");
   let conflictReport = $state<ModConflictReport | null>(null);
   let conflictLoading = $state(false);
@@ -122,6 +143,13 @@
 
   let queue: string[] = [];
   let resolveWizard: ((result: WizardResult | null) => void) | null = null;
+
+  $effect(() => {
+    const id = detail.summary.id;
+    if (id === sidebarPrefInstance) return;
+    sidebarPrefInstance = id;
+    conflictPanelOpen = storedSidebarOpen(id);
+  });
 
   const busyProgress = $derived(installing ?? scanning);
   const isBusy = $derived(busyProgress !== null || wizard !== null);
@@ -347,8 +375,23 @@
   function focusConflictMod(modId: string) {
     conflictScope = conflictScope === modId ? null : modId;
     conflictTab = "files";
-    conflictPanelOpen = true;
+    setSidebarOpen(true);
     conflictLimit = 80;
+  }
+
+  function setSidebarOpen(open: boolean) {
+    conflictPanelOpen = open;
+    rememberSidebarOpen(detail.summary.id, open);
+  }
+
+  function toggleSidebar() {
+    if (conflictPanelOpen) closeSidebar();
+    else setSidebarOpen(true);
+  }
+
+  function closeSidebar() {
+    selectedModId = null;
+    setSidebarOpen(false);
   }
 
   function selectMod(mod: ModEntry, event: MouseEvent | KeyboardEvent) {
@@ -362,7 +405,7 @@
     }
     if (Date.now() - lastDragEndAt < 250) return;
     selectedModId = selectedModId === mod.id ? null : mod.id;
-    if (selectedModId) conflictPanelOpen = true;
+    if (selectedModId) setSidebarOpen(true);
   }
 
   function selectModKeydown(mod: ModEntry, event: KeyboardEvent) {
@@ -377,7 +420,7 @@
     selectedModId = null;
     conflictScope = mod.id;
     conflictTab = "files";
-    conflictPanelOpen = true;
+    setSidebarOpen(true);
     conflictLimit = 80;
   }
 
@@ -836,7 +879,7 @@
   <div class="toolbar-actions">
     <button
       class="btn"
-      onclick={() => (conflictPanelOpen = !conflictPanelOpen)}
+      onclick={toggleSidebar}
       aria-pressed={conflictPanelOpen}
       title={t("显示或收起右侧的冲突检查面板")}
     >
@@ -934,7 +977,7 @@
         class="preset-manage-link"
         onclick={() => {
           conflictTab = "presets";
-          conflictPanelOpen = true;
+          setSidebarOpen(true);
         }}
       >
         {t("管理预设")}
@@ -1081,9 +1124,9 @@
         </div>
         <button
           class="btn-icon"
-          onclick={() => (selectedModId = null)}
-          title={t("返回冲突检查")}
-          aria-label={t("返回冲突检查")}
+          onclick={closeSidebar}
+          title={t("关闭侧边栏")}
+          aria-label={t("关闭侧边栏")}
         >
           <Icon name="x" size={15} />
         </button>
@@ -1124,13 +1167,16 @@
         {/if}
       </div>
 
-      {#if selectedModConflict && selectedModConflict.conflictCount > 0}
-        <div class="mod-detail-actions">
+      <div class="mod-detail-actions">
+        <button class="btn btn-sm" onclick={() => (selectedModId = null)}>
+          <Icon name="back" size={13} />{t("返回冲突检查")}
+        </button>
+        {#if selectedModConflict && selectedModConflict.conflictCount > 0}
           <button class="btn btn-sm" onclick={() => showModConflicts(selectedMod)}>
             <Icon name="alert" size={13} />{t("查看它的冲突")}
           </button>
-        </div>
-      {/if}
+        {/if}
+      </div>
 
       <div class="mod-detail-section">
         <strong>{t("插件列表")}</strong>
@@ -1168,7 +1214,7 @@
         </div>
         <button
           class="btn-icon"
-          onclick={() => (conflictPanelOpen = false)}
+          onclick={closeSidebar}
           title={t("收起冲突面板")}
           aria-label={t("收起冲突面板")}
         >

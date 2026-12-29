@@ -706,5 +706,6 @@
   "加载顺序 #{0}": "Load order #{0}",
   "已禁用": "Disabled",
   "未激活": "Inactive",
-  "这个 Mod 没有包含插件": "This Mod contains no plugins"
+  "这个 Mod 没有包含插件": "This Mod contains no plugins",
+  "关闭侧边栏": "Close sidebar"
 }
