@@ -900,7 +900,7 @@
   </div>
 </div>
 
-<div class="preset-bar">
+<div class="panel preset-bar">
   <div class="preset-bar-head">
     <div class="preset-bar-titles">
       <span class="preset-bar-title">{t("ENB / CS 预设")}</span>
@@ -976,6 +976,7 @@
       <button
         class="preset-manage-link"
         onclick={() => {
+          selectedModId = null;
           conflictTab = "presets";
           setSidebarOpen(true);
         }}
@@ -1112,7 +1113,7 @@
   </div>
 
   {#if conflictPanelOpen && selectedMod}
-    <aside class="conflict-panel mod-detail-panel" aria-label={t("Mod 详情")}>
+    <aside class="panel conflict-panel mod-detail-panel" aria-label={t("Mod 详情")}>
       <div class="conflict-panel-head">
         <div class="conflict-panel-title">
           <strong>{t("Mod 详情")}</strong>
@@ -1206,7 +1207,7 @@
       {/if}
     </aside>
   {:else if conflictPanelOpen}
-    <aside class="conflict-panel" aria-label={t("Mod 冲突面板")}>
+    <aside class="panel conflict-panel" aria-label={t("Mod 冲突面板")}>
       <div class="conflict-panel-head">
         <div class="conflict-panel-title">
           <strong>{t("冲突检查")}</strong>
@@ -1996,9 +1997,6 @@
     min-width: 0;
     max-height: calc(100vh - 40px);
     padding: 14px 13px 12px;
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    background: rgba(255, 255, 255, 0.028);
   }
 
   .conflict-panel-head {
@@ -2025,7 +2023,7 @@
     padding: 3px;
     border: 1px solid var(--border);
     border-radius: 10px;
-    background: rgba(255, 255, 255, 0.02);
+    background: var(--surface-soft);
   }
 
   .conflict-tab {
@@ -2157,7 +2155,7 @@
     padding: 8px 9px;
     border: 1px solid var(--border);
     border-radius: 10px;
-    background: rgba(255, 255, 255, 0.022);
+    background: var(--surface-soft);
   }
 
   .conflict-path {
@@ -2249,7 +2247,7 @@
     padding: 7px 8px;
     border: 1px solid var(--border);
     border-radius: 9px;
-    background: rgba(255, 255, 255, 0.022);
+    background: var(--surface-soft);
   }
 
   .plugin-row.duplicate {
@@ -2394,7 +2392,7 @@
     padding: 8px 9px;
     border: 1px solid var(--border);
     border-radius: 10px;
-    background: rgba(255, 255, 255, 0.022);
+    background: var(--surface-soft);
   }
 
   .snapshot-main {
@@ -2433,10 +2431,7 @@
     flex-direction: column;
     gap: 8px;
     margin-bottom: 12px;
-    padding: 10px 12px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    background: rgba(var(--accent-rgb), 0.04);
+    padding: 12px 14px;
   }
 
   .preset-bar-head {
@@ -2521,7 +2516,7 @@
     padding: 7px 10px;
     border: 1px solid var(--border);
     border-radius: 10px;
-    background: rgba(255, 255, 255, 0.025);
+    background: var(--surface-soft);
     text-align: left;
     transition:
       border-color 0.18s ease,
@@ -2592,7 +2587,7 @@
     padding: 8px 9px;
     border: 1px solid var(--border);
     border-radius: 10px;
-    background: rgba(255, 255, 255, 0.022);
+    background: var(--surface-soft);
   }
 
   .preset-manage-main {
@@ -2714,7 +2709,7 @@
     padding: 9px 10px;
     border: 1px solid var(--border);
     border-radius: 10px;
-    background: rgba(255, 255, 255, 0.022);
+    background: var(--surface-soft);
   }
 
   .mod-detail-meta-row {
@@ -2780,7 +2775,7 @@
     padding: 7px 8px;
     border: 1px solid var(--border);
     border-radius: 9px;
-    background: rgba(255, 255, 255, 0.022);
+    background: var(--surface-soft);
   }
 
   .mod-plugin-main {

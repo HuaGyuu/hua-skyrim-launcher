@@ -708,14 +708,7 @@ pub fn pick_program() -> Option<String> {
         .map(|path| path.to_string_lossy().to_string())
 }
 
-// ---------- Mod 浏览（Nexus 搜索、下载、翻译） ----------
-
-fn default_download_dir() -> String {
-    dirs::download_dir()
-        .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
-        .map(|path| path.to_string_lossy().to_string())
-        .unwrap_or_default()
-}
+// ---------- Mod 浏览（Nexus 搜索、翻译） ----------
 
 fn mod_browser_settings_view(root: &Path) -> crate::error::AppResult<crate::nexus::ModBrowserSettingsView> {
     let store = Store::new(root.to_path_buf());
@@ -730,8 +723,6 @@ fn mod_browser_settings_view(root: &Path) -> crate::error::AppResult<crate::nexu
             .unwrap_or_default(),
         has_deepl_key: crate::secrets::has_secret(root, crate::secrets::DEEPL_API_KEY),
         deepl_key_hint: crate::secrets::mask_secret(root, crate::secrets::DEEPL_API_KEY),
-        nxm_registered: crate::nexus_download::nxm_registered(),
-        default_download_dir: default_download_dir(),
         translation_usage: crate::translate::usage(root),
     })
 }
@@ -822,14 +813,6 @@ pub fn clear_mod_browser_secret(
     cmd(mod_browser_settings_view(&root))
 }
 
-#[tauri::command]
-pub fn nexus_pick_download_dir() -> Option<String> {
-    rfd::FileDialog::new()
-        .set_title(crate::tr!("选择 Mod 下载位置"))
-        .pick_folder()
-        .map(|path| path.to_string_lossy().to_string())
-}
-
 #[tauri::command(async)]
 pub fn nexus_search_mods(
     state: State<'_, AppState>,
@@ -889,22 +872,6 @@ pub fn nexus_get_dependencies(
 }
 
 #[tauri::command(async)]
-pub fn nexus_test_key(state: State<'_, AppState>) -> Result<String, String> {
-    cmd(crate::nexus::test_key(&state.root()))
-}
-
-#[tauri::command(async)]
-pub fn nexus_register_nxm() -> Result<bool, String> {
-    cmd(crate::nexus_download::register_nxm())?;
-    Ok(crate::nexus_download::nxm_registered())
-}
-
-#[tauri::command]
-pub fn nexus_nxm_status() -> bool {
-    crate::nexus_download::nxm_registered()
-}
-
-#[tauri::command(async)]
 pub fn nexus_open_mod_page(
     state: State<'_, AppState>,
     mod_id: String,
@@ -914,70 +881,6 @@ pub fn nexus_open_mod_page(
         &state.root(),
         &mod_id,
         file_id.as_deref(),
-    ))
-}
-
-#[tauri::command(async)]
-pub fn nexus_open_url(url: String) -> Result<(), String> {
-    cmd(crate::nexus::open_url(&url))
-}
-
-#[tauri::command(async)]
-pub fn nexus_start_download(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    request: crate::nexus_download::NexusTaskRequest,
-) -> Result<crate::nexus_download::NexusDownloadTask, String> {
-    cmd(crate::nexus_download::start_download(
-        app,
-        state.root(),
-        request,
-    ))
-}
-
-#[tauri::command(async)]
-pub fn nexus_list_tasks() -> Vec<crate::nexus_download::NexusDownloadTask> {
-    crate::nexus_download::list_tasks()
-}
-
-#[tauri::command(async)]
-pub fn nexus_cancel_task(
-    app: tauri::AppHandle,
-    task_id: String,
-) -> Result<(), String> {
-    cmd(crate::nexus_download::cancel_task(&app, &task_id))
-}
-
-#[tauri::command(async)]
-pub fn nexus_remove_task(app: tauri::AppHandle, task_id: String) -> Result<(), String> {
-    cmd(crate::nexus_download::remove_task(&app, &task_id))
-}
-
-#[tauri::command(async)]
-pub fn nexus_install_fomod_item(
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-    task_id: String,
-    item_id: String,
-    selected: Vec<String>,
-) -> Result<crate::nexus_download::NexusDownloadTask, String> {
-    cmd(crate::nexus_download::install_fomod_item(
-        app,
-        state.root(),
-        &task_id,
-        &item_id,
-        selected,
-    ))
-}
-
-#[tauri::command(async)]
-pub fn nexus_open_task_page(
-    app: tauri::AppHandle,
-    task_id: String,
-    item_id: String,
-) -> Result<(), String> {
-    cmd(crate::nexus_download::open_task_page(
-        &app, &task_id, &item_id,
     ))
 }
 

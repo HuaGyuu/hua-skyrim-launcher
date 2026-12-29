@@ -16,11 +16,9 @@ import type {
   ModBrowserSettingsInput,
   ModConflictReport,
   NexusDependencyGroup,
-  NexusDownloadTask,
   NexusFileVersion,
   NexusModDetail,
   NexusSearchResult,
-  NexusTaskRequest,
   OrderSnapshot,
   PresetList,
   PluginOrderReport,
@@ -169,7 +167,6 @@ export const api = {
     call<ModBrowserSettings>("save_mod_browser_settings", { input }),
   clearModBrowserSecret: (kind: "nexus" | "microsoft" | "microsoft_region" | "deepl") =>
     call<ModBrowserSettings>("clear_mod_browser_secret", { kind }),
-  pickNexusDownloadDir: () => call<string | null>("nexus_pick_download_dir"),
   nexusSearchMods: (params: {
     query: string;
     sort?: string;
@@ -189,21 +186,8 @@ export const api = {
   }) => call<NexusFileVersion[]>("nexus_list_mod_files", params),
   nexusGetDependencies: (versionUid: string) =>
     call<NexusDependencyGroup[]>("nexus_get_dependencies", { versionUid }),
-  nexusTestKey: () => call<string>("nexus_test_key"),
-  nexusRegisterNxm: () => call<boolean>("nexus_register_nxm"),
-  nexusNxmStatus: () => call<boolean>("nexus_nxm_status"),
   nexusOpenModPage: (modId: string, fileId?: string | null) =>
     call<void>("nexus_open_mod_page", { modId, fileId: fileId ?? null }),
-  nexusOpenUrl: (url: string) => call<void>("nexus_open_url", { url }),
-  nexusStartDownload: (request: NexusTaskRequest) =>
-    call<NexusDownloadTask>("nexus_start_download", { request }),
-  nexusListTasks: () => call<NexusDownloadTask[]>("nexus_list_tasks"),
-  nexusCancelTask: (taskId: string) => call<void>("nexus_cancel_task", { taskId }),
-  nexusRemoveTask: (taskId: string) => call<void>("nexus_remove_task", { taskId }),
-  nexusInstallFomodItem: (taskId: string, itemId: string, selected: string[]) =>
-    call<NexusDownloadTask>("nexus_install_fomod_item", { taskId, itemId, selected }),
-  nexusOpenTaskPage: (taskId: string, itemId: string) =>
-    call<void>("nexus_open_task_page", { taskId, itemId }),
   translateTexts: (engine: string, target: string, texts: string[]) =>
     call<TranslateResult>("translate_texts", { engine, target, texts }),
   translateTest: (engine: string, target: string) =>

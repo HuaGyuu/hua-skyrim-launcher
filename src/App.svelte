@@ -73,13 +73,6 @@
           .catch(() => {});
       }
     }).catch(() => {});
-    void listen<{ modId: string; fileId: string }>("nexus-nxm-unmatched", () => {
-      toast.info(
-        t("收到浏览器授权，但当前没有等待它的下载任务"),
-        t("nxm 授权")
-      );
-    }).catch(() => {});
-
     // 等首帧（两次 requestAnimationFrame）绘制完成后再显示窗口，避免 WebView
     // 首帧尚未绘制时先露出深色底造成“启动黑屏一下”；不等待 dashboard 加载完成。
     // 同时用定时器兜底，防止帧回调被挂起时窗口一直隐藏。
@@ -414,10 +407,9 @@
         onDataDirChanged={handleDataDirChanged}
       />
     {:else if view === "browse" && dashboard}
-      <ModBrowserView
-        {dashboard}
-        onInstancesChanged={() => void loadDashboard()}
-      />
+  <ModBrowserView
+    {dashboard}
+  />
     {:else if view === "stats" && dashboard}
       <StatsView
         {dashboard}

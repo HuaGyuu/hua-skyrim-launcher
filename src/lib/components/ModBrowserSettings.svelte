@@ -11,8 +11,6 @@
   };
   let { settings, onSaved }: Props = $props();
 
-  let downloadDir = $state("");
-  let autoEnable = $state(true);
   let translationEnabled = $state(true);
   let translationEngine = $state("microsoft");
   let translationTarget = $state("app");
@@ -23,16 +21,12 @@
   let microsoftKey = $state("");
   let deeplKey = $state("");
   let saving = $state(false);
-  let testingNexus = $state(false);
   let testingTranslation = $state(false);
-  let registeringNxm = $state(false);
   let clearingCache = $state(false);
   let current = $state<ModBrowserSettings>(settings);
 
   $effect(() => {
     current = settings;
-    downloadDir = settings.downloadDir ?? "";
-    autoEnable = settings.autoEnable;
     translationEnabled = settings.translationEnabled;
     translationEngine = settings.translationEngine;
     translationTarget = settings.translationTarget;
@@ -51,8 +45,8 @@
     saving = true;
     try {
       const updated = await api.saveModBrowserSettings({
-        downloadDir: downloadDir.trim() || null,
-        autoEnable,
+        downloadDir: current.downloadDir ?? null,
+        autoEnable: current.autoEnable,
         translationEnabled,
         translationEngine,
         translationTarget,
@@ -75,27 +69,6 @@
       return false;
     } finally {
       saving = false;
-    }
-  }
-
-  async function testNexus() {
-    if (testingNexus) return;
-    if (nexusKey.trim()) {
-      const ok = await save(false);
-      if (!ok) return;
-    }
-    if (!current.hasNexusKey) {
-      toast.error(t("请先填写并保存 Nexus API Key"));
-      return;
-    }
-    testingNexus = true;
-    try {
-      const message = await api.nexusTestKey();
-      toast.success(message, t("Nexus 连接成功"));
-    } catch (error) {
-      toast.error(errorText(error), t("Nexus 连接失败"));
-    } finally {
-      testingNexus = false;
     }
   }
 
@@ -128,34 +101,6 @@
     }
   }
 
-  async function pickDownloadDir() {
-    try {
-      const picked = await api.pickNexusDownloadDir();
-      if (picked) downloadDir = picked;
-    } catch (error) {
-      toast.error(errorText(error));
-    }
-  }
-
-  async function registerNxm() {
-    if (registeringNxm) return;
-    registeringNxm = true;
-    try {
-      const registered = await api.nexusRegisterNxm();
-      current = { ...current, nxmRegistered: registered };
-      onSaved(current);
-      if (registered) {
-        toast.success(t("nxm 协议已注册到当前启动器"));
-      } else {
-        toast.error(t("nxm 协议注册后仍未生效，请检查系统注册表权限"));
-      }
-    } catch (error) {
-      toast.error(errorText(error), t("注册 nxm 协议失败"));
-    } finally {
-      registeringNxm = false;
-    }
-  }
-
   async function clearCache() {
     if (clearingCache) return;
     clearingCache = true;
@@ -173,13 +118,13 @@
 <div class="browser-settings">
   <section class="panel panel-pad">
     <div class="section-title">
-      <h3>{t("Nexus 账号")}</h3>
+      <h3>{t("Nexus API Key")}</h3>
       <span class="tag" class:success={current.hasNexusKey} class:gold={!current.hasNexusKey}>
-        {current.hasNexusKey ? t("已保存 API Key") : t("未配置")}
+        {current.hasNexusKey ? t("已保存") : t("未配置")}
       </span>
     </div>
     <p class="hint">
-      {t("在 Nexus Mods 的个人设置里生成 Personal API Key，用于搜索之外的文件列表、前置解析和下载授权。免费账号下载文件时还需要在浏览器页面顶部 Download 区点一次「Vortex」按钮（不要点 Slow download）。")}
+      {t("用于读取 Mod 文件列表和 Nexus 声明的前置依赖，以便检测实例中是否已导入；搜索与详情可以匿名使用。密钥会使用 Windows 凭据保护保存在本机。")}
     </p>
     <div class="form-row">
       <label class="field-label" for="nexus-api-key">{t("Nexus API Key")}</label>
@@ -193,71 +138,6 @@
           : t("粘贴你的 Personal API Key")}
         bind:value={nexusKey}
       />
-    </div>
-    <div class="row-actions">
-      <button class="btn btn-sm" onclick={() => void testNexus()} disabled={testingNexus || saving}>
-        {#if testingNexus}<span class="spinner" style="width:12px;height:12px;"></span>{/if}
-        <Icon name="shield" size={14} />{t("测试连接")}
-      </button>
-      <button class="btn btn-sm" onclick={() => void api.nexusOpenUrl("https://www.nexusmods.com/settings/api-keys").catch(() => {})}>
-        <Icon name="globe" size={14} />{t("打开 API Key 页面")}
-      </button>
-      {#if current.hasNexusKey}
-        <button class="btn btn-sm" onclick={() => void clearSecret("nexus")}>{t("清除 Key")}</button>
-      {/if}
-    </div>
-  </section>
-
-  <section class="panel panel-pad">
-    <div class="section-title"><h3>{t("下载与安装")}</h3></div>
-    <div class="form-row">
-      <label class="field-label" for="nexus-download-dir">{t("无实例时的下载位置")}</label>
-      <div class="path-row">
-        <input
-          id="nexus-download-dir"
-          class="input"
-          type="text"
-          placeholder={current.defaultDownloadDir || t("选择一个文件夹")}
-          bind:value={downloadDir}
-        />
-        <button class="btn btn-sm" onclick={() => void pickDownloadDir()}>
-          <Icon name="folder" size={14} />{t("选择文件夹")}
-        </button>
-        {#if downloadDir}
-          <button class="btn btn-sm" onclick={() => (downloadDir = "")}>{t("清空")}</button>
-        {/if}
-      </div>
-      <p class="hint">
-        {t("没有选择实例时，下载的压缩包会保存到这里，不自动删除；选择实例时会先下载到临时目录，导入成功后自动删除。")}
-      </p>
-    </div>
-    <label class="check-row">
-      <input type="checkbox" bind:checked={autoEnable} />
-      <span>
-        <strong>{t("下载并导入后自动启用新 Mod")}</strong>
-        <small>{t("关闭后，新下载并导入的 Mod 会保持停用，需要你到 Mod 页手动启用。主 Mod 已存在但你选择「仍然下载」时，新副本始终停用。")}</small>
-      </span>
-    </label>
-  </section>
-
-  <section class="panel panel-pad">
-    <div class="section-title">
-      <h3>{t("浏览器下载接力（nxm 协议）")}</h3>
-      <span class="tag" class:success={current.nxmRegistered} class:gold={!current.nxmRegistered}>
-        {current.nxmRegistered ? t("已注册") : t("未注册")}
-      </span>
-    </div>
-    <p class="hint">
-      {t("免费账号下载文件时，启动器会打开系统浏览器到对应 Mod 文件页；你在网页顶部 Download 区点击「Vortex」按钮（不要点 Slow download），浏览器把 nxm:// 链接交给启动器，启动器再换取下载链接。注册 nxm 协议会接管系统中所有 nxm 链接（如果装过 Vortex / MO2 会改由本启动器处理）。")}
-    </p>
-    <div class="row-actions">
-      <button class="btn btn-sm btn-primary" onclick={() => void registerNxm()} disabled={registeringNxm}>
-        {#if registeringNxm}<span class="spinner" style="width:12px;height:12px;"></span>{/if}
-        <Icon name="link" size={14} />{t("注册 nxm 协议")}
-      </button>
-      <button class="btn btn-sm" onclick={() => void api.nexusOpenUrl("https://www.nexusmods.com/skyrimspecialedition/mods/12604?tab=files").catch(() => {})}>
-        <Icon name="globe" size={14} />{t("打开示例 Mod 页面")}
-      </button>
     </div>
   </section>
 
@@ -402,18 +282,6 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 8px;
-  }
-
-  .path-row {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-
-  .path-row .input {
-    flex: 1 1 320px;
-    min-width: 0;
   }
 
   .check-row {

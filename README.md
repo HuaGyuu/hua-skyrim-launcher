@@ -13,7 +13,7 @@
 每个实例拥有独立的 Mod、存档、INI、插件列表和根目录层。启动时通过 SKSE 进入对应的实例，
 不会把当前实例的 Mod 文件写回共享本体，也不会与其他实例共用存档。
 
-> 当前版本：`0.2.3` · 许可证：GPL-3.0-or-later · 平台：Windows 10/11 x64
+> 当前版本：`0.2.4` · 许可证：GPL-3.0-or-later · 平台：Windows 10/11 x64
 >
 > 发布页与安装包：[github.com/HuaGyuu/hua-skyrim-launcher/releases](https://github.com/HuaGyuu/hua-skyrim-launcher/releases)
 
@@ -58,11 +58,11 @@
 - **ENB / Community Shaders 预设一键切换**：在 Mod 页顶部把当前的 Mod 启用状态、顺序和插件顺序保存成「预设」（可标为 ENB / Community Shaders / 自定义并写备注）；之后点预设大按钮即可一键切换整套开关与排序（「使用中」标出当前匹配的预设）。切换前会自动把原状态存成一份排序快照；在右侧「预设」页签里可重命名、用当前状态覆盖或删除预设。
 - **复制实例**：实例设置页的「复制这个实例」会把当前实例的 Mod、存档、配置与排序快照复制成一个新实例，名称在原名称后加「（复制）」。点击后会先弹出确认框。
 - **外部工具与行为引擎（Pandora）**：实例页的「工具」页签可以登记外部程序（名称、可执行文件、参数、工作目录），点「运行」会用当前实例的 USVFS 环境启动它（看到的 Mod 与插件列表和启动游戏时一致），并显示运行状态、退出码与日志。点「一键下载并安装 Pandora」会从 GitHub 下载 Pandora Behaviour Engine 最新版到实例的 `tools\pandora` 目录，自动登记为工具并预填 `-o {overwrite} --tesv {base}`：在 Pandora 里勾选 SkyParkour 等补丁并点 Launch，生成的行为文件写入实例 `overwrite`，下次启动游戏生效。工具与游戏不能同时运行。
-- **Mod 浏览（Nexus Mods）**：左侧导航新增「Mod 浏览」页，内含「浏览 Mod」与独立的「设置」子页。可在启动器内搜索、排序和筛选 Nexus Mods，查看详情（含 Mod 图集与 Nexus 声明的前置 Mod 列表）、文件列表与前置依赖，并下载或导入实例。搜索与详情无需 API Key；读取文件列表、解析前置和下载需要在「Mod 浏览 → 设置」填写 Nexus 个人 API Key。
-- **下载、前置与自动安装**：无实例时只下载到设置里的下载文件夹（不安装、不删除），同样可解析并按「前置先装、主 Mod 后装」顺序下载 Nexus 声明的前置 Mod；选择实例时先做预检：主 Mod 已存在（精确或模糊匹配）可点「仍然下载」，新副本强制停用并提示；已安装的前置提示并跳过，模糊匹配需确认，已安装但禁用的前置可顺便启用。下载后按「前置先装、主 Mod 后装」的顺序自动安装，遇到 FOMOD 会暂停并弹出安装选项；新装 Mod 是否启用由「下载并导入后自动启用新 Mod」开关决定，成功后删除压缩包（失败或暂停时保留）。新装 Mod 会记录 Nexus 来源信息。
-- **免费账号浏览器接力下载**：先用 API Key 尝试直链；当 Nexus 要求授权时自动打开系统浏览器到所选文件页（带 `file_id`），在网页顶部 Download 区点「Vortex」按钮（不要点 Slow download）后，`nxm://` 链接会把临时授权交回启动器（需在「Mod 浏览 → 设置」注册 nxm 协议，支持单实例转发），启动器再换取下载链接。每个文件需在浏览器授权一次，多个前置会提示「第几个文件 / 还有几个待授权」并自动依次打开；升级后会检测并把旧版启动器的 nxm 注册改到当前进程，默认端口被占用时自动改用随机端口。不抓网页、不绕过 Cloudflare。下载任务队列显示进度、等待授权、等待 FOMOD 选项等状态，可取消或删除任务。
+- **Mod 浏览（Nexus Mods）**：左侧导航新增「Mod 浏览」页，内含「浏览 Mod」与独立的「设置」子页。可在启动器内搜索、排序、按分类筛选 Nexus Mods，查看详情（含 Mod 图集与 Nexus 声明的前置 Mod 列表）、文件列表与前置依赖。搜索与详情无需 API Key；读取文件列表和解析前置依赖需要在「Mod 浏览 → 设置」填写 Nexus 个人 API Key。
+- **下载与检测**：详情页「下载与检测」可选择实例，自动检测当前 Mod 与 Nexus 声明的前置 Mod 是否已导入（显示「已导入」/「未导入」）；点「前往下载」会在浏览器打开所选文件的 Nexus 下载页面（带 `file_id`），下载后在实例的 Mod 页导入。启动器不提供下载，也不再注册 `nxm://` 协议。
+- **Mod 分类**：卡片和详情显示 Nexus 分类标签；浏览页可按分类筛选当前页结果。
 - **Mod 翻译**：Mod 名称保留原文并显示译文，简介和介绍可在原文与译文间切换。默认使用 Microsoft 翻译的免登录免费模式（Microsoft Edge 网页翻译端点，无需注册）；也可填写 Azure Translator 的 Key + Region 使用官方 F0 免费档（200 万字符/月），或改用 DeepL API Free（50 万字符/月）；目标语言默认跟随界面语言，也可手动选简体中文 / English / 日本語 / 한국어；自动翻译列表名称与简介、自动翻译详情介绍默认关闭；文件说明可在文件列表逐项点「翻译文件介绍」。译文按引擎与目标语言缓存到本地，可查看本月用量并清除缓存；Key 用 Windows 凭据保护（DPAPI）加密保存。DeepL 未配置 Key 时翻译按钮会提示去「Mod 浏览 → 设置」。
-- **Mod 浏览设置**：Nexus API Key、无实例时的下载位置、下载后自动启用、nxm 协议注册、翻译引擎 / 目标语言 / 自动翻译 / 用量 / 清除缓存等，全部集中在该页面的独立「设置」子页，不占用全局设置。
+- **Mod 浏览设置**：只保留 Nexus API Key 与翻译相关设置（翻译引擎 / 目标语言 / 自动翻译 / 用量 / 清除缓存），不再有下载位置、自动启用、nxm 协议注册等下载相关设置。
 - **插件列表与前置检查**：读取 TES4 插件头部的 MAST 记录，按 master 依赖排序，发现缺失前置时阻止启动并给出说明。
 - **独立存档**：使用每实例唯一的虚拟存档目录；默认不自动备份，可在存档页按需开启并配置触发时机、间隔与保留数量。存档列表默认只显示前两行，可“展开全部”或“收起”。
 - **独立 INI**：每个实例一份 `Skyrim.ini` / `SkyrimPrefs.ini`，不会更改真实“文档”目录里的配置。每次启动前会自动在实例 `Skyrim.ini` 的 `[Archive]` 段写入 `bInvalidateOlderFiles=1`，确保 Mod 提供的松散文件（汉化包的 `Strings`、`Interface` 等）能覆盖本体 BSA 里的同名文件。
@@ -89,9 +89,9 @@
 - **Mod 与 SKSE 插件必须匹配本体版本**：例如 1.5.97 本体应使用 SE 版 SKSE 2.0.20、SE 版 RaceMenu 和对应的 Address Library；RaceMenu Anniversary Edition 0.5.x、OpenRaceMenu 的 AE 构建和 SKSE64 2.3.1（`skse64_1_7_104.dll`）等 AE 构建不能用于 1.5.97，否则会出现 `skee64.dll ... failed to open address library file` 之类的插件错误。
 - 游戏内插件弹出的错误提示（例如 `skee64.dll` 的报错）由游戏进程直接显示，启动器无法拦截；可以在实例页“导出诊断信息”，把 SKSE 与崩溃日志一起发出来排查。
 
-- Mod 浏览使用 Nexus 官方 API v3：搜索与详情无需 API Key；文件列表、前置解析和下载需要 Nexus 个人 API Key（可在 N 网账号设置生成）。免费账号的每个文件下载仍需在浏览器点一次「Mod manager download」。
+- Mod 浏览使用 Nexus 官方 API v3：搜索与详情无需 API Key；文件列表与前置解析需要 Nexus 个人 API Key（可在 N 网账号设置生成）。启动器不提供下载，点「前往下载」在浏览器打开 Nexus 下载页。
 - 翻译默认使用 Microsoft Edge 的免登录网页翻译端点（非官方 Azure 配额，可能限流或变更）；也可填写 Azure Translator F0 或 DeepL 的 Key 使用官方 API。自动翻译默认关闭，译文缓存和用量只保存在本地。
-- Mod 浏览仅支持《Skyrim Special Edition》的 Nexus 页面与 `nxm://skyrimspecialedition/...` 链接。若文件不允许 Mod 管理器下载，只能前往 Nexus 网页手动下载。
+- Mod 浏览仅支持《Skyrim Special Edition》的 Nexus 页面。
 
 ## 使用
 
@@ -99,7 +99,7 @@
 2. 启动 HSL（Hua Skyrim Launcher），点击“自动扫描游戏本体”；也可以手动选择包含 `SkyrimSE.exe` 与 `Data\Skyrim.esm` 的目录。
 3. 新建实例，设置名称与主题色，并选择存档来源（新存档 / 沿用 Steam 云存档 / 使用 Steam 云同步）。
 4. 在实例的“Mod”页点击“导入 Mod”选择 `.zip` / `.7z`，在导入向导里确认预扫描的顶层分类（游戏 Data / 游戏根目录 / 实例配置 INI / 跳过）后开始导入；导入后可调整启用状态和优先级。在“存档”页可从其他实例导入存档、手动备份、开启自动备份，或删除单个/全部存档（同时删除同名 `.skse` 共存档）；“备份”列表支持重命名、恢复和删除。
-5. 在左侧「Mod 浏览」页搜索 Nexus Mods，点卡片看详情、选文件；先在该页「设置」里填好 Nexus API Key、无实例下载位置和翻译设置。选「无实例」只下载到文件夹；选实例可同时下载前置并自动安装（FOMOD 会暂停让你选）。
+5. 在左侧「Mod 浏览」页搜索 Nexus Mods，点卡片看详情、选文件；先在该页「设置」里填好 Nexus API Key 和翻译设置。可在「下载与检测」里选择实例查看前置与当前 Mod 是否已导入，或点「前往下载」到浏览器下载页面。
 6. 点击“启动游戏”，启动器会准备 USVFS 映射并通过 `skse64_loader.exe` 启动；运行期间按钮会变为“停止游戏”，可随时结束该实例的游戏并自动结算游玩时长。若游戏弹出插件错误对话框，启动器会捕获并提示。
 7. 在左侧“统计”页查看总游玩时长与各实例时长；在“设置”页可检查更新、更改或打开数据目录、切换界面语言，以及调整主题外观。
 
@@ -150,7 +150,7 @@ pnpm tauri build
 ```
 
 NSIS 安装包输出在 `src-tauri\target\release\bundle\nsis\`，文件名形如
-`Hua Skyrim Launcher_0.2.3_x64-setup.exe`。
+`Hua Skyrim Launcher_0.2.4_x64-setup.exe`。
 
 > 应用内更新检查依赖 Windows 自带的 `curl.exe` 访问 GitHub API 与 Release 资源；`/UPDATE` 安装模式会保留数据目录、快捷方式与已记住的安装位置。
 

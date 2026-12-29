@@ -554,8 +554,6 @@ export type ModBrowserSettings = {
   microsoftRegion: string;
   hasDeeplKey: boolean;
   deeplKeyHint: string | null;
-  nxmRegistered: boolean;
-  defaultDownloadDir: string;
   translationUsage: TranslationUsage;
 };
 
@@ -571,41 +569,6 @@ export type ModBrowserSettingsInput = {
   microsoftApiKey?: string | null;
   microsoftRegion?: string | null;
   deeplApiKey?: string | null;
-};
-
-export type NexusDownloadItem = {
-  id: string;
-  role: "main" | "prerequisite" | string;
-  file: NexusFileVersion;
-  installEnabled: boolean;
-  state: string;
-  message: string;
-  archivePath: string | null;
-  downloadedBytes: number;
-  totalBytes: number;
-  installedModId: string | null;
-  installedModName: string | null;
-  browserUrl: string;
-};
-
-export type NexusDownloadTask = {
-  id: string;
-  instanceId: string | null;
-  instanceName: string | null;
-  downloadDir: string;
-  autoEnable: boolean;
-  state: string;
-  items: NexusDownloadItem[];
-  error: string | null;
-  createdAt: number;
-  updatedAt: number;
-};
-
-export type NexusTaskRequest = {
-  instanceId: string | null;
-  downloadDir: string;
-  autoEnable: boolean;
-  items: { role: "main" | "prerequisite"; file: NexusFileVersion; installEnabled: boolean }[];
 };
 
 export type TranslateResult = {
