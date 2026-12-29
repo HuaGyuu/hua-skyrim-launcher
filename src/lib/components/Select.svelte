@@ -245,11 +245,11 @@
 
   .hsl-select-option:hover,
   .hsl-select-option.active {
-    background: rgba(var(--accent-rgb), 0.12);
+    background: var(--gold-soft);
   }
 
   .hsl-select-option.selected {
-    color: var(--accent-strong);
+    color: var(--gold-strong);
     font-weight: 600;
   }
 
