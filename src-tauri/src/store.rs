@@ -770,15 +770,17 @@ impl Store {
         self.instance_detail(id)
     }
 
-    /// Deletes every save of the instance (never the backups). An automatic
-    /// backup is taken first so a misclick stays recoverable.
+    /// Deletes every save of the instance (never the backups). When automatic
+    /// backups are enabled, one is taken first so a misclick stays recoverable.
     pub fn delete_all_saves(&self, id: &str) -> AppResult<InstanceDetail> {
         let meta = self.load_meta(id)?;
         if crate::runtime::is_instance_running(id) {
             return Err(AppError::msg(crate::tr!("游戏正在运行中，无法删除存档。请先停止游戏或退出后再试。")));
         }
         let dir = self.instance_dir(id)?;
-        let _ = backup_saves(&dir, "auto", keep_auto_count(&meta.save_backup))?;
+        if meta.save_backup.auto_enabled {
+            let _ = backup_saves(&dir, "auto", keep_auto_count(&meta.save_backup))?;
+        }
         let removed = delete_all_saves(&dir)?;
         if removed == 0 {
             return Err(AppError::msg(crate::tr!("这个实例还没有存档")));
@@ -810,8 +812,8 @@ impl Store {
         self.instance_detail(id)
     }
 
-    /// Deletes one save (and its `.skse` co-save) after creating an automatic
-    /// backup. Refuses while the instance's game is running.
+    /// Deletes one save (and its `.skse` co-save); when automatic backups are
+    /// enabled, one is created first. Refuses while the game is running.
     pub fn delete_save(&self, id: &str, file_name: &str) -> AppResult<InstanceDetail> {
         let meta = self.load_meta(id)?;
         if crate::runtime::is_instance_running(id) {
@@ -819,13 +821,16 @@ impl Store {
         }
         let dir = self.instance_dir(id)?;
         validate_save_for_delete(&dir, file_name)?;
-        let _ = backup_saves(&dir, "auto", keep_auto_count(&meta.save_backup))?;
+        if meta.save_backup.auto_enabled {
+            let _ = backup_saves(&dir, "auto", keep_auto_count(&meta.save_backup))?;
+        }
         delete_save(&dir, file_name)?;
         self.instance_detail(id)
     }
 
     /// Merges the saves of another instance into this one. Existing same-named
-    /// saves in the target are kept, and the target is backed up first.
+    /// saves in the target are kept; with automatic backups enabled the target
+    /// is backed up first.
     pub fn import_saves(&self, id: &str, source_id: &str) -> AppResult<SaveImportResult> {
         if id == source_id {
             return Err(AppError::msg(crate::tr!("不能从当前实例自身导入存档")));
@@ -835,7 +840,9 @@ impl Store {
         let target_dir = self.instance_dir(id)?;
         let source_dir = self.instance_dir(source_id)?;
         let target_meta = self.load_meta(id)?;
-        let _ = backup_saves(&target_dir, "auto", keep_auto_count(&target_meta.save_backup))?;
+        if target_meta.save_backup.auto_enabled {
+            let _ = backup_saves(&target_dir, "auto", keep_auto_count(&target_meta.save_backup))?;
+        }
         let (imported, skipped) = import_saves_between(&source_dir, &target_dir)?;
         if imported == 0 && skipped == 0 {
             return Err(AppError::msg(crate::tr!("「{}」还没有存档可以导入", source_meta.name)));
@@ -1001,6 +1008,12 @@ mod tests {
         (temp, store, base)
     }
 
+    fn enable_auto_backup(store: &Store, id: &str) {
+        let mut settings = store.load_meta(id).unwrap().save_backup;
+        settings.auto_enabled = true;
+        store.update_save_backup_settings(id, settings).unwrap();
+    }
+
     #[test]
     fn creates_instance_with_isolated_save_path() {
         let (_temp, store, base) = make_store();
@@ -1134,6 +1147,7 @@ mod tests {
         fs::write(source_saves.join("SaveB.ess"), b"b").unwrap();
         fs::write(target_saves.join("SaveA.ess"), b"keep").unwrap();
 
+        enable_auto_backup(&store, &target.summary.id);
         let result = store
             .import_saves(&target.summary.id, &source.summary.id)
             .unwrap();
@@ -1162,6 +1176,7 @@ mod tests {
         fs::write(saves.join("Save1.skse"), b"one-co").unwrap();
         fs::write(saves.join("Save2.ess"), b"two").unwrap();
 
+        enable_auto_backup(&store, &id);
         let updated = store.delete_save(&id, "Save1.ess").unwrap();
         assert_eq!(updated.summary.save_count, 1);
         assert_eq!(updated.saves.len(), 1);
@@ -1183,6 +1198,50 @@ mod tests {
         assert!(store.delete_save(&id, "Missing.ess").is_err());
         assert!(saves.join("Save2.ess").is_file());
         assert_eq!(store.instance_detail(&id).unwrap().backups.len(), 1);
+    }
+
+    #[test]
+    fn save_deletion_and_import_respect_auto_backup_switch() {
+        let (_temp, store, base) = make_store();
+        store.register_base(&base).unwrap();
+        let source = store.create_instance("来源", "frost", "new").unwrap();
+        let target = store.create_instance("目标", "moss", "new").unwrap();
+        let source_saves = PathBuf::from(&source.paths.saves);
+        let target_saves = PathBuf::from(&target.paths.saves);
+        fs::write(source_saves.join("Imported.ess"), b"x").unwrap();
+        fs::write(target_saves.join("Save1.ess"), b"one").unwrap();
+        fs::write(target_saves.join("Save2.ess"), b"two").unwrap();
+
+        // Automatic backup is off by default: deleting and importing must not
+        // silently create an "auto" backup behind the user's back.
+        assert!(!store.load_meta(&target.summary.id).unwrap().save_backup.auto_enabled);
+        let after_delete = store.delete_save(&target.summary.id, "Save1.ess").unwrap();
+        assert!(after_delete.backups.is_empty());
+        let after_delete_all = store.delete_all_saves(&target.summary.id).unwrap();
+        assert!(after_delete_all.saves.is_empty());
+        assert!(after_delete_all.backups.is_empty());
+        let imported = store
+            .import_saves(&target.summary.id, &source.summary.id)
+            .unwrap();
+        assert_eq!(imported.imported, 1);
+        assert!(imported.detail.backups.is_empty());
+    }
+
+    #[test]
+    fn delete_all_saves_creates_auto_backup_when_enabled() {
+        let (_temp, store, base) = make_store();
+        store.register_base(&base).unwrap();
+        let detail = store.create_instance("删除全部", "frost", "new").unwrap();
+        let id = detail.summary.id.clone();
+        let saves = PathBuf::from(&detail.paths.saves);
+        fs::write(saves.join("Save1.ess"), b"one").unwrap();
+        fs::write(saves.join("Save2.ess"), b"two").unwrap();
+        enable_auto_backup(&store, &id);
+
+        let updated = store.delete_all_saves(&id).unwrap();
+        assert!(updated.saves.is_empty());
+        assert_eq!(updated.backups.len(), 1);
+        assert_eq!(updated.backups[0].kind, "auto");
     }
 
     #[test]

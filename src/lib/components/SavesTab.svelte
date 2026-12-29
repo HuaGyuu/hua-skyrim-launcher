@@ -457,7 +457,7 @@
       <span class="switch-track"></span>
     </label>
   </div>
-  <p class="modal-copy">{t("按你选择的时机自动备份当前实例的存档；关闭后仍可手动备份。")}</p>
+  <p class="modal-copy">{t("按你选择的时机自动备份当前实例的存档；开启后，删除或导入存档前也会先自动备份一次。关闭后仍可手动备份。")}</p>
 
   <div class={`backup-options${settings.autoEnabled ? "" : " disabled"}`}>
     <div class="backup-option">
@@ -583,7 +583,11 @@
 >
   <div class="notice-strip" style="margin-bottom:14px;">
     <Icon name="info" size={16} />
-    <span>{t("同名的 .ess 文件会被跳过，不会覆盖；导入前不会自动备份当前存档。")}</span>
+    <span>
+      {detail.saveBackup.autoEnabled
+        ? t("同名的 .ess 文件会被跳过，不会覆盖；已开启自动备份：导入前会先自动备份当前存档。")
+        : t("同名的 .ess 文件会被跳过，不会覆盖；当前未开启自动备份：导入前不会自动备份当前存档。")}
+    </span>
   </div>
 
   {#if otherInstances.length === 0}
@@ -652,7 +656,11 @@
     {t("将删除存档 ")}<strong>{deleteTarget?.fileName ?? ""}</strong>{t("（同时删除同名 .skse 共存档）。")}
   </div>
   <ul class="delete-notes">
-    <li>{t("删除不会自动创建备份，请先手动备份需要保留的进度。")}</li>
+    <li>
+      {detail.saveBackup.autoEnabled
+        ? t("已开启自动备份：删除前会先自动备份一次当前存档。")
+        : t("当前未开启自动备份：删除不会自动创建备份，请先手动备份需要保留的进度。")}
+    </li>
     <li>{t("删除后该存档会立即从列表中消失，且无法撤销。")}</li>
   </ul>
   {#if detail.summary.saveMode === "mirror"}
@@ -688,6 +696,11 @@
   </div>
   <ul class="delete-notes">
     <li>{t("只删除当前存档，不会删除“备份”列表中的任何备份。")}</li>
+    <li>
+      {detail.saveBackup.autoEnabled
+        ? t("已开启自动备份：删除前会先自动备份一次当前存档。")
+        : t("当前未开启自动备份：删除不会自动创建备份，请先手动备份需要保留的进度。")}
+    </li>
     <li>{t("删除后无法撤销。")}</li>
   </ul>
   {#if detail.summary.saveMode === "mirror"}

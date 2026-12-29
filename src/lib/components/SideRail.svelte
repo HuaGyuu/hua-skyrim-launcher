@@ -31,10 +31,10 @@
     <button
       class={`rail-item${active === "browse" ? " active" : ""}`}
       onclick={() => onNavigate("browse")}
-      title={t("Mod 浏览")}
+      title={t("Mods")}
     >
       <Icon name="globe" size={21} />
-      <span>{t("Mod 浏览")}</span>
+      <span>{t("Mods")}</span>
     </button>
     <button
       class={`rail-item${active === "stats" ? " active" : ""}`}
