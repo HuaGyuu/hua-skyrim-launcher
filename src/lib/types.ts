@@ -404,3 +404,33 @@ export type ErrorCenterReport = {
   papyrusEnabled: boolean;
   notes: string[];
 };
+
+export type Tool = {
+  id: string;
+  name: string;
+  exe: string;
+  args: string[];
+  cwd: string;
+  createdAt: number;
+  origin: string;
+  version: string;
+};
+
+export type ToolRunInfo = {
+  runId: string;
+  instanceId: string;
+  toolId: string;
+  toolName: string;
+  logPath: string;
+  startedAt: number;
+  finishedAt: number | null;
+  exitCode: number | null;
+  state: "running" | "exited";
+  logTail: string;
+};
+
+export type PandoraInstallProgress = {
+  phase: "downloading" | "extracting" | "done";
+  downloaded: number;
+  total: number;
+};

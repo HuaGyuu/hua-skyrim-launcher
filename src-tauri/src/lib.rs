@@ -17,6 +17,7 @@ mod runtime;
 mod saves;
 mod snapshots;
 mod store;
+mod tools;
 mod update;
 mod util;
 
@@ -85,6 +86,13 @@ pub fn run() {
             commands::overwrite_preset,
             commands::edit_preset,
             commands::delete_preset,
+            commands::list_tools,
+            commands::save_tool,
+            commands::delete_tool,
+            commands::run_tool,
+            commands::list_tool_runs,
+            commands::install_pandora,
+            commands::pick_program,
             commands::move_mod,
             commands::reorder_mods,
             commands::remove_mod,

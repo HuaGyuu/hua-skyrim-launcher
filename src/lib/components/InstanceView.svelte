@@ -11,12 +11,13 @@
   import RuneArt from "./RuneArt.svelte";
   import OverviewTab from "./OverviewTab.svelte";
   import ModsTab from "./ModsTab.svelte";
+  import ToolsTab from "./ToolsTab.svelte";
   import SavesTab from "./SavesTab.svelte";
   import InstanceSettingsTab from "./InstanceSettingsTab.svelte";
   import PreflightModal from "./PreflightModal.svelte";
   import ErrorCenterModal from "./ErrorCenterModal.svelte";
 
-  type Tab = "overview" | "mods" | "saves" | "settings";
+  type Tab = "overview" | "mods" | "tools" | "saves" | "settings";
   type Props = {
     detail: InstanceDetail;
     instances: InstanceSummary[];
@@ -29,6 +30,7 @@
   const tabs = $derived<{ id: Tab; label: string }[]>([
     { id: "overview", label: t("概览") },
     { id: "mods", label: "Mod" },
+    { id: "tools", label: t("工具") },
     { id: "saves", label: t("存档") },
     { id: "settings", label: t("设置") }
   ]);
@@ -310,7 +312,7 @@
     </div>
   </div>
 
-  <div class="tabs" style={`--tab: ${tabIndex};`}>
+  <div class="tabs" style={`--tab: ${tabIndex}; --tab-count: ${tabs.length};`}>
     <span class="tab-indicator"></span>
     {#each tabs as tab (tab.id)}
       <button
@@ -344,6 +346,8 @@
         />
       {:else if activeTab === "mods"}
         <ModsTab {detail} {onUpdate} />
+      {:else if activeTab === "tools"}
+        <ToolsTab {detail} {onUpdate} />
       {:else if activeTab === "saves"}
         <SavesTab {detail} {instances} {onUpdate} running={runningGame !== null} />
       {:else}

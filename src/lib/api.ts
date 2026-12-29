@@ -20,6 +20,8 @@ import type {
   RepairResult,
   RuntimeStatus,
   SaveBackupSettings,
+  Tool,
+  ToolRunInfo,
   UpdateInfo
 } from "./types";
 
@@ -131,6 +133,22 @@ export const api = {
   getErrorCenter: (id: string) => call<ErrorCenterReport>("get_error_center", { id }),
   setPapyrusLogging: (instanceId: string, enabled: boolean) =>
     call<void>("set_papyrus_logging", { instanceId, enabled }),
+  listTools: (instanceId: string) => call<Tool[]>("list_tools", { instanceId }),
+  saveTool: (
+    instanceId: string,
+    toolId: string | null,
+    name: string,
+    exe: string,
+    args: string[],
+    cwd: string
+  ) => call<Tool[]>("save_tool", { instanceId, toolId, name, exe, args, cwd }),
+  deleteTool: (instanceId: string, toolId: string) =>
+    call<Tool[]>("delete_tool", { instanceId, toolId }),
+  runTool: (instanceId: string, toolId: string) =>
+    call<ToolRunInfo>("run_tool", { instanceId, toolId }),
+  listToolRuns: (instanceId: string) => call<ToolRunInfo[]>("list_tool_runs", { instanceId }),
+  installPandora: (instanceId: string) => call<Tool[]>("install_pandora", { instanceId }),
+  pickProgram: () => call<string | null>("pick_program"),
   setLanguage: (language: "zh" | "en") => call<void>("set_language", { language })
 };
 

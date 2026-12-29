@@ -26,9 +26,9 @@ const VCRUNTIME140_1: &[u8] = include_bytes!("../../helper/bin/vcruntime140_1.dl
 const RUNTIME_TAG: &str = "runtime-v2";
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-struct RuntimePaths {
-    helper: PathBuf,
-    dir: PathBuf,
+pub(crate) struct RuntimePaths {
+    pub(crate) helper: PathBuf,
+    pub(crate) dir: PathBuf,
 }
 
 fn ensure_embedded_file(path: &Path, bytes: &[u8], label: &str) -> AppResult<()> {
@@ -42,7 +42,7 @@ fn ensure_embedded_file(path: &Path, bytes: &[u8], label: &str) -> AppResult<()>
     })
 }
 
-fn ensure_runtime(store: &Store) -> AppResult<RuntimePaths> {
+pub(crate) fn ensure_runtime(store: &Store) -> AppResult<RuntimePaths> {
     let dir = store.root().join("runtime");
     fs::create_dir_all(&dir).with_context(|| {
         crate::tr!("无法创建运行目录 {}", dir.display())
@@ -167,10 +167,84 @@ fn read_log_tail(path: &Path) -> String {
 /// prefix (`std::fs::canonicalize` adds it, and a migrated data root stores
 /// it). Every path written into the launch plan must therefore be a plain
 /// Win32 path, or the game silently reads nothing from the mapped Mods.
-fn usvfs_path(path: &Path) -> String {
+pub(crate) fn usvfs_path(path: &Path) -> String {
     crate::util::strip_verbatim(path.to_path_buf())
         .display()
         .to_string()
+}
+
+/// The per-instance USVFS mappings shared by a game launch and an external
+/// tool run: Mod data/root layers, the overwrite layer, INI files, saves and
+/// plugin lists.
+pub(crate) struct InstanceMappings<'a> {
+    pub base_root: &'a Path,
+    pub dir: &'a Path,
+    pub docs: &'a Path,
+    pub local: &'a Path,
+    pub save_virtual: &'a Path,
+}
+
+pub(crate) fn push_instance_mappings(
+    lines: &mut Vec<String>,
+    meta: &crate::model::InstanceMeta,
+    m: &InstanceMappings<'_>,
+) {
+    let data_dest = m.base_root.join("Data");
+    let overwrite_data = m.dir.join("overwrite").join("data");
+    let overwrite_root = m.dir.join("overwrite").join("root");
+
+    let enabled_mods: Vec<_> = meta.mods.iter().filter(|entry| entry.enabled).collect();
+    for entry in &enabled_mods {
+        let source = m.dir.join("mods").join(&entry.id).join("data");
+        if source.is_dir() {
+            lines.push(format!("mapd\t{}\t{}", usvfs_path(&data_dest), usvfs_path(&source)));
+        }
+    }
+    lines.push(format!(
+        "mapd\t{}\t{}\tct",
+        usvfs_path(&data_dest),
+        usvfs_path(&overwrite_data)
+    ));
+    add_preloader_data_mappings(lines, meta, m.dir, &overwrite_data);
+
+    for entry in &enabled_mods {
+        let source = m.dir.join("mods").join(&entry.id).join("root");
+        add_root_mappings(lines, m.base_root, &source);
+    }
+    lines.push(format!(
+        "mapd\t{}\t{}\tct",
+        usvfs_path(m.base_root),
+        usvfs_path(&overwrite_root)
+    ));
+
+    let skyrim_ini = m.dir.join("config").join("Skyrim.ini");
+    if skyrim_ini.is_file() {
+        lines.push(format!(
+            "mapf\t{}\t{}",
+            usvfs_path(&m.docs.join("Skyrim.ini")),
+            usvfs_path(&skyrim_ini)
+        ));
+    }
+    let prefs_ini = m.dir.join("config").join("SkyrimPrefs.ini");
+    if prefs_ini.is_file() {
+        lines.push(format!(
+            "mapf\t{}\t{}",
+            usvfs_path(&m.docs.join("SkyrimPrefs.ini")),
+            usvfs_path(&prefs_ini)
+        ));
+    }
+    lines.push(format!(
+        "mapd\t{}\t{}\tct",
+        usvfs_path(m.save_virtual),
+        usvfs_path(&saves_dir(m.dir))
+    ));
+    for file in ["plugins.txt", "loadorder.txt"] {
+        lines.push(format!(
+            "mapf\t{}\t{}",
+            usvfs_path(&m.local.join(file)),
+            usvfs_path(&m.dir.join("localappdata").join(file))
+        ));
+    }
 }
 
 /// Adds the mapping lines that expose one Mod's `root` layer at the game root.
@@ -266,6 +340,9 @@ fn add_preloader_data_mappings(
 pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
     if crate::runtime::is_instance_running(id) {
         return Err(AppError::msg(crate::tr!("这个实例的游戏已经在运行中，请先停止它")));
+    }
+    if crate::tools::has_active_run(id) {
+        return Err(AppError::msg(crate::tr!("这个实例有工具正在运行，请先等它结束再启动游戏")));
     }
     // If an installed (possibly disabled) mod provides a missing master, enable
     // it and put it before its dependents instead of blocking the launch.
@@ -403,9 +480,6 @@ pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
         }
     }
 
-    let data_dest = base_root.join("Data");
-    let overwrite_data = dir.join("overwrite").join("data");
-    let overwrite_root = dir.join("overwrite").join("root");
     let mut lines: Vec<String> = Vec::new();
     lines.push(format!("exe\t{}", usvfs_path(&skse_loader)));
     if skse_in_instance {
@@ -417,57 +491,17 @@ pub fn launch_instance(store: &Store, id: &str) -> AppResult<LaunchResult> {
     lines.push(format!("cwd\t{}", usvfs_path(&base_root)));
     lines.push(format!("log\t{}", usvfs_path(&log_path)));
     lines.push("loglevel\tinfo".to_string());
-
-    let enabled_mods: Vec<_> = meta.mods.iter().filter(|m| m.enabled).collect();
-    for entry in &enabled_mods {
-        let source = dir.join("mods").join(&entry.id).join("data");
-        if source.is_dir() {
-            lines.push(format!("mapd\t{}\t{}", usvfs_path(&data_dest), usvfs_path(&source)));
-        }
-    }
-    lines.push(format!(
-        "mapd\t{}\t{}\tct",
-        usvfs_path(&data_dest),
-        usvfs_path(&overwrite_data)
-    ));
-    add_preloader_data_mappings(&mut lines, &meta, &dir, &overwrite_data);
-
-    for entry in &enabled_mods {
-        let source = dir.join("mods").join(&entry.id).join("root");
-        add_root_mappings(&mut lines, &base_root, &source);
-    }
-    lines.push(format!(
-        "mapd\t{}\t{}\tct",
-        usvfs_path(&base_root),
-        usvfs_path(&overwrite_root)
-    ));
-
-    let skyrim_ini = dir.join("config").join("Skyrim.ini");
-    lines.push(format!(
-        "mapf\t{}\t{}",
-        usvfs_path(&docs.join("Skyrim.ini")),
-        usvfs_path(&skyrim_ini)
-    ));
-    let prefs_ini = dir.join("config").join("SkyrimPrefs.ini");
-    if prefs_ini.is_file() {
-        lines.push(format!(
-            "mapf\t{}\t{}",
-            usvfs_path(&docs.join("SkyrimPrefs.ini")),
-            usvfs_path(&prefs_ini)
-        ));
-    }
-    lines.push(format!(
-        "mapd\t{}\t{}\tct",
-        usvfs_path(&save_virtual),
-        usvfs_path(&saves_dir(&dir))
-    ));
-    for file in ["plugins.txt", "loadorder.txt"] {
-        lines.push(format!(
-            "mapf\t{}\t{}",
-            usvfs_path(&local.join(file)),
-            usvfs_path(&dir.join("localappdata").join(file))
-        ));
-    }
+    push_instance_mappings(
+        &mut lines,
+        &meta,
+        &InstanceMappings {
+            base_root: &base_root,
+            dir: &dir,
+            docs: &docs,
+            local: &local,
+            save_virtual: &save_virtual,
+        },
+    );
     write_text(&plan_path, &(lines.join("\n") + "\n"))?;
 
     let mut command = Command::new(&runtime.helper);

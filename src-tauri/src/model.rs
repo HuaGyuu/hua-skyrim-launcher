@@ -703,3 +703,50 @@ pub struct ErrorCenterReport {
     pub papyrus_enabled: bool,
     pub notes: Vec<String>,
 }
+
+/// An external program that runs with the instance's USVFS environment (a
+/// behavior engine such as Pandora, BodySlide, a patcher, ...).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tool {
+    pub id: String,
+    pub name: String,
+    pub exe: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub cwd: String,
+    #[serde(default)]
+    pub created_at: i64,
+    /// Empty for user-made tools; `pandora` for the one-click install.
+    #[serde(default)]
+    pub origin: String,
+    #[serde(default)]
+    pub version: String,
+}
+
+/// One execution of an external tool. `state` is `running` or `exited`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolRunInfo {
+    pub run_id: String,
+    pub instance_id: String,
+    pub tool_id: String,
+    pub tool_name: String,
+    pub log_path: String,
+    pub started_at: i64,
+    pub finished_at: Option<i64>,
+    pub exit_code: Option<i32>,
+    pub state: String,
+    #[serde(default)]
+    pub log_tail: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PandoraInstallProgress {
+    /// `downloading` or `extracting`.
+    pub phase: String,
+    pub downloaded: u64,
+    pub total: u64,
+}

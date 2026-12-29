@@ -13,7 +13,7 @@
 每个实例拥有独立的 Mod、存档、INI、插件列表和根目录层。启动时通过 SKSE 进入对应的实例，
 不会把当前实例的 Mod 文件写回共享本体，也不会与其他实例共用存档。
 
-> 当前版本：`0.1.22` · 许可证：GPL-3.0-or-later · 平台：Windows 10/11 x64
+> 当前版本：`0.1.23` · 许可证：GPL-3.0-or-later · 平台：Windows 10/11 x64
 >
 > 发布页与安装包：[github.com/HuaGyuu/hua-skyrim-launcher/releases](https://github.com/HuaGyuu/hua-skyrim-launcher/releases)
 
@@ -56,6 +56,7 @@
 - **ESP / ESL 手动排序与插件禁用**：在 Mod 页右侧「插件顺序」页签拖动可调整插件加载顺序，松手即保存为手动排序（「恢复自动排序」清除手动顺序）；可单独禁用/启用某个插件（官方 master 不能禁用）；官方 master 始终在最前，master 依赖始终优先。
 - **排序快照**：每次修改 Mod 顺序、启用状态或插件顺序后都会自动留一份快照（保留最近 30 份），也可在「排序快照」页签手动命名保存；可一键恢复（还原 Mod 顺序、启用状态和插件顺序）或删除。
 - **ENB / Community Shaders 预设一键切换**：在 Mod 页顶部把当前的 Mod 启用状态、顺序和插件顺序保存成「预设」（可标为 ENB / Community Shaders / 自定义并写备注）；之后点预设大按钮即可一键切换整套开关与排序（「使用中」标出当前匹配的预设）。切换前会自动把原状态存成一份排序快照；在右侧「预设」页签里可重命名、用当前状态覆盖或删除预设。
+- **外部工具与行为引擎（Pandora）**：实例页的「工具」页签可以登记外部程序（名称、可执行文件、参数、工作目录），点「运行」会用当前实例的 USVFS 环境启动它（看到的 Mod 与插件列表和启动游戏时一致），并显示运行状态、退出码与日志。点「一键下载并安装 Pandora」会从 GitHub 下载 Pandora Behaviour Engine 最新版到实例的 `tools\pandora` 目录，自动登记为工具并预填 `-o {overwrite} --tesv {base}`：在 Pandora 里勾选 SkyParkour 等补丁并点 Launch，生成的行为文件写入实例 `overwrite`，下次启动游戏生效。工具与游戏不能同时运行。
 - **插件列表与前置检查**：读取 TES4 插件头部的 MAST 记录，按 master 依赖排序，发现缺失前置时阻止启动并给出说明。
 - **独立存档**：使用每实例唯一的虚拟存档目录；默认不自动备份，可在存档页按需开启并配置触发时机、间隔与保留数量。存档列表默认只显示前两行，可“展开全部”或“收起”。
 - **独立 INI**：每个实例一份 `Skyrim.ini` / `SkyrimPrefs.ini`，不会更改真实“文档”目录里的配置。每次启动前会自动在实例 `Skyrim.ini` 的 `[Archive]` 段写入 `bInvalidateOlderFiles=1`，确保 Mod 提供的松散文件（汉化包的 `Strings`、`Interface` 等）能覆盖本体 BSA 里的同名文件。
@@ -138,7 +139,7 @@ pnpm tauri build
 ```
 
 NSIS 安装包输出在 `src-tauri\target\release\bundle\nsis\`，文件名形如
-`Hua Skyrim Launcher_0.1.22_x64-setup.exe`。
+`Hua Skyrim Launcher_0.1.23_x64-setup.exe`。
 
 > 应用内更新检查依赖 Windows 自带的 `curl.exe` 访问 GitHub API 与 Release 资源；`/UPDATE` 安装模式会保留数据目录、快捷方式与已记住的安装位置。
 

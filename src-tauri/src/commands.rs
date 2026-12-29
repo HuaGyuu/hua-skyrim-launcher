@@ -10,7 +10,7 @@ use crate::model::{
     ArchiveGroupChoice, BaseInfo, Dashboard, DataDirChangeResult, DataDirInfo, DownloadedUpdate,
     ErrorCenterReport, InstanceDetail, LaunchResult, ModConflictReport, OrderSnapshot, PresetList,
     PluginOrderReport, PreflightReport, RepairResult, SaveBackupSettings, SaveImportResult,
-    RuntimeStatus, UpdateInfo,
+    RuntimeStatus, Tool, ToolRunInfo, UpdateInfo,
 };
 use crate::report;
 use crate::store::Store;
@@ -614,4 +614,74 @@ pub fn set_language(language: String) -> Result<(), String> {
     } else {
         Err("Unsupported language".to_string())
     }
+}
+
+#[tauri::command(async)]
+pub fn list_tools(
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> Result<Vec<Tool>, String> {
+    cmd(crate::tools::list_tools(&store(&state), &instance_id))
+}
+
+#[tauri::command(async)]
+pub fn save_tool(
+    state: State<'_, AppState>,
+    instance_id: String,
+    tool_id: Option<String>,
+    name: String,
+    exe: String,
+    args: Vec<String>,
+    cwd: String,
+) -> Result<Vec<Tool>, String> {
+    cmd(crate::tools::save_tool(
+        &store(&state),
+        &instance_id,
+        tool_id.as_deref(),
+        &name,
+        &exe,
+        args,
+        &cwd,
+    ))
+}
+
+#[tauri::command(async)]
+pub fn delete_tool(
+    state: State<'_, AppState>,
+    instance_id: String,
+    tool_id: String,
+) -> Result<Vec<Tool>, String> {
+    cmd(crate::tools::delete_tool(&store(&state), &instance_id, &tool_id))
+}
+
+#[tauri::command(async)]
+pub fn run_tool(
+    state: State<'_, AppState>,
+    instance_id: String,
+    tool_id: String,
+) -> Result<ToolRunInfo, String> {
+    cmd(crate::tools::run_tool(&store(&state), &instance_id, &tool_id))
+}
+
+#[tauri::command(async)]
+pub fn list_tool_runs(instance_id: String) -> Vec<ToolRunInfo> {
+    crate::tools::list_tool_runs(&instance_id)
+}
+
+#[tauri::command(async)]
+pub fn install_pandora(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    instance_id: String,
+) -> Result<Vec<Tool>, String> {
+    cmd(crate::tools::install_pandora(&app, &store(&state), &instance_id))
+}
+
+#[tauri::command]
+pub fn pick_program() -> Option<String> {
+    rfd::FileDialog::new()
+        .set_title(crate::tr!("选择可执行文件"))
+        .add_filter(crate::tr!("可执行文件"), &["exe"])
+        .pick_file()
+        .map(|path| path.to_string_lossy().to_string())
 }
