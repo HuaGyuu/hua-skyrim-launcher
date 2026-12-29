@@ -21,6 +21,13 @@ const NXM_PORT: u16 = 47632;
 const AUTH_TIMEOUT: Duration = Duration::from_secs(600);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+fn default_download_dir() -> String {
+    dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
+        .map(|path| path.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
 static TASKS: LazyLock<Mutex<HashMap<String, NexusDownloadTask>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static INITIAL_NXM: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
@@ -290,13 +297,23 @@ pub fn start_download(app: AppHandle, root: PathBuf, request: NexusTaskRequest) 
         fs::create_dir_all(&dir)?;
         dir.to_string_lossy().to_string()
     } else {
-        let raw = request.download_dir.trim();
+        let raw = request.download_dir.trim().to_string();
+        let raw = if raw.is_empty() {
+            store
+                .mod_browser_config()
+                .ok()
+                .and_then(|config| config.download_dir)
+                .filter(|dir| !dir.trim().is_empty())
+                .unwrap_or_else(default_download_dir)
+        } else {
+            raw
+        };
         if raw.is_empty() {
             return Err(AppError::msg(crate::tr!(
                 "请先在「Mod 浏览 → 设置」中选择无实例时的下载位置"
             )));
         }
-        let dir = PathBuf::from(raw);
+        let dir = PathBuf::from(&raw);
         fs::create_dir_all(&dir)?;
         dir.to_string_lossy().to_string()
     };
@@ -377,6 +394,23 @@ pub fn cancel_task(app: &AppHandle, task_id: &str) -> AppResult<()> {
     updated
         .map(|_| ())
         .ok_or_else(|| AppError::msg(crate::tr!("找不到这个下载任务")))
+}
+
+/// Removes a task from the queue. Removing an active task also stops its
+/// worker (a missing task counts as cancelled) and clears its temp folder.
+pub fn remove_task(app: &AppHandle, task_id: &str) -> AppResult<()> {
+    let removed = TASKS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(task_id);
+    let Some(task) = removed else {
+        return Err(AppError::msg(crate::tr!("找不到这个下载任务")));
+    };
+    if task.instance_id.is_some() {
+        let _ = fs::remove_dir_all(Path::new(&task.download_dir));
+    }
+    let _ = app.emit("nexus-task-removed", task_id.to_string());
+    Ok(())
 }
 
 fn run_task(app: AppHandle, root: PathBuf, task_id: String, install_only: bool) {
@@ -508,14 +542,18 @@ fn run_task(app: AppHandle, root: PathBuf, task_id: String, install_only: bool) 
                             if let Some(item) = task.items.iter_mut().find(|item| item.id == item_id) {
                                 item.state = "waiting_auth".to_string();
                                 item.message = if expired {
-                                    crate::tr!("授权已过期，请在浏览器重新点击「Mod manager download」")
+                                    crate::tr!("授权已过期，请在浏览器重新点击「Vortex」（Mod manager download）")
                                 } else {
-                                    crate::tr!("等待浏览器授权：在网页点击「Mod manager download」")
+                                    crate::tr!("等待浏览器授权：在网页点击「Vortex」（Mod manager download）")
                                 };
                                 item.auth_key = None;
                                 item.auth_expires = None;
                             }
                         });
+                        // Free-account downloads need the browser. Open the
+                        // exact file page automatically; the task row still
+                        // offers a button to reopen it if the user closes it.
+                        let _ = http::open_url(&file.browser_url());
                         let mut received = false;
                         while started.elapsed() < AUTH_TIMEOUT {
                             if is_cancelled(&task_id) {

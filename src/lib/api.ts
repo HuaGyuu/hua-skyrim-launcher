@@ -199,6 +199,7 @@ export const api = {
     call<NexusDownloadTask>("nexus_start_download", { request }),
   nexusListTasks: () => call<NexusDownloadTask[]>("nexus_list_tasks"),
   nexusCancelTask: (taskId: string) => call<void>("nexus_cancel_task", { taskId }),
+  nexusRemoveTask: (taskId: string) => call<void>("nexus_remove_task", { taskId }),
   nexusInstallFomodItem: (taskId: string, itemId: string, selected: string[]) =>
     call<NexusDownloadTask>("nexus_install_fomod_item", { taskId, itemId, selected }),
   nexusOpenTaskPage: (taskId: string, itemId: string) =>

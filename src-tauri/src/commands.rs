@@ -949,6 +949,11 @@ pub fn nexus_cancel_task(
 }
 
 #[tauri::command(async)]
+pub fn nexus_remove_task(app: tauri::AppHandle, task_id: String) -> Result<(), String> {
+    cmd(crate::nexus_download::remove_task(&app, &task_id))
+}
+
+#[tauri::command(async)]
 pub fn nexus_install_fomod_item(
     app: tauri::AppHandle,
     state: State<'_, AppState>,

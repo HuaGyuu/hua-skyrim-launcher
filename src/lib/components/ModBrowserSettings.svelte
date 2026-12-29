@@ -179,7 +179,7 @@
       </span>
     </div>
     <p class="hint">
-      {t("在 Nexus Mods 的个人设置里生成 Personal API Key，用于搜索之外的文件列表、前置解析和下载授权。免费账号下载文件时还需要在浏览器点一次「Mod manager download」。")}
+      {t("在 Nexus Mods 的个人设置里生成 Personal API Key，用于搜索之外的文件列表、前置解析和下载授权。免费账号下载文件时还需要在浏览器点一次「Vortex」（Mod manager download）。")}
     </p>
     <div class="form-row">
       <label class="field-label" for="nexus-api-key">{t("Nexus API Key")}</label>
@@ -248,7 +248,7 @@
       </span>
     </div>
     <p class="hint">
-      {t("免费账号下载文件时，启动器会打开系统浏览器到对应 Mod 文件页；你在网页点击「Mod manager download」，浏览器把 nxm:// 链接交给启动器，启动器再换取下载链接。注册 nxm 协议会接管系统中所有 nxm 链接（如果装过 Vortex / MO2 会改由本启动器处理）。")}
+      {t("免费账号下载文件时，启动器会打开系统浏览器到对应 Mod 文件页；你在网页点击「Vortex」（Mod manager download），浏览器把 nxm:// 链接交给启动器，启动器再换取下载链接。注册 nxm 协议会接管系统中所有 nxm 链接（如果装过 Vortex / MO2 会改由本启动器处理）。")}
     </p>
     <div class="row-actions">
       <button class="btn btn-sm btn-primary" onclick={() => void registerNxm()} disabled={registeringNxm}>
@@ -278,7 +278,7 @@
       <div class="form-row">
         <label class="field-label" for="translate-engine">{t("翻译引擎")}</label>
         <select id="translate-engine" class="input" bind:value={translationEngine}>
-          <option value="microsoft">{t("Microsoft Translator（Azure 免费档 200 万字符/月）")}</option>
+          <option value="microsoft">{t("Microsoft 翻译（免登录免费，推荐）")}</option>
           <option value="deepl">{t("DeepL API（Free 50 万字符/月）")}</option>
         </select>
       </div>
@@ -297,7 +297,7 @@
     {#if translationEngine === "microsoft"}
       <div class="two-cols">
         <div class="form-row">
-          <label class="field-label" for="ms-key">{t("微软翻译 API Key")}</label>
+          <label class="field-label" for="ms-key">{t("微软翻译 API Key（可选）")}</label>
           <input
             id="ms-key"
             class="input"
@@ -310,7 +310,7 @@
           />
         </div>
         <div class="form-row">
-          <label class="field-label" for="ms-region">{t("Azure 区域（Region）")}</label>
+          <label class="field-label" for="ms-region">{t("Azure 区域（Region，可选）")}</label>
           <input
             id="ms-region"
             class="input"
@@ -321,7 +321,7 @@
         </div>
       </div>
       <p class="hint">
-        {t("微软翻译官方免费档 F0 每月 200 万字符，需要 Azure 订阅并创建 Translator 资源（填写 Key 与 Region）。没有 Azure 账号时也可以改用 DeepL API Free。")}
+        {t("Microsoft 翻译免登录即可使用（使用 Microsoft Edge 的网页翻译端点，免费但不保证额度）；填写了 Azure Translator 的 API Key 和 Region 时会优先使用 Azure 官方 F0 免费档（200 万字符/月）。也可以改用 DeepL API Free。")}
       </p>
     {:else}
       <div class="form-row">

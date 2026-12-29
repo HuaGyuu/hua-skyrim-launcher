@@ -48,7 +48,7 @@
     enableIds: string[];
   };
 
-  let tab = $state<"browse" | "settings">("browse");
+  let tab = $state<"browse" | "settings" | "tasks">("browse");
   let settings = $state<ModBrowserSettings | null>(null);
   let settingsLoading = $state(true);
   let settingsError = $state("");
@@ -61,6 +61,7 @@
   let searching = $state(false);
   let searchError = $state("");
   let searchTicket = 0;
+  let pageInput = $state("");
   let results = $state<NexusSearchResult | null>(null);
   let listTranslations = $state<Record<string, { name?: string; summary?: string }>>({});
   let showOriginalList = $state<Record<string, boolean>>({});
@@ -77,9 +78,12 @@
   let filesLoading = $state(false);
   let filesError = $state("");
   let selectedVersionUid = $state("");
-  let detailTranslation = $state<{ name?: string; description?: string }>({});
+  let detailTranslation = $state<{ name?: string; summary?: string; description?: string }>({});
   let detailShowOriginal = $state(false);
   let translatingDetail = $state(false);
+  let fileTranslations = $state<Record<string, string>>({});
+  let fileShowOriginal = $state<Record<string, boolean>>({});
+  let translatingFiles = $state<Record<string, boolean>>({});
   let dependencies = $state<NexusDependencyGroup[] | null>(null);
   let dependenciesLoading = $state(false);
   let dependenciesError = $state("");
@@ -101,6 +105,7 @@
   let fomodPicker = $state<{ taskId: string; itemId: string; archivePath: string } | null>(null);
   let fomodBusy = $state(false);
   let unlistenTask: UnlistenFn | null = null;
+  let unlistenTaskRemoved: UnlistenFn | null = null;
   let unlistenInstance: UnlistenFn | null = null;
 
   const selectedFile = $derived(
@@ -146,7 +151,20 @@
     depRows.filter((row) => row.action === "download").length + (selectedFile ? 1 : 0)
   );
   const autoEnabledPreview = $derived(settings?.autoEnable ?? true);
-  const downloadDirConfigured = $derived(!!(settings?.downloadDir ?? "").trim());
+  const effectiveDownloadDir = $derived(
+    ((settings?.downloadDir ?? "").trim() || settings?.defaultDownloadDir || "").trim()
+  );
+  const downloadDirConfigured = $derived(!!effectiveDownloadDir);
+  const totalPages = $derived.by(() => {
+    if (!results) return 0;
+    if (results.total !== null) {
+      return Math.max(1, Math.ceil(results.total / Math.max(1, results.pageSize)));
+    }
+    return results.hasMore ? results.page + 1 : results.page;
+  });
+  const pagerPages = $derived.by<(number | "ellipsis")[]>(() =>
+    buildPagerPages(results?.page ?? 1, totalPages)
+  );
 
   // ---------- 工具函数 ----------
   function decodeEntities(input: string): string {
@@ -294,14 +312,14 @@
 
   function translationConfigured(): boolean {
     if (!settings || !settings.translationEnabled) return false;
-    return settings.translationEngine === "microsoft"
-      ? settings.hasMicrosoftKey && !!settings.microsoftRegion.trim()
-      : settings.hasDeeplKey;
+    // Microsoft translation works without an Azure account: without a key
+    // (or region) the backend falls back to the anonymous Edge endpoint.
+    return settings.translationEngine === "microsoft" ? true : settings.hasDeeplKey;
   }
 
   function promptTranslationSettings() {
     toast.error(
-      t("请先在「Mod 浏览 → 设置」中启用翻译并填写对应引擎的 API Key"),
+      t("请先在「Mod 浏览 → 设置」中启用翻译（DeepL 还需要填写 API Key）"),
       t("翻译尚未配置")
     );
     tab = "settings";
@@ -361,6 +379,7 @@
       });
       if (ticket !== searchTicket) return;
       results = result;
+      pageInput = String(result.page);
       if (settings?.translationEnabled && settings.autoTranslateList) {
         void translateMods(result.mods, false);
       }
@@ -418,6 +437,35 @@
     showOriginalList = { ...showOriginalList, [modId]: !showOriginalList[modId] };
   }
 
+  function buildPagerPages(current: number, total: number): (number | "ellipsis")[] {
+    if (total <= 0) return [];
+    if (total <= 7) return Array.from({ length: total }, (_, index) => index + 1);
+    const start = Math.max(2, current - 2);
+    const end = Math.min(total - 1, current + 2);
+    const pages: (number | "ellipsis")[] = [1];
+    if (start > 2) pages.push("ellipsis");
+    for (let page = start; page <= end; page += 1) pages.push(page);
+    if (end < total - 1) pages.push("ellipsis");
+    pages.push(total);
+    return pages;
+  }
+
+  function goToPage(target: number) {
+    if (!results || searching) return;
+    const next = Math.max(1, Math.min(totalPages, Math.trunc(target)));
+    if (next !== results.page) void search(next);
+  }
+
+  function jumpToPage() {
+    if (!results) return;
+    const value = Number(pageInput.trim());
+    if (!Number.isInteger(value) || value < 1 || value > totalPages) {
+      toast.error(t("请输入 1 到 {0} 之间的页码", [totalPages]));
+      return;
+    }
+    if (value !== results.page) void search(value);
+  }
+
   function openCard(mod: NexusModSummary, event: MouseEvent) {
     const target = event.target as Element | null;
     if (target?.closest("button, a, input, select, label")) return;
@@ -437,6 +485,9 @@
     selectedVersionUid = "";
     detailTranslation = {};
     detailShowOriginal = false;
+    fileTranslations = {};
+    fileShowOriginal = {};
+    translatingFiles = {};
     dependencies = null;
     dependenciesError = "";
     dependenciesLoading = false;
@@ -496,6 +547,11 @@
     files = [];
     filesError = "";
     selectedVersionUid = "";
+    detailTranslation = {};
+    detailShowOriginal = false;
+    fileTranslations = {};
+    fileShowOriginal = {};
+    translatingFiles = {};
     dependencies = null;
     dependenciesError = "";
     depsVersionUid = "";
@@ -524,11 +580,12 @@
       const response = await api.translateTexts(
         settings.translationEngine,
         effectiveTarget(),
-        [detail.name, plainDescription || detail.name]
+        [detail.name, detailSummary || "", plainDescription || ""]
       );
       detailTranslation = {
         name: response.translations[0] ?? detail.name,
-        description: response.translations[1] ?? plainDescription
+        summary: detailSummary ? (response.translations[1] ?? detailSummary) : "",
+        description: plainDescription ? (response.translations[2] ?? plainDescription) : ""
       };
       detailShowOriginal = false;
     } catch (error) {
@@ -540,6 +597,41 @@
 
   function toggleDetailOriginal() {
     detailShowOriginal = !detailShowOriginal;
+  }
+
+  async function translateFileDescription(file: NexusFileVersion) {
+    if (!translationConfigured()) {
+      promptTranslationSettings();
+      return;
+    }
+    if (!settings || fileTranslations[file.versionUid] || translatingFiles[file.versionUid]) return;
+    const text = bbcodeToPlain(file.description).trim();
+    if (!text) return;
+    translatingFiles = { ...translatingFiles, [file.versionUid]: true };
+    try {
+      const response = await api.translateTexts(settings.translationEngine, effectiveTarget(), [text]);
+      fileTranslations = {
+        ...fileTranslations,
+        [file.versionUid]: response.translations[0] ?? text
+      };
+      fileShowOriginal = { ...fileShowOriginal, [file.versionUid]: false };
+    } catch (error) {
+      toast.error(errorText(error), t("翻译失败"));
+    } finally {
+      const next = { ...translatingFiles };
+      delete next[file.versionUid];
+      translatingFiles = next;
+    }
+  }
+
+  function toggleFileOriginal(versionUid: string) {
+    fileShowOriginal = { ...fileShowOriginal, [versionUid]: !fileShowOriginal[versionUid] };
+  }
+
+  function fileDescriptionText(file: NexusFileVersion): string {
+    return fileShowOriginal[file.versionUid] || !fileTranslations[file.versionUid]
+      ? bbcodeToPlain(file.description)
+      : fileTranslations[file.versionUid];
   }
 
   async function loadInstanceDetail() {
@@ -701,13 +793,14 @@
       }
       const request: NexusTaskRequest = {
         instanceId: instanceId || null,
-        downloadDir: instanceId ? "" : (settings.downloadDir ?? ""),
+        downloadDir: instanceId ? "" : effectiveDownloadDir,
         autoEnable: settings.autoEnable,
         items
       };
       const task = await api.nexusStartDownload(request);
       upsertTask(task);
       preflightOpen = false;
+      tab = "tasks";
       if (instanceId) {
         toast.success(
           stillDownload
@@ -716,7 +809,7 @@
         );
         void refreshInstanceDetail();
       } else {
-        toast.success(t("已开始下载到 {0}", [settings.downloadDir ?? ""]));
+        toast.success(t("已开始下载到 {0}", [effectiveDownloadDir]));
       }
       onInstancesChanged();
     } catch (error) {
@@ -752,11 +845,33 @@
     }
   }
 
+  async function removeTask(taskId: string) {
+    try {
+      await api.nexusRemoveTask(taskId);
+      tasks = tasks.filter((task) => task.id !== taskId);
+      if (fomodPicker?.taskId === taskId) fomodPicker = null;
+    } catch (error) {
+      toast.error(errorText(error), t("删除任务失败"));
+    }
+  }
+
+  async function clearFinishedTasks() {
+    const finished = tasks.filter((task) => !taskActive(task));
+    for (const task of finished) {
+      try {
+        await api.nexusRemoveTask(task.id);
+        tasks = tasks.filter((item) => item.id !== task.id);
+      } catch (error) {
+        toast.error(errorText(error), t("删除任务失败"));
+      }
+    }
+  }
+
   async function openAuthPage(task: NexusDownloadTask, itemId: string) {
     try {
       await api.nexusOpenTaskPage(task.id, itemId);
       toast.info(
-        t("请在浏览器中登录并点击「Mod manager download」，启动器会自动继续下载。"),
+        t("请在浏览器中登录并点击「Vortex」（Mod manager download），启动器会自动继续下载。"),
         t("等待浏览器授权")
       );
     } catch (error) {
@@ -877,6 +992,13 @@
         unlistenTask = unlisten;
       })
       .catch(() => {});
+    void listen<string>("nexus-task-removed", (event) => {
+      tasks = tasks.filter((task) => task.id !== event.payload);
+    })
+      .then((unlisten) => {
+        unlistenTaskRemoved = unlisten;
+      })
+      .catch(() => {});
     void listen<string>("nexus-instance-updated", (event) => {
       if (event.payload === instanceId) void refreshInstanceDetail();
     })
@@ -888,6 +1010,7 @@
 
   onDestroy(() => {
     unlistenTask?.();
+    unlistenTaskRemoved?.();
     unlistenInstance?.();
   });
 </script>
@@ -911,6 +1034,17 @@
         <Icon name="search" size={15} />{t("浏览 Mod")}
       </button>
       <button
+        class={`browser-tab task-tab${tab === "tasks" ? " active" : ""}`}
+        role="tab"
+        aria-selected={tab === "tasks"}
+        onclick={() => (tab = "tasks")}
+      >
+        <Icon name="download" size={15} />{t("下载任务")}
+        {#if tasks.length > 0}
+          <span class="task-count">{tasks.length}</span>
+        {/if}
+      </button>
+      <button
         class={`browser-tab${tab === "settings" ? " active" : ""}`}
         role="tab"
         aria-selected={tab === "settings"}
@@ -932,6 +1066,96 @@
         <button class="btn btn-sm" onclick={() => void loadSettings()}>{t("重试")}</button>
       </div>
     {/if}
+  {:else if tab === "tasks"}
+    <section class="panel panel-pad task-panel task-page">
+      <div class="section-title task-page-head">
+        <div class="task-page-heading">
+          <h3>{t("下载任务")}</h3>
+          {#if tasks.length > 0}<span class="tag">{t("{0} 个任务", [tasks.length])}</span>{/if}
+        </div>
+        {#if tasks.some((task) => !taskActive(task))}
+          <button class="btn btn-sm" onclick={() => void clearFinishedTasks()}>{t("清理已结束")}</button>
+        {/if}
+      </div>
+      <p class="hint">{t("等待浏览器授权时已自动打开浏览器；如果页面被关闭，可点「重新打开授权页」。在网页对应文件旁点「Vortex」（Mod manager download）。")}</p>
+      {#if tasks.length === 0}
+        <p class="muted task-empty">{t("还没有下载任务。选择 Mod、文件与实例后点「下载」即可开始。")}</p>
+      {:else}
+        <div class="task-list">
+          {#each tasks as task (task.id)}
+            <div class="task-card">
+              <div class="task-head">
+                <div class="task-head-copy">
+                  <strong>{taskTitle(task)}</strong>
+                  <span class="task-sub">
+                    {task.instanceName ? t("安装到实例「{0}」", [task.instanceName]) : t("仅下载")}
+                    {#if task.instanceId}{" · "}{t("下载到临时目录，成功后删除压缩包")}{/if}
+                  </span>
+                </div>
+                <div class="task-head-actions">
+                  <span class={`tag ${taskStateClass(task.state)}`}>{taskStateLabel(task.state)}</span>
+                  {#if taskActive(task)}
+                    <button class="btn btn-sm" onclick={() => void cancelTask(task.id)}>{t("取消任务")}</button>
+                  {/if}
+                  <button class="btn btn-sm" onclick={() => void removeTask(task.id)}>{t("删除任务")}</button>
+                </div>
+              </div>
+              {#if task.error}
+                <div class="notice-strip danger" style="margin:8px 0 0;"><Icon name="alert" size={15} /><span>{task.error}</span></div>
+              {/if}
+              <div class="task-items">
+                {#each task.items as item (item.id)}
+                  {@const percent = itemPercent(item)}
+                  <div class={`task-item state-${item.state}`}>
+                    <div class="task-item-main">
+                      <div class="task-item-title">
+                        <span class="tag">{item.role === "main" ? t("主 Mod") : t("前置")}</span>
+                        <strong title={item.file.modName}>{item.file.modName}</strong>
+                        {#if item.file.version}<span class="muted">v{item.file.version}</span>{/if}
+                        {#if item.file.fileName && item.file.fileName !== item.file.modName}
+                          <span class="muted task-file-name">{item.file.fileName}</span>
+                        {/if}
+                      </div>
+                      <div class="task-item-state">
+                        <span>{itemStateLabel(item.state)}</span>
+                        {#if item.message}<span class="task-message">{item.message}</span>{/if}
+                        {#if task.instanceId && item.state === "installed"}
+                          <span class="task-message">{item.installEnabled ? t("已启用") : t("未启用，可在 Mod 页手动启用")}</span>
+                        {/if}
+                      </div>
+                      {#if item.state === "downloading" || item.state === "downloaded"}
+                        <div class="task-progress">
+                          <div class="task-progress-track">
+                            <span style={`width: ${item.state === "downloaded" ? 100 : (percent ?? 0)}%`}></span>
+                          </div>
+                          <span class="task-progress-copy">
+                            {formatBytes(item.downloadedBytes)}
+                            {#if item.totalBytes > 0} / {formatBytes(item.totalBytes)}{/if}
+                            {#if percent !== null && item.state === "downloading"} · {percent}%{/if}
+                          </span>
+                        </div>
+                      {/if}
+                    </div>
+                    <div class="task-item-actions">
+                      {#if item.state === "waiting_auth"}
+                        <button class="btn btn-sm btn-primary" onclick={() => void openAuthPage(task, item.id)}>
+                          <Icon name="globe" size={13} />{t("重新打开授权页")}
+                        </button>
+                      {/if}
+                      {#if item.state === "needs_choice"}
+                        <button class="btn btn-sm btn-primary" onclick={() => openFomod(task, item.id, item.archivePath)}>
+                          <Icon name="package" size={13} />{t("选择安装选项")}
+                        </button>
+                      {/if}
+                    </div>
+                  </div>
+                {/each}
+              </div>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </section>
   {:else}
     {#if detailModId}
       {#if detailLoading && !detail}
@@ -944,8 +1168,8 @@
       {:else if detail}
         <div class="detail-top">
           <button class="btn btn-sm" onclick={backToList}><Icon name="back" size={14} />{t("返回 Mod 列表")}</button>
-          <button class="btn btn-sm" onclick={() => void api.nexusOpenModPage(detail!.gameScopedId).catch((error) => toast.error(errorText(error)))}>
-            <Icon name="globe" size={14} />{t("在浏览器打开")}
+          <button class="btn btn-sm" onclick={() => void api.nexusOpenModPage(detail!.gameScopedId, selectedFile?.versionGameScopedId ?? null).catch((error) => toast.error(errorText(error)))}>
+            <Icon name="globe" size={14} />{t("在浏览器打开所选文件")}
           </button>
         </div>
 
@@ -970,7 +1194,11 @@
                 {#if detail.adult}<span class="tag gold">{t("成人内容")}</span>{/if}
               </div>
               {#if detailSummary}
-                <p class="detail-summary">{detailSummary}</p>
+                <p class="detail-summary">
+                  {detailShowOriginal || !detailTranslation.summary
+                    ? detailSummary
+                    : detailTranslation.summary}
+                </p>
               {/if}
             </div>
           </div>
@@ -1061,7 +1289,35 @@
                           {#if file.uploadedAt}<span>{dateLabel(file.uploadedAt)}</span>{/if}
                         </span>
                         {#if file.description}
-                          <span class="file-desc">{file.description}</span>
+                          <span class="file-desc">{fileDescriptionText(file)}</span>
+                          <span class="file-desc-actions">
+                            {#if fileTranslations[file.versionUid]}
+                              <button
+                                type="button"
+                                class="link-btn"
+                                onclick={(event) => {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  toggleFileOriginal(file.versionUid);
+                                }}
+                              >
+                                {fileShowOriginal[file.versionUid] ? t("查看译文") : t("查看原文")}
+                              </button>
+                            {:else}
+                              <button
+                                type="button"
+                                class="link-btn"
+                                disabled={translatingFiles[file.versionUid]}
+                                onclick={(event) => {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  void translateFileDescription(file);
+                                }}
+                              >
+                                {translatingFiles[file.versionUid] ? t("翻译中…") : t("翻译文件介绍")}
+                              </button>
+                            {/if}
+                          </span>
                         {/if}
                       </span>
                     </label>
@@ -1130,7 +1386,7 @@
               {:else}
                 <p class="hint">
                   {downloadDirConfigured
-                    ? t("下载位置：{0}", [settings?.downloadDir ?? ""])
+                    ? t("下载位置：{0}", [effectiveDownloadDir])
                     : t("还没有在「设置」里选择无实例时的下载位置。")}
                   {t(" 下载完成后不会自动删除压缩包。")}
                 </p>
@@ -1162,7 +1418,7 @@
                   {autoEnabledPreview
                     ? t("当前设置：新下载并导入的 Mod 会自动启用。")
                     : t("当前设置：新下载并导入的 Mod 会保持停用。")}
-                  {t(" 免费账号在下载每个文件时，需要在浏览器点一次「Mod manager download」。")}
+                  {t(" 免费账号在下载每个文件时，需要在浏览器点一次「Vortex」（Mod manager download）。")}
                 </p>
               {/if}
             </section>
@@ -1315,95 +1571,42 @@
           {/each}
         </div>
         <div class="pager bottom-pager">
-          <button class="btn btn-sm" disabled={(results.page ?? 1) <= 1 || searching} onclick={() => void search(results!.page - 1)}>{t("上一页")}</button>
-          <span class="muted">{t("第 {0} 页", [results.page])}</span>
-          <button class="btn btn-sm" disabled={!results.hasMore || searching} onclick={() => void search(results!.page + 1)}>{t("下一页")}</button>
+          <button class="btn btn-sm" disabled={(results.page ?? 1) <= 1 || searching} onclick={() => goToPage(results!.page - 1)}>{t("上一页")}</button>
+          <span class="page-buttons">
+            {#each pagerPages as page, index (index)}
+              {#if page === "ellipsis"}
+                <span class="pager-ellipsis">…</span>
+              {:else}
+                <button
+                  class={`btn btn-sm page-btn${page === results.page ? " current" : ""}`}
+                  aria-current={page === results.page ? "page" : undefined}
+                  disabled={searching}
+                  onclick={() => goToPage(page)}
+                >{page}</button>
+              {/if}
+            {/each}
+          </span>
+          <button class="btn btn-sm" disabled={!results.hasMore || searching} onclick={() => goToPage(results!.page + 1)}>{t("下一页")}</button>
+          <span class="pager-jump">
+            <input
+              class="input page-input"
+              type="text"
+              inputmode="numeric"
+              placeholder={t("页码")}
+              aria-label={t("跳转到页码")}
+              bind:value={pageInput}
+              onkeydown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  jumpToPage();
+                }
+              }}
+            />
+            <button class="btn btn-sm" onclick={() => jumpToPage()} disabled={searching}>{t("跳转")}</button>
+          </span>
         </div>
       {/if}
     {/if}
-
-    <section class="panel panel-pad task-panel">
-      <div class="section-title">
-        <h3>{t("下载任务")}</h3>
-        {#if tasks.length > 0}<span class="tag">{t("{0} 个任务", [tasks.length])}</span>{/if}
-      </div>
-      {#if tasks.length === 0}
-        <p class="muted task-empty">{t("还没有下载任务。选择 Mod、文件与实例后点「下载」即可开始。")}</p>
-      {:else}
-        <div class="task-list">
-          {#each tasks as task (task.id)}
-            <div class="task-card">
-              <div class="task-head">
-                <div class="task-head-copy">
-                  <strong>{taskTitle(task)}</strong>
-                  <span class="task-sub">
-                    {task.instanceName ? t("安装到实例「{0}」", [task.instanceName]) : t("仅下载")}
-                    {#if task.instanceId}{" · "}{t("下载到临时目录，成功后删除压缩包")}{/if}
-                  </span>
-                </div>
-                <div class="task-head-actions">
-                  <span class={`tag ${taskStateClass(task.state)}`}>{taskStateLabel(task.state)}</span>
-                  {#if taskActive(task)}
-                    <button class="btn btn-sm" onclick={() => void cancelTask(task.id)}>{t("取消任务")}</button>
-                  {/if}
-                </div>
-              </div>
-              {#if task.error}
-                <div class="notice-strip danger" style="margin:8px 0 0;"><Icon name="alert" size={15} /><span>{task.error}</span></div>
-              {/if}
-              <div class="task-items">
-                {#each task.items as item (item.id)}
-                  {@const percent = itemPercent(item)}
-                  <div class={`task-item state-${item.state}`}>
-                    <div class="task-item-main">
-                      <div class="task-item-title">
-                        <span class="tag">{item.role === "main" ? t("主 Mod") : t("前置")}</span>
-                        <strong title={item.file.modName}>{item.file.modName}</strong>
-                        {#if item.file.version}<span class="muted">v{item.file.version}</span>{/if}
-                        {#if item.file.fileName && item.file.fileName !== item.file.modName}
-                          <span class="muted task-file-name">{item.file.fileName}</span>
-                        {/if}
-                      </div>
-                      <div class="task-item-state">
-                        <span>{itemStateLabel(item.state)}</span>
-                        {#if item.message}<span class="task-message">{item.message}</span>{/if}
-                        {#if task.instanceId && item.state === "installed"}
-                          <span class="task-message">{item.installEnabled ? t("已启用") : t("未启用，可在 Mod 页手动启用")}</span>
-                        {/if}
-                      </div>
-                      {#if item.state === "downloading" || item.state === "downloaded"}
-                        <div class="task-progress">
-                          <div class="task-progress-track">
-                            <span style={`width: ${item.state === "downloaded" ? 100 : (percent ?? 0)}%`}></span>
-                          </div>
-                          <span class="task-progress-copy">
-                            {formatBytes(item.downloadedBytes)}
-                            {#if item.totalBytes > 0} / {formatBytes(item.totalBytes)}{/if}
-                            {#if percent !== null && item.state === "downloading"} · {percent}%{/if}
-                          </span>
-                        </div>
-                      {/if}
-                    </div>
-                    <div class="task-item-actions">
-                      {#if item.state === "waiting_auth"}
-                        <button class="btn btn-sm btn-primary" onclick={() => void openAuthPage(task, item.id)}>
-                          <Icon name="globe" size={13} />{t("打开网页授权")}
-                        </button>
-                      {/if}
-                      {#if item.state === "needs_choice"}
-                        <button class="btn btn-sm btn-primary" onclick={() => openFomod(task, item.id, item.archivePath)}>
-                          <Icon name="package" size={13} />{t("选择安装选项")}
-                        </button>
-                      {/if}
-                    </div>
-                  </div>
-                {/each}
-              </div>
-            </div>
-          {/each}
-        </div>
-      {/if}
-    </section>
   {/if}
 </div>
 
@@ -1551,14 +1754,14 @@
           {/if}
         {/if}
         <p class="preflight-footnote">
-          {t("免费账号下载每个文件时，启动器会打开浏览器对应页面；请在网页点击「Mod manager download」完成授权。授权后会自动下载并按顺序导入（前置先装、主 Mod 后装）。")}
+          {t("免费账号下载每个文件时，启动器会打开浏览器对应页面；请在网页点击「Vortex」（Mod manager download）完成授权。授权后会自动下载并按顺序导入（前置先装、主 Mod 后装）。")}
         </p>
       {:else}
         <div class="preflight-dir">
           <span class="field-label">{t("下载位置")}</span>
-          <code>{settings?.downloadDir ?? ""}</code>
+          <code>{effectiveDownloadDir}</code>
           <p class="muted" style="font-size:11.5px; line-height:1.6;">
-            {t("没有选择实例：下载完成后压缩包会保留在这个文件夹，不会自动安装或删除。免费账号需要在浏览器逐个文件点击「Mod manager download」完成授权。")}
+            {t("没有选择实例：下载完成后压缩包会保留在这个文件夹，不会自动安装或删除。免费账号需要在浏览器逐个文件点击「Vortex」（Mod manager download）完成授权。")}
           </p>
         </div>
       {/if}
@@ -1747,7 +1950,76 @@
 
   .bottom-pager {
     justify-content: center;
+    flex-wrap: wrap;
     margin-top: 14px;
+  }
+
+  .page-buttons {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .page-btn {
+    min-width: 30px;
+    justify-content: center;
+    padding: 0 7px;
+  }
+
+  .page-btn.current {
+    border-color: rgba(var(--accent-rgb), 0.55);
+    background: rgba(var(--accent-rgb), 0.14);
+    color: var(--accent-strong);
+    font-weight: 650;
+  }
+
+  .pager-ellipsis {
+    color: var(--muted-2);
+    padding: 0 2px;
+  }
+
+  .pager-jump {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-left: 6px;
+  }
+
+  .page-input {
+    width: 58px;
+    min-height: 30px;
+    padding: 0 6px;
+    font-size: 11.5px;
+    text-align: center;
+  }
+
+  .task-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 99px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 650;
+  }
+
+  .task-page {
+    margin-top: 10px;
+  }
+
+  .task-page-head {
+    align-items: center;
+  }
+
+  .task-page-heading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
   }
 
   .mod-grid {
@@ -2081,6 +2353,17 @@
     line-height: 1.5;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  .file-desc-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 1px;
+  }
+
+  .file-desc-actions .link-btn {
+    font-size: 10.5px;
   }
 
   .hint {

@@ -254,6 +254,48 @@ fn call_microsoft(
         .collect())
 }
 
+/// The anonymous Microsoft Edge translate endpoint used by the built-in
+/// translator. It needs no Azure account and accepts a JSON array of strings.
+fn call_microsoft_edge(target: &str, texts: &[String]) -> AppResult<Vec<String>> {
+    let body = Value::Array(texts.iter().map(|text| Value::String(text.clone())).collect());
+    let bytes = body.to_string().into_bytes();
+    let headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+    let url = format!(
+        "https://edge.microsoft.com/translate/translatetext?to={}&isEnterpriseClient=false",
+        microsoft_target(target)
+    );
+    let response = http::request("POST", &url, &headers, Some(&bytes), 45)?;
+    let value: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
+    if !(200..300).contains(&response.status) {
+        let message = match response.status {
+            429 => crate::tr!("微软翻译请求过于频繁，请稍后再试"),
+            401 | 403 => crate::tr!("微软翻译免登录服务暂时不可用，请稍后再试或改用其他引擎"),
+            _ => crate::tr!(
+                "微软翻译失败（HTTP {}）：{}",
+                response.status,
+                first_line(&String::from_utf8_lossy(&response.body))
+            ),
+        };
+        return Err(AppError::msg(message));
+    }
+    let items = value.as_array().cloned().unwrap_or_default();
+    if items.len() != texts.len() {
+        return Err(AppError::msg(crate::tr!("微软翻译返回的结果数量不匹配")));
+    }
+    Ok(items
+        .iter()
+        .map(|item| {
+            item.get("translations")
+                .and_then(Value::as_array)
+                .and_then(|translations| translations.first())
+                .and_then(|translation| translation.get("text"))
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string()
+        })
+        .collect())
+}
+
 fn call_deepl(key: &str, target: &str, texts: &[String]) -> AppResult<Vec<String>> {
     let endpoint = if key.trim().ends_with(":fx") {
         "https://api-free.deepl.com/v2/translate"
@@ -313,8 +355,10 @@ fn call_deepl(key: &str, target: &str, texts: &[String]) -> AppResult<Vec<String
 fn engine_keys(root: &Path, engine: &str) -> AppResult<(String, String, String)> {
     match engine {
         "microsoft" => {
-            let key = secrets::get_secret(root, secrets::MICROSOFT_API_KEY)
-                .ok_or_else(|| AppError::msg(crate::tr!("还没有填写微软翻译 API Key")))?;
+            // Missing Azure credentials are fine: call_engine falls back to
+            // the anonymous Edge endpoint. A key without a region is treated
+            // the same way (Azure requires both).
+            let key = secrets::get_secret(root, secrets::MICROSOFT_API_KEY).unwrap_or_default();
             let region =
                 secrets::get_secret(root, secrets::MICROSOFT_REGION).unwrap_or_default();
             Ok((key, region, String::new()))
@@ -338,7 +382,13 @@ fn call_engine(
     let mut results = Vec::with_capacity(texts.len());
     for chunk in texts.chunks(BATCH_SIZE) {
         let part = match engine {
-            "microsoft" => call_microsoft(key, region, target, chunk)?,
+            "microsoft" => {
+                if key.trim().is_empty() || region.trim().is_empty() {
+                    call_microsoft_edge(target, chunk)?
+                } else {
+                    call_microsoft(key, region, target, chunk)?
+                }
+            }
             "deepl" => call_deepl(key, target, chunk)?,
             _ => return Err(AppError::msg(crate::tr!("不支持的翻译引擎：{}", engine))),
         };

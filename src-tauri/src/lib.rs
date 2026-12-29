@@ -163,6 +163,7 @@ pub fn run() {
             commands::nexus_start_download,
             commands::nexus_list_tasks,
             commands::nexus_cancel_task,
+            commands::nexus_remove_task,
             commands::nexus_install_fomod_item,
             commands::nexus_open_task_page,
             commands::translate_texts,

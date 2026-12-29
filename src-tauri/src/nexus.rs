@@ -13,7 +13,7 @@ pub const GAME_DOMAIN: &str = "skyrimspecialedition";
 const API_BASE: &str = "https://api.nexusmods.com/v3";
 const SITE_BASE: &str = "https://www.nexusmods.com";
 const APP_NAME: &str = "Hua-Skyrim-Launcher";
-const APP_VERSION: &str = "0.2.0";
+const APP_VERSION: &str = "0.2.1";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -700,8 +700,26 @@ pub fn get_download_link(
 pub fn test_key(root: &Path) -> AppResult<String> {
     let key = nexus_key(root)
         .ok_or_else(|| AppError::msg(crate::tr!("还没有填写 Nexus API Key")))?;
-    // Any authenticated endpoint works; SkyUI's file list is stable and small.
-    let value = request_api("GET", "/mods/7318624273618/files", Some(&key), None, 30)?;
+    // Resolve SkyUI's current composite mod UID first instead of relying on an
+    // old hard-coded id (the v3 file-list endpoint requires the composite id).
+    let mod_value = request_api(
+        "GET",
+        &format!("/games/{GAME_DOMAIN}/mods/12604"),
+        Some(&key),
+        None,
+        30,
+    )?;
+    let mod_uid = text(unwrap_data(&mod_value), "id");
+    if mod_uid.is_empty() {
+        return Err(AppError::msg(crate::tr!("Nexus 上找不到这个 Mod 或文件")));
+    }
+    let value = request_api(
+        "GET",
+        &format!("/mods/{mod_uid}/files"),
+        Some(&key),
+        None,
+        30,
+    )?;
     let count = unwrap_data(&value)
         .get("mod_files")
         .and_then(Value::as_array)
