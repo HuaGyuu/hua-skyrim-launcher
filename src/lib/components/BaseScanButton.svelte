@@ -110,9 +110,7 @@
         <span class="scan-base-copy">
           <strong>{base.path}</strong>
           <small>
-            {t("版本 {0}", [base.gameVersion ?? "未知"])} · {base.sksePresent
-              ? t("SKSE 已就绪")
-              : t("缺少 SKSE")} ·
+            {t("版本 {0}", [base.gameVersion ?? "未知"])} ·
             {t("{0} 个插件", [base.pluginCount])}
           </small>
         </span>

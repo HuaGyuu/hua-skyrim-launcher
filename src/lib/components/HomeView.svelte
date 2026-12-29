@@ -112,9 +112,7 @@
       </div>
       <div class="base-tags">
         {#if base.gameVersion}<span class="tag">{base.gameVersion}</span>{/if}
-        <span class={`tag ${base.sksePresent ? "success" : "danger"}`}>
-          {base.sksePresent ? "SKSE ✓" : t("缺少 SKSE")}
-        </span>
+        {#if base.sksePresent}<span class="tag success">SKSE ✓</span>{/if}
         <span class="tag">{t("{0} 个本体插件", [base.pluginCount])}</span>
         <button class="btn btn-sm" onclick={onOpenBase}>
           <Icon name="folder" size={14} />

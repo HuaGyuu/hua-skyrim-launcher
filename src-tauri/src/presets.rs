@@ -210,6 +210,7 @@ mod tests {
             disabled_plugins: vec![],
             play_time_ms: 0,
             save_backup: SaveBackupSettings::default(),
+            auto_snapshot_keep: None,
         };
         store.save_meta(&meta).unwrap();
         (temp, store, id)

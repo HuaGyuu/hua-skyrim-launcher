@@ -186,6 +186,8 @@ export type InstanceDetail = {
   saves: SaveEntry[];
   backups: BackupEntry[];
   saveBackup: SaveBackupSettings;
+  /** 该实例的自动排序快照保留份数；null 表示跟随全局设置。 */
+  autoSnapshotKeep: number | null;
   /** "instance" 表示用实例 Mod 里的 SKSE，"base" 表示用游戏根目录，空串表示都没有。 */
   skseSource: string;
   skseModName: string | null;
@@ -201,6 +203,7 @@ export type Dashboard = {
   instances: InstanceSummary[];
   dataRoot: string;
   version: string;
+  autoSnapshotKeep: number;
 };
 
 export type LaunchResult = {

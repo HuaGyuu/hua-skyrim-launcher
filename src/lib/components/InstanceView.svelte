@@ -24,8 +24,9 @@
     onBack: () => void;
     onUpdate: (detail: InstanceDetail) => void;
     onDeleted: () => void;
+    onOpenInstance: (id: string) => void;
   };
-  let { detail, instances, onBack, onUpdate, onDeleted }: Props = $props();
+  let { detail, instances, onBack, onUpdate, onDeleted, onOpenInstance }: Props = $props();
 
   const tabs = $derived<{ id: Tab; label: string }[]>([
     { id: "overview", label: t("概览") },
@@ -351,7 +352,7 @@
       {:else if activeTab === "saves"}
         <SavesTab {detail} {instances} {onUpdate} running={runningGame !== null} />
       {:else}
-        <InstanceSettingsTab {detail} {onUpdate} onDeleted={onDeleted} onOpenLog={openLog} />
+        <InstanceSettingsTab {detail} {onUpdate} onDeleted={onDeleted} onOpenLog={openLog} {onOpenInstance} />
       {/if}
     </div>
   {/key}

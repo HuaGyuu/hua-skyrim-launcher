@@ -80,6 +80,8 @@ pub fn run() {
             commands::create_order_snapshot,
             commands::restore_order_snapshot,
             commands::delete_order_snapshot,
+            commands::set_global_auto_snapshot_keep,
+            commands::set_instance_auto_snapshot_keep,
             commands::list_presets,
             commands::create_preset,
             commands::apply_preset,

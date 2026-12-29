@@ -900,6 +900,7 @@ mod tests {
             disabled_plugins: Vec::new(),
             play_time_ms: 1000,
             save_backup: Default::default(),
+            auto_snapshot_keep: None,
         };
         write_json(&instance_dir.join("instance.json"), &meta).unwrap();
         let mut child = Command::new("ping.exe")

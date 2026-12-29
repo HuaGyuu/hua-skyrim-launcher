@@ -17,6 +17,10 @@ pub struct Config {
     pub base_path: Option<String>,
     #[serde(default)]
     pub schema_version: u32,
+    /// How many automatic order snapshots to keep when an instance has no
+    /// override of its own. None means the default (30).
+    #[serde(default)]
+    pub auto_snapshot_keep: Option<u32>,
 }
 
 impl Default for Config {
@@ -24,6 +28,7 @@ impl Default for Config {
         Self {
             base_path: None,
             schema_version: 1,
+            auto_snapshot_keep: None,
         }
     }
 }
@@ -285,6 +290,10 @@ pub struct InstanceMeta {
     /// Save backup policy; older instance.json files fall back to the defaults.
     #[serde(default)]
     pub save_backup: SaveBackupSettings,
+    /// Per-instance override for the number of automatic order snapshots to
+    /// keep. None falls back to the global setting in config.json.
+    #[serde(default)]
+    pub auto_snapshot_keep: Option<u32>,
 }
 
 impl InstanceMeta {
@@ -397,6 +406,9 @@ pub struct InstanceDetail {
     pub saves: Vec<SaveEntry>,
     pub backups: Vec<BackupEntry>,
     pub save_backup: SaveBackupSettings,
+    /// Per-instance override for the automatic order snapshot limit.
+    #[serde(default)]
+    pub auto_snapshot_keep: Option<u32>,
     /// Where the SKSE runtime used for this instance comes from: "instance"
     /// when an enabled Mod supplies `skse64_loader.exe`, "base" when the game
     /// root does, and empty when neither has it.
@@ -549,6 +561,9 @@ pub struct Dashboard {
     pub instances: Vec<InstanceSummary>,
     pub data_root: String,
     pub version: String,
+    /// The global default for how many automatic order snapshots to keep.
+    #[serde(default)]
+    pub auto_snapshot_keep: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

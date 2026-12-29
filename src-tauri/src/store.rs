@@ -248,6 +248,7 @@ impl Store {
             instances,
             data_root: self.root.to_string_lossy().to_string(),
             version: env!("CARGO_PKG_VERSION").to_string(),
+            auto_snapshot_keep: crate::snapshots::default_auto_snapshot_keep(self),
         })
     }
 
@@ -297,6 +298,7 @@ impl Store {
             saves,
             backups,
             save_backup: meta.save_backup.clone(),
+            auto_snapshot_keep: meta.auto_snapshot_keep,
             skse_source,
             skse_mod_name,
             active_plugins: load.order,
@@ -363,6 +365,7 @@ impl Store {
             disabled_plugins: Vec::new(),
             play_time_ms: 0,
             save_backup: SaveBackupSettings::default(),
+            auto_snapshot_keep: None,
         };
         self.save_meta(&meta)?;
         self.instance_detail(&id)
@@ -374,13 +377,40 @@ impl Store {
         let new_id = new_id("i");
         let target_dir = self.instance_dir(&new_id)?;
         self.create_instance_dirs(&target_dir)?;
-        for sub in ["mods", "config", "localappdata", "saves", "overwrite"] {
+        for sub in [
+            "mods",
+            "config",
+            "localappdata",
+            "saves",
+            "overwrite",
+            "backups",
+            "tools",
+        ] {
             let from = source_dir.join(sub);
             if from.is_dir() {
                 copy_dir_all(&from, &target_dir.join(sub))?;
             }
         }
-        let suffix = crate::tr!(" 副本");
+        for file in ["order-snapshots.json", "presets.json", "tools.json"] {
+            let from = source_dir.join(file);
+            if from.is_file() {
+                fs::copy(&from, target_dir.join(file)).with_context(|| {
+                    crate::tr!("无法复制 {} 到 {}", from.display(), target_dir.join(file).display())
+                })?;
+            }
+        }
+        // tools.json stores absolute paths; point the copy's tools at its own folder.
+        let tools_file = target_dir.join("tools.json");
+        if tools_file.is_file() {
+            if let Ok(text) = fs::read_to_string(&tools_file) {
+                let replaced = text.replace(
+                    &source_dir.to_string_lossy().to_string(),
+                    &target_dir.to_string_lossy().to_string(),
+                );
+                let _ = crate::util::write_text(&tools_file, &replaced);
+            }
+        }
+        let suffix = crate::tr!("（复制）");
         let max_base_chars = 48usize.saturating_sub(suffix.chars().count());
         let mut base_name: String = source.name.chars().take(max_base_chars).collect();
         base_name.push_str(&suffix);
@@ -397,9 +427,30 @@ impl Store {
             disabled_plugins: source.disabled_plugins.clone(),
             play_time_ms: 0,
             save_backup: source.save_backup.clone(),
+            auto_snapshot_keep: source.auto_snapshot_keep,
         };
         self.save_meta(&meta)?;
         self.instance_detail(&new_id)
+    }
+
+    pub fn set_global_auto_snapshot_keep(&self, limit: u32) -> AppResult<Dashboard> {
+        let mut config = self.load_config().unwrap_or_default();
+        config.auto_snapshot_keep = Some(limit.clamp(1, crate::snapshots::MAX_AUTO_SNAPSHOT_KEEP));
+        self.save_config(&config)?;
+        self.dashboard()
+    }
+
+    pub fn set_instance_auto_snapshot_keep(
+        &self,
+        id: &str,
+        limit: Option<u32>,
+    ) -> AppResult<InstanceDetail> {
+        let mut meta = self.load_meta(id)?;
+        meta.auto_snapshot_keep = limit
+            .filter(|value| *value > 0)
+            .map(|value| value.clamp(1, crate::snapshots::MAX_AUTO_SNAPSHOT_KEEP));
+        self.save_meta(&meta)?;
+        self.instance_detail(id)
     }
 
     pub fn delete_instance(&self, id: &str) -> AppResult<()> {
@@ -904,6 +955,22 @@ mod tests {
         assert!(detail.summary.active_plugin_count >= 2);
         store.delete_instance(&detail.summary.id).unwrap();
         assert!(!Path::new(&detail.paths.root).exists());
+    }
+
+    #[test]
+    fn clone_instance_uses_copy_suffix_and_copies_snapshot_state() {
+        let (_temp, store, base) = make_store();
+        store.register_base(&base).unwrap();
+        let detail = store.create_instance("a", "frost", "new").unwrap();
+        let id = detail.summary.id.clone();
+        crate::snapshots::create_manual(&store, &id, "手动").unwrap();
+        store.set_instance_auto_snapshot_keep(&id, Some(5)).unwrap();
+
+        let copy = store.clone_instance(&id).unwrap();
+        assert_eq!(copy.summary.name, "a（复制）");
+        assert_ne!(copy.summary.id, id);
+        assert_eq!(copy.auto_snapshot_keep, Some(5));
+        assert!(Path::new(&copy.paths.root).join("order-snapshots.json").is_file());
     }
 
     #[test]

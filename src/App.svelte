@@ -368,6 +368,7 @@
           onBack={backHome}
           onUpdate={handleUpdate}
           onDeleted={handleDeleted}
+          onOpenInstance={openInstance}
         />
       {:else}
         <div class="loading-screen">

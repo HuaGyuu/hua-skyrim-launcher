@@ -83,6 +83,7 @@
   let conflictLoading = $state(false);
   let conflictError = $state("");
   let conflictQuery = $state("");
+  let modSearchQuery = $state("");
   let conflictScope = $state<string | null>(null);
   let conflictLimit = $state(80);
   let pluginReport = $state<PluginOrderReport | null>(null);
@@ -138,6 +139,13 @@
   const conflictStats = $derived(
     new Map((conflictReport?.mods ?? []).map((summary) => [summary.modId, summary] as const))
   );
+  const modSearchActive = $derived(modSearchQuery.trim().length > 0);
+  const modSearchResults = $derived.by(() => {
+    const query = modSearchQuery.trim().toLowerCase();
+    const rows = detail.mods.map((mod, index) => ({ mod, index }));
+    if (!query) return rows;
+    return rows.filter(({ mod }) => mod.name.toLowerCase().includes(query));
+  });
   const conflictFiltered = $derived.by(() => {
     const all = conflictReport?.conflicts ?? [];
     const query = conflictQuery.trim().toLowerCase();
@@ -214,11 +222,11 @@
     };
   });
 
-  async function refreshConflicts(showError = false) {
+  async function refreshConflicts(showError = false, force = false) {
     const ticket = ++conflictTicket;
     conflictLoading = true;
     try {
-      const report = await api.getModConflicts(detail.summary.id);
+      const report = await api.getModConflicts(detail.summary.id, force);
       if (ticket !== conflictTicket) return;
       conflictReport = report;
       conflictError = "";
@@ -702,7 +710,7 @@
   }
 
   function beginDrag(event: DragEvent, index: number) {
-    if (isBusy || reordering) return;
+    if (isBusy || reordering || modSearchActive) return;
     dragIndex = index;
     dropIndex = index;
     if (event.dataTransfer) {
@@ -887,14 +895,30 @@
     </button>
   </div>
 {:else}
+  <div class="mod-search-row">
+    <Icon name="search" size={15} />
+    <input
+      class="input mod-search-input"
+      type="search"
+      placeholder={t("搜索 Mod 名称…")}
+      aria-label={t("搜索 Mod")}
+      bind:value={modSearchQuery}
+    />
+    {#if modSearchActive}
+      <span class="mod-search-count">{t("找到 {0} / {1} 个 Mod", [modSearchResults.length, detail.mods.length])}</span>
+    {/if}
+  </div>
+  {#if modSearchActive && modSearchResults.length === 0}
+    <p class="mod-search-empty">{t("没有匹配的 Mod")}</p>
+  {:else}
   <div class="mod-list">
-    {#each detail.mods as mod, index (mod.id)}
+    {#each modSearchResults as { mod, index } (mod.id)}
       <div
         class="mod-row"
         class:disabled={!mod.enabled}
         class:dragging={dragIndex === index}
         class:drop-target={dropIndex === index && dragIndex !== null && dragIndex !== index}
-        draggable={!isBusy && !reordering}
+        draggable={!isBusy && !reordering && !modSearchActive}
         ondragstart={(event) => beginDrag(event, index)}
         ondragover={(event) => dragOver(event, index)}
         ondrop={(event) => dropOn(event, index)}
@@ -963,6 +987,7 @@
       </div>
     {/each}
   </div>
+  {/if}
 {/if}
   </div>
 
@@ -1019,6 +1044,19 @@
             <span class="muted">
               {t("{0} 个大小不同 · 已启用 {1} 个 Mod · 扫描 {2} 个文件", [conflictReport.differentSizeCount, conflictReport.enabledModCount, conflictReport.scannedFiles])}
             </span>
+            <button
+              class="btn btn-sm conflict-refresh"
+              onclick={() => void refreshConflicts(true, true)}
+              disabled={conflictLoading}
+              title={t("重新扫描冲突并刷新缓存")}
+            >
+              {#if conflictLoading}
+                <span class="spinner" style="width:12px;height:12px;"></span>
+              {:else}
+                <Icon name="refresh" size={12} />
+              {/if}
+              {t("刷新冲突")}
+            </button>
           </div>
           <input
             class="conflict-search"
@@ -2379,5 +2417,35 @@
     .conflict-list {
       max-height: 420px;
     }
+  }
+
+  .mod-search-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+
+  .mod-search-input {
+    flex: 1;
+    min-width: 0;
+    max-width: 420px;
+  }
+
+  .mod-search-count {
+    color: var(--muted);
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+
+  .mod-search-empty {
+    margin: 18px 0;
+    color: var(--muted);
+    font-size: 12.5px;
+    text-align: center;
+  }
+
+  .conflict-refresh {
+    margin-left: auto;
   }
 </style>

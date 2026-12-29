@@ -6,7 +6,29 @@ use crate::store::Store;
 use crate::util::{new_id, now_ms, read_json, write_json};
 
 const FILE_NAME: &str = "order-snapshots.json";
-const MAX_AUTO_SNAPSHOTS: usize = 30;
+pub const DEFAULT_AUTO_SNAPSHOT_KEEP: u32 = 30;
+pub const MAX_AUTO_SNAPSHOT_KEEP: u32 = 500;
+
+/// The global default auto snapshot limit from config.json.
+pub fn default_auto_snapshot_keep(store: &Store) -> u32 {
+    store
+        .load_config()
+        .ok()
+        .and_then(|config| config.auto_snapshot_keep)
+        .unwrap_or(DEFAULT_AUTO_SNAPSHOT_KEEP)
+        .clamp(1, MAX_AUTO_SNAPSHOT_KEEP)
+}
+
+/// The effective auto snapshot limit: the instance's own value wins over the
+/// global default in config.json.
+pub fn auto_snapshot_limit(store: &Store, id: &str) -> u32 {
+    store
+        .load_meta(id)
+        .ok()
+        .and_then(|meta| meta.auto_snapshot_keep)
+        .unwrap_or_else(|| default_auto_snapshot_keep(store))
+        .clamp(1, MAX_AUTO_SNAPSHOT_KEEP)
+}
 
 fn snapshots_path(store: &Store, id: &str) -> AppResult<PathBuf> {
     Ok(store.instance_dir(id)?.join(FILE_NAME))
@@ -58,11 +80,12 @@ pub fn record_auto(store: &Store, id: &str) -> AppResult<Option<OrderSnapshot>> 
     }
     snapshot.kind = "auto".to_string();
     list.insert(0, snapshot.clone());
+    let limit = auto_snapshot_limit(store, id) as usize;
     while list
         .iter()
         .filter(|entry| entry.kind == "auto")
         .count()
-        > MAX_AUTO_SNAPSHOTS
+        > limit
     {
         let Some(position) = list.iter().rposition(|entry| entry.kind == "auto") else {
             break;
@@ -135,7 +158,6 @@ pub fn restore(store: &Store, id: &str, snapshot_id: &str) -> AppResult<Instance
         &snapshot.plugin_order,
         &snapshot.disabled_plugins,
     )?;
-    let _ = record_auto(store, id);
     Ok(detail)
 }
 
@@ -191,6 +213,7 @@ mod tests {
             disabled_plugins: vec![],
             play_time_ms: 0,
             save_backup: SaveBackupSettings::default(),
+            auto_snapshot_keep: None,
         };
         store.save_meta(&meta).unwrap();
         (temp, store, id)
@@ -238,5 +261,36 @@ mod tests {
         let left = delete(&store, &id, &saved.id).unwrap();
         assert!(left.iter().all(|entry| entry.id != saved.id));
         assert!(delete(&store, &id, &saved.id).is_err());
+    }
+
+    #[test]
+    fn restoring_a_snapshot_does_not_create_another_auto_snapshot() {
+        let (_temp, store, id) = setup();
+        assert!(record_auto(&store, &id).unwrap().is_some());
+        let full = list(&store, &id).unwrap()[0].clone();
+        let mut meta = store.load_meta(&id).unwrap();
+        meta.mods[0].enabled = false;
+        store.save_meta(&meta).unwrap();
+        assert!(record_auto(&store, &id).unwrap().is_some());
+        assert_eq!(list(&store, &id).unwrap().len(), 2);
+
+        restore(&store, &id, &full.id).unwrap();
+        let after = list(&store, &id).unwrap();
+        assert_eq!(after.len(), 2);
+        assert!(store.load_meta(&id).unwrap().mods[0].enabled);
+    }
+
+    #[test]
+    fn auto_snapshot_limit_uses_instance_override() {
+        let (_temp, store, id) = setup();
+        assert_eq!(default_auto_snapshot_keep(&store), DEFAULT_AUTO_SNAPSHOT_KEEP);
+        assert_eq!(auto_snapshot_limit(&store, &id), DEFAULT_AUTO_SNAPSHOT_KEEP);
+        store.set_global_auto_snapshot_keep(7).unwrap();
+        assert_eq!(default_auto_snapshot_keep(&store), 7);
+        assert_eq!(auto_snapshot_limit(&store, &id), 7);
+        store.set_instance_auto_snapshot_keep(&id, Some(3)).unwrap();
+        assert_eq!(auto_snapshot_limit(&store, &id), 3);
+        store.set_instance_auto_snapshot_keep(&id, None).unwrap();
+        assert_eq!(auto_snapshot_limit(&store, &id), 7);
     }
 }

@@ -474,21 +474,6 @@ pub fn validate_base(input: &Path) -> BaseInfo {
     info.game_version = file_version(&exe);
     let skse_loader = root.join("skse64_loader.exe");
     info.skse_present = skse_loader.is_file();
-    if !info.skse_present {
-        info.warnings.push(crate::tr!("未找到 skse64_loader.exe：可以管理实例，但暂时无法通过 SKSE 启动游戏"));
-    } else {
-        let has_skse_dll = fs::read_dir(&root)
-            .map(|entries| {
-                entries.flatten().any(|entry| {
-                    let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
-                    name.starts_with("skse64_") && name.ends_with(".dll")
-                })
-            })
-            .unwrap_or(false);
-        if !has_skse_dll {
-            info.warnings.push(crate::tr!("检测到 SKSE 启动器，但根目录没有 skse64_*.dll"));
-        }
-    }
 
     let mut plugins: Vec<PluginRef> = Vec::new();
     if let Ok(entries) = fs::read_dir(&data) {

@@ -681,6 +681,7 @@ mod tests {
             disabled_plugins: vec![],
             play_time_ms: 0,
             save_backup: Default::default(),
+            auto_snapshot_keep: None,
         };
         let overwrite_data = dir.join("overwrite").join("data");
         let mut lines = Vec::new();
@@ -720,6 +721,7 @@ mod tests {
             disabled_plugins: vec![],
             play_time_ms: 0,
             save_backup: Default::default(),
+            auto_snapshot_keep: None,
         };
         let mut lines = Vec::new();
         add_preloader_data_mappings(

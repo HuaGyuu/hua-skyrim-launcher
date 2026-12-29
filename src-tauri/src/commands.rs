@@ -229,8 +229,13 @@ pub fn move_mod(
 pub fn get_mod_conflicts(
     state: State<'_, AppState>,
     id: String,
+    force: Option<bool>,
 ) -> Result<ModConflictReport, String> {
-    cmd(crate::conflicts::scan_mod_conflicts(&store(&state), &id))
+    if force.unwrap_or(false) {
+        cmd(crate::conflicts::scan_mod_conflicts_force(&store(&state), &id))
+    } else {
+        cmd(crate::conflicts::scan_mod_conflicts(&store(&state), &id))
+    }
 }
 
 #[tauri::command(async)]
@@ -301,6 +306,23 @@ pub fn delete_order_snapshot(
     snapshot_id: String,
 ) -> Result<Vec<OrderSnapshot>, String> {
     cmd(crate::snapshots::delete(&store(&state), &id, &snapshot_id))
+}
+
+#[tauri::command(async)]
+pub fn set_global_auto_snapshot_keep(
+    state: State<'_, AppState>,
+    limit: u32,
+) -> Result<Dashboard, String> {
+    cmd(store(&state).set_global_auto_snapshot_keep(limit))
+}
+
+#[tauri::command(async)]
+pub fn set_instance_auto_snapshot_keep(
+    state: State<'_, AppState>,
+    instance_id: String,
+    limit: Option<u32>,
+) -> Result<InstanceDetail, String> {
+    cmd(store(&state).set_instance_auto_snapshot_keep(&instance_id, limit))
 }
 
 #[tauri::command(async)]

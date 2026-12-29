@@ -283,5 +283,12 @@
   "Pandora 压缩包里没有找到可执行文件": "No executable was found inside the Pandora archive",
   "无法替换旧的 Pandora 目录 {}": "Could not replace the old Pandora folder {}",
   "无法保存 Pandora 到 {}": "Could not save Pandora to {}",
-  "这个实例有工具正在运行，请先等它结束再启动游戏": "A tool is still running for this instance. Wait for it to finish before launching the game."
+  "这个实例有工具正在运行，请先等它结束再启动游戏": "A tool is still running for this instance. Wait for it to finish before launching the game.",
+  "选择可执行文件": "Choose executable",
+  "可执行文件": "Executable",
+  "SKSE：实例 Mod「{}」提供（优先于游戏根目录）": "SKSE: provided by instance Mod “{}” (takes priority over the game root)",
+  "SKSE：使用游戏根目录的 skse64_loader.exe": "SKSE: using skse64_loader.exe from the game root",
+  "SKSE：未找到（游戏根目录与实例 Mod 都没有 skse64_loader.exe）": "SKSE: not found (neither the game root nor this instance's mods contain skse64_loader.exe)",
+  "本体": "Base game",
+  "（复制）": " (Copy)"
 }

@@ -1,17 +1,58 @@
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::Path;
+
+use serde::{Deserialize, Serialize};
 
 use crate::error::AppResult;
 use crate::model::{
-    InstanceDetail, ModConflict, ModConflictProvider, ModConflictReport, ModConflictSummary,
-    PluginOrderEntry, PluginOrderReport,
+    InstanceDetail, InstanceMeta, ModConflict, ModConflictProvider, ModConflictReport,
+    ModConflictSummary, PluginOrderEntry, PluginOrderReport,
 };
 use crate::store::Store;
+use crate::util::{now_ms, read_json, write_json};
 
 /// Cap the returned conflict rows so an extreme instance cannot produce an
 /// unbounded payload. `conflict_count` still reports the full number.
 const MAX_CONFLICT_ROWS: usize = 5000;
+/// Bump when the scan result changes so old cache files are ignored.
+const CONFLICT_CACHE_VERSION: u32 = 1;
+const CONFLICT_CACHE_FILE: &str = "conflicts-cache.json";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ConflictCache {
+    version: u32,
+    signature: String,
+    computed_at: i64,
+    report: ModConflictReport,
+}
+
+/// A cheap fingerprint of everything the conflict scan depends on: which Mods
+/// exist, their enabled state and order, their recorded sizes, and the mtimes
+/// of their data/root directories (to notice files changed outside the UI).
+fn conflict_signature(meta: &InstanceMeta, dir: &Path) -> String {
+    let mut hasher = DefaultHasher::new();
+    CONFLICT_CACHE_VERSION.hash(&mut hasher);
+    for entry in &meta.mods {
+        entry.id.hash(&mut hasher);
+        entry.enabled.hash(&mut hasher);
+        entry.file_count.hash(&mut hasher);
+        entry.size_bytes.hash(&mut hasher);
+        entry.root_file_count.hash(&mut hasher);
+        for layer in ["data", "root"] {
+            if let Ok(metadata) = fs::metadata(dir.join("mods").join(&entry.id).join(layer)) {
+                if let Ok(modified) = metadata.modified() {
+                    if let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH) {
+                        duration.as_nanos().hash(&mut hasher);
+                    }
+                }
+            }
+        }
+    }
+    format!("{:016x}", hasher.finish())
+}
 
 struct Slot {
     /// Display path (original casing) of the highest-priority provider seen so
@@ -53,6 +94,44 @@ fn walk_files(dir: &Path, prefix: &str, out: &mut Vec<(String, u64)>) {
 /// `meta.mods` (lowest -> highest priority) win, which is the Mod at the top
 /// of the Mod list in the UI.
 pub fn scan_mod_conflicts(store: &Store, id: &str) -> AppResult<ModConflictReport> {
+    scan_mod_conflicts_cached(store, id, false)
+}
+
+/// Same scan, ignoring any cached report (the manual refresh button).
+pub fn scan_mod_conflicts_force(store: &Store, id: &str) -> AppResult<ModConflictReport> {
+    scan_mod_conflicts_cached(store, id, true)
+}
+
+fn scan_mod_conflicts_cached(
+    store: &Store,
+    id: &str,
+    force: bool,
+) -> AppResult<ModConflictReport> {
+    let meta = store.load_meta(id)?;
+    let dir = store.instance_dir(id)?;
+    let signature = conflict_signature(&meta, &dir);
+    let cache_path = dir.join(CONFLICT_CACHE_FILE);
+    if !force {
+        if let Ok(cache) = read_json::<ConflictCache>(&cache_path) {
+            if cache.version == CONFLICT_CACHE_VERSION && cache.signature == signature {
+                return Ok(cache.report);
+            }
+        }
+    }
+    let report = scan_mod_conflicts_uncached(store, id)?;
+    let _ = write_json(
+        &cache_path,
+        &ConflictCache {
+            version: CONFLICT_CACHE_VERSION,
+            signature,
+            computed_at: now_ms(),
+            report: report.clone(),
+        },
+    );
+    Ok(report)
+}
+
+fn scan_mod_conflicts_uncached(store: &Store, id: &str) -> AppResult<ModConflictReport> {
     let meta = store.load_meta(id)?;
     let dir = store.instance_dir(id)?;
     let total = meta.mods.len();
@@ -291,6 +370,7 @@ mod tests {
             disabled_plugins: Vec::new(),
             play_time_ms: 0,
             save_backup: SaveBackupSettings::default(),
+            auto_snapshot_keep: None,
         };
         store.save_meta(&meta).unwrap();
         (temp, store, id)
@@ -534,5 +614,31 @@ mod tests {
             );
         }
         assert!(report.total > 0);
+    }
+
+    #[test]
+    fn conflict_scan_is_cached_until_the_signature_changes() {
+        let (_temp, store, id) = setup(vec![
+            mod_entry("m_low", "低", true),
+            mod_entry("m_high", "高", true),
+        ]);
+        write_mod_file(&store, &id, "m_low", "data", "a.txt", 1);
+        write_mod_file(&store, &id, "m_high", "data", "a.txt", 2);
+        let first = scan_mod_conflicts(&store, &id).unwrap();
+        assert_eq!(first.conflict_count, 1);
+        assert!(store
+            .instance_dir(&id)
+            .unwrap()
+            .join(CONFLICT_CACHE_FILE)
+            .is_file());
+
+        let mut meta = store.load_meta(&id).unwrap();
+        meta.mods[0].enabled = false;
+        store.save_meta(&meta).unwrap();
+        let second = scan_mod_conflicts(&store, &id).unwrap();
+        assert_eq!(second.conflict_count, 0);
+
+        let forced = scan_mod_conflicts_force(&store, &id).unwrap();
+        assert_eq!(forced.conflict_count, 0);
     }
 }

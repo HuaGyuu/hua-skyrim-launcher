@@ -12,8 +12,9 @@
     onUpdate: (detail: InstanceDetail) => void;
     onDeleted: () => void;
     onOpenLog: () => void;
+    onOpenInstance: (id: string) => void;
   };
-  let { detail, onUpdate, onDeleted, onOpenLog }: Props = $props();
+  let { detail, onUpdate, onDeleted, onOpenLog, onOpenInstance }: Props = $props();
 
   let name = $state(detail.summary.name);
   let accent = $state<Accent>((detail.summary.accent as Accent) || "frost");
@@ -21,6 +22,12 @@
   let saving = $state(false);
   let deleteOpen = $state(false);
   let deleting = $state(false);
+  let cloning = $state(false);
+  let snapshotKeep = $state("");
+
+  $effect(() => {
+    snapshotKeep = detail.autoSnapshotKeep == null ? "" : String(detail.autoSnapshotKeep);
+  });
 
   $effect(() => {
     if (detail.summary.id !== savedId) {
@@ -35,10 +42,22 @@
       toast.error(t("实例名称不能为空"));
       return;
     }
+    // type="number" inputs bind a number in Svelte, so coerce before trimming.
+    const rawKeep = String(snapshotKeep ?? "").trim();
+    let limit: number | null = null;
+    if (rawKeep !== "") {
+      const parsed = Number(rawKeep);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 500) {
+        toast.error(t("自动快照保留份数应为 1–500 的整数，留空则使用全局设置"));
+        return;
+      }
+      limit = parsed;
+    }
     saving = true;
     try {
       const updated = await api.updateInstance(detail.summary.id, name.trim(), accent);
-      onUpdate(updated);
+      const withSnapshot = await api.setInstanceAutoSnapshotKeep(detail.summary.id, limit);
+      onUpdate(withSnapshot);
       toast.success(t("实例设置已保存"));
     } catch (error) {
       toast.error(errorText(error), t("保存失败"));
@@ -74,6 +93,20 @@
       toast.error(errorText(error), t("删除失败"));
     } finally {
       deleting = false;
+    }
+  }
+
+  async function cloneInstance() {
+    if (cloning) return;
+    cloning = true;
+    try {
+      const copy = await api.cloneInstance(detail.summary.id);
+      toast.success(t("已复制为「{0}」", [copy.summary.name]));
+      onOpenInstance(copy.summary.id);
+    } catch (error) {
+      toast.error(errorText(error), t("复制实例失败"));
+    } finally {
+      cloning = false;
     }
   }
 </script>
@@ -152,6 +185,36 @@
     </button>
   </section>
 </div>
+
+<section class="panel panel-pad" style="margin-top:16px;">
+  <div class="section-title"><h3>{t("排序快照")}</h3></div>
+  <div class="form-row">
+    <label class="field-label" for="edit-snapshot-keep">{t("自动快照保留份数")}</label>
+    <input
+      id="edit-snapshot-keep"
+      class="input"
+      type="number"
+      min="1"
+      max="500"
+      placeholder={t("留空 = 跟随全局设置")}
+      bind:value={snapshotKeep}
+    />
+    <p class="muted" style="font-size:11.5px; margin-top:6px; line-height:1.6;">
+      {t("每次 Mod 顺序或启用状态变化后自动留下的排序快照数量，超出后删除最旧的。留空则使用全局设置；这里的值优先于全局设置。")}
+    </p>
+  </div>
+</section>
+
+<section class="panel panel-pad" style="margin-top:16px;">
+  <div class="section-title"><h3>{t("复制实例")}</h3></div>
+  <p class="modal-copy">
+    {t("把当前实例的 Mod、存档、配置和排序快照复制成一个新实例，新实例的名称会加上「（复制）」后缀。")}
+  </p>
+  <button class="btn" onclick={() => void cloneInstance()} disabled={cloning}>
+    {#if cloning}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
+    <Icon name="copy" size={14} />{t("复制这个实例")}
+  </button>
+</section>
 
 <div class="danger-zone">
   <h4>{t("危险区域")}</h4>

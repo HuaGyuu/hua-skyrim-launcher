@@ -45,6 +45,30 @@
   let pendingDataDir = $state("");
   let showDataDirConfirm = $state(false);
   let migrating = $state(false);
+  let snapshotKeepInput = $state("");
+  let savingSnapshotKeep = $state(false);
+
+  $effect(() => {
+    snapshotKeepInput = String(dashboard.autoSnapshotKeep ?? 30);
+  });
+
+  async function saveSnapshotKeep() {
+    const parsed = Number(snapshotKeepInput);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 500) {
+      toast.error(t("自动快照保留份数应为 1–500 的整数"));
+      return;
+    }
+    savingSnapshotKeep = true;
+    try {
+      const next = await api.setAutoSnapshotKeep(parsed);
+      onDataDirChanged(next);
+      toast.success(t("已保存自动快照保留份数"));
+    } catch (error) {
+      toast.error(errorText(error), t("保存失败"));
+    } finally {
+      savingSnapshotKeep = false;
+    }
+  }
   const currentDataDir = $derived(dataDirInfo?.root ?? dashboard.dataRoot);
   const dataDirIsCustom = $derived(dataDirInfo?.isCustom ?? false);
   const anyRunning = $derived(runtime.status.running.length > 0);
@@ -408,9 +432,9 @@
           {#if base.gameVersion}
             <span class="tag gold">{t("版本 {0}", [base.gameVersion])}</span>
           {/if}
-          <span class="tag" class:success={base.sksePresent} class:danger={!base.sksePresent}>
-            {base.sksePresent ? t("SKSE 已就绪") : t("缺少 SKSE")}
-          </span>
+          {#if base.sksePresent}
+            <span class="tag success">{t("SKSE 已就绪")}</span>
+          {/if}
           <span class="tag">{t("{0} 个本体插件", [base.pluginCount])}</span>
         </div>
         {#if base.errors.length}
@@ -486,6 +510,33 @@
               <Icon name="refresh" size={14} />{t("恢复默认")}
             </button>
           {/if}
+        </div>
+      </section>
+
+      <section class="panel panel-pad">
+        <div class="section-title">
+          <h3>{t("排序快照")}</h3>
+        </div>
+        <div class="form-row">
+          <label class="field-label" for="global-snapshot-keep">{t("自动快照保留份数")}</label>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <input
+              id="global-snapshot-keep"
+              class="input"
+              type="number"
+              min="1"
+              max="500"
+              style="max-width:160px;"
+              bind:value={snapshotKeepInput}
+            />
+            <button class="btn btn-sm" onclick={() => void saveSnapshotKeep()} disabled={savingSnapshotKeep}>
+              {#if savingSnapshotKeep}<span class="spinner" style="width:12px;height:12px;"></span>{/if}
+              {t("保存")}
+            </button>
+          </div>
+          <p class="muted" style="font-size:11.5px; margin-top:6px; line-height:1.6;">
+            {t("每次 Mod 顺序或启用状态变化后自动留下的排序快照数量（默认 30）。单个实例的设置会优先于这个全局值。")}
+          </p>
         </div>
       </section>
 

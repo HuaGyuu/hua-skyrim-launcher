@@ -62,7 +62,8 @@ export const api = {
     call<InstanceDetail>("install_mod_fomod", { instanceId, archivePath, selected }),
   setModEnabled: (instanceId: string, modId: string, enabled: boolean) =>
     call<InstanceDetail>("set_mod_enabled", { instanceId, modId, enabled }),
-  getModConflicts: (id: string) => call<ModConflictReport>("get_mod_conflicts", { id }),
+  getModConflicts: (id: string, force = false) =>
+    call<ModConflictReport>("get_mod_conflicts", { id, force }),
   getPluginOrder: (id: string) => call<PluginOrderReport>("get_plugin_order", { id }),
   reorderPlugins: (instanceId: string, ordered: string[]) =>
     call<InstanceDetail>("reorder_plugins", { instanceId, ordered }),
@@ -77,6 +78,10 @@ export const api = {
     call<InstanceDetail>("restore_order_snapshot", { id, snapshotId }),
   deleteOrderSnapshot: (id: string, snapshotId: string) =>
     call<OrderSnapshot[]>("delete_order_snapshot", { id, snapshotId }),
+  setAutoSnapshotKeep: (limit: number) =>
+    call<Dashboard>("set_global_auto_snapshot_keep", { limit }),
+  setInstanceAutoSnapshotKeep: (instanceId: string, limit: number | null) =>
+    call<InstanceDetail>("set_instance_auto_snapshot_keep", { instanceId, limit }),
   listPresets: (instanceId: string) => call<PresetList>("list_presets", { instanceId }),
   createPreset: (instanceId: string, name: string, kind: string, note: string) =>
     call<PresetList>("create_preset", { instanceId, name, kind, note }),
