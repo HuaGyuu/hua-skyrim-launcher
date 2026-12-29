@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::archive::{install_archive, install_archive_fomod, install_archive_with_progress};
 use crate::base::{read_global_active_plugins, validate_base};
@@ -9,8 +9,8 @@ use crate::inifile::seed_config_files;
 use crate::launch::{latest_log_info, read_latest_log};
 use crate::model::{
     ArchiveGroupChoice, BaseInfo, Config, Dashboard, InstallModMeta, InstanceDetail, InstanceMeta,
-    InstancePaths, InstanceSummary, ModBrowserConfig, ModEntry, RepairResult, SaveBackupSettings,
-    SaveImportResult,
+    InstancePaths, InstancePlayStats, InstanceSummary, ModBrowserConfig, ModEntry, PlayDayStat,
+    PlayStats, RepairResult, SaveBackupSettings, SaveImportResult,
 };
 use crate::plugins::compute_load_order_with_prefs;
 use crate::saves::{
@@ -265,6 +265,44 @@ impl Store {
             version: env!("CARGO_PKG_VERSION").to_string(),
             auto_snapshot_keep: crate::snapshots::default_auto_snapshot_keep(self),
         })
+    }
+
+    /// Daily playtime stats for every instance, plus the combined per-day list.
+    pub fn play_stats(&self) -> AppResult<PlayStats> {
+        let mut instances: Vec<InstancePlayStats> = Vec::new();
+        let mut combined: BTreeMap<String, (u64, usize)> = BTreeMap::new();
+        for id in self.list_instance_ids() {
+            let Ok(meta) = self.load_meta(&id) else {
+                continue;
+            };
+            let Ok(dir) = self.instance_dir(&id) else {
+                continue;
+            };
+            let sessions = crate::playstats::load_sessions(&dir);
+            let days = crate::playstats::aggregate_days(&sessions);
+            for day in &days {
+                let entry = combined.entry(day.date.clone()).or_insert((0, 0));
+                entry.0 = entry.0.saturating_add(day.duration_ms);
+                entry.1 += day.session_count;
+            }
+            instances.push(InstancePlayStats {
+                instance_id: meta.id.clone(),
+                name: meta.name.clone(),
+                accent: meta.accent.clone(),
+                total_ms: meta.play_time_ms,
+                days,
+                sessions,
+            });
+        }
+        let days = combined
+            .into_iter()
+            .map(|(date, (duration_ms, session_count))| PlayDayStat {
+                date,
+                duration_ms,
+                session_count,
+            })
+            .collect();
+        Ok(PlayStats { days, instances })
     }
 
     pub fn instance_detail(&self, id: &str) -> AppResult<InstanceDetail> {
@@ -1519,5 +1557,38 @@ mod tests {
         meta.mods.iter_mut().for_each(|entry| entry.enabled = false);
         store.save_meta(&meta).unwrap();
         assert_eq!(store.instance_detail(&id).unwrap().skse_source, "base");
+    }
+
+    #[test]
+    fn play_stats_combines_daily_sessions_across_instances() {
+        let (_temp, store, base) = make_store();
+        store.register_base(&base).unwrap();
+        let a = store.create_instance("统计 A", "frost", "new").unwrap();
+        let b = store.create_instance("统计 B", "moss", "new").unwrap();
+        let a_dir = store.instance_dir(&a.summary.id).unwrap();
+        let b_dir = store.instance_dir(&b.summary.id).unwrap();
+
+        let start = 1_790_000_000_000i64;
+        crate::playstats::record_session(&a_dir, start, start + 60_000);
+        crate::playstats::record_session(&a_dir, start + 86_400_000, start + 86_400_000 + 360_000);
+        crate::playstats::record_session(&b_dir, start, start + 30_000);
+
+        let mut meta = store.load_meta(&a.summary.id).unwrap();
+        meta.play_time_ms = 420_000;
+        store.save_meta(&meta).unwrap();
+
+        let stats = store.play_stats().unwrap();
+        let inst_a = stats
+            .instances
+            .iter()
+            .find(|item| item.instance_id == a.summary.id)
+            .unwrap();
+        assert_eq!(inst_a.total_ms, 420_000);
+        assert_eq!(inst_a.sessions.len(), 2);
+        assert_eq!(inst_a.days.len(), 2);
+        assert_eq!(inst_a.days[0].duration_ms, 60_000);
+        assert_eq!(inst_a.days[1].duration_ms, 360_000);
+        let day_total: u64 = stats.days.iter().map(|day| day.duration_ms).sum();
+        assert_eq!(day_total, 450_000);
     }
 }

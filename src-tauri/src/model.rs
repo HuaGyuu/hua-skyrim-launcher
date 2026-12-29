@@ -473,6 +473,46 @@ pub struct InstanceSummary {
     pub play_time_ms: u64,
 }
 
+/// One finished play session: a single launch of an instance.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlaySession {
+    pub started_at: i64,
+    pub ended_at: i64,
+    pub duration_ms: u64,
+}
+
+/// Playtime totals for one local calendar day (`YYYY-MM-DD`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayDayStat {
+    pub date: String,
+    pub duration_ms: u64,
+    pub session_count: usize,
+}
+
+/// Daily playtime details for one instance.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstancePlayStats {
+    pub instance_id: String,
+    pub name: String,
+    pub accent: String,
+    /// Authoritative total accumulated in `instance.json`.
+    pub total_ms: u64,
+    pub days: Vec<PlayDayStat>,
+    pub sessions: Vec<PlaySession>,
+}
+
+/// Payload of `get_play_stats`: daily totals across all instances plus the
+/// per-instance breakdown.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayStats {
+    pub days: Vec<PlayDayStat>,
+    pub instances: Vec<InstancePlayStats>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstanceDetail {

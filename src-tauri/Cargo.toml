@@ -1,6 +1,6 @@
 [package]
 name = "hua-skyrim-launcher"
-version = "0.2.8"
+version = "0.2.9"
 description = "A clean, isolated instance launcher for The Elder Scrolls V: Skyrim Special Edition"
 authors = ["HuaGyuu"]
 license = "GPL-3.0-or-later"

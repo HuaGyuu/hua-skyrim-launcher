@@ -13,7 +13,7 @@
 每个实例拥有独立的 Mod、存档、INI、插件列表和根目录层。启动时通过 SKSE 进入对应的实例，
 不会把当前实例的 Mod 文件写回共享本体，也不会与其他实例共用存档。
 
-> 当前版本：`0.2.8` · 许可证：GPL-3.0-or-later · 平台：Windows 10/11 x64
+> 当前版本：`0.2.9` · 许可证：GPL-3.0-or-later · 平台：Windows 10/11 x64
 >
 > 发布页与安装包：[github.com/HuaGyuu/hua-skyrim-launcher/releases](https://github.com/HuaGyuu/hua-skyrim-launcher/releases)
 
@@ -42,7 +42,7 @@
 - **游戏内错误弹窗捕获**：监视游戏进程弹出的错误对话框（例如 `skee64.dll` 插件报错、版本不匹配、缺少 Address Library），在启动器内即时弹出错误提示，同时把弹窗内容写入实例 `logs/game-error-*.log`，并纳入“导出诊断信息”报告，不再“静默无日志”。如果游戏没有弹窗而是直接崩溃，CrashLogger 写出的 `crash-*.log` 也会在会话结束时被识别并弹出崩溃提示，同样可导出诊断报告。
 - **启动前兼容性预检**：启动游戏前自动检查已启用的 Mod：SKSE 运行时 DLL 与本体版本是否匹配（例如 1.5.97 本体启用了 AE 版 SKSE 2.3.1）、是否有 SKSE 脚本包覆盖 `Data\Scripts`、RaceMenu SE / AE 是否混用、Address Library 是否提供与本体匹配的数据库等；发现问题时弹窗说明原因与建议，可选择处理后启动或“仍然启动”。预检会先看实例里是否有 Mod 在 `root` 提供 `SkyrimSE.exe`（例如 1.5.97 降级前置包），有则按这份实际运行的版本检查；多个 Mod 提供同名 `EngineFixes.dll` 时也会提醒按优先级确认生效版本。实例概览也会显示预检结果，可随时重新检查。
 - **实例错误中心**：实例概览的“错误中心”汇总兼容性预检、系统弹窗记录、SKSE / RaceMenu（skee64）/ CrashLogger / Papyrus 日志中的错误摘要，并可展开查看日志原文。每次游戏会话结束时会把共享文档目录中的 SKSE / Papyrus / 崩溃日志按实例快照保存到 `logs/skse-*/`；还可在错误中心一键开启或关闭该实例的 Papyrus 脚本日志（写入实例 `config\Skyrim.ini` 的 `[Papyrus] bEnableLogging`）。
-- **游玩时长统计**：自动累计每个实例的游玩时长（游戏退出或停止时结算），在“统计”页查看总游玩时长、各实例时长排名与占比、上次游玩时间与当前运行中的游戏。
+- **游玩时长统计**：自动累计每个实例的游玩时长（游戏退出或停止时结算），并按本地日期记录每日游玩时长（旧记录会从 `logs/launch-*.log` 自动回填）。在“统计”页可查看总游玩时长、每日游玩时长折线图与每日明细、各实例时长排名；点某个实例可进入该实例的统计页，查看它的每日折线与最近游玩记录。
 - **应用内检查与下载更新**：设置页“软件更新”可检查 GitHub 最新 Release；发现新版本后展示更新说明与安装包大小，在应用内下载（带进度条）并启动安装程序（以 `/UPDATE` 模式保留现有数据与安装位置）。
 - **可更改数据目录**：设置页可把数据目录迁移到任意空目录：自动复制已有实例、Mod、存档与设置（旧目录原样保留作为备份），并写入 `%APPDATA%\HuaSkyrimLauncher\data-root.txt` 记住位置；也可恢复默认目录。游戏运行期间禁止迁移。当前数据目录也可在设置页直接打开。
 - **实例间导入存档**：在实例的“存档”页可以把另一个实例的存档导入当前实例；同名 `.ess` 不会覆盖。默认不会自动备份，需要时请先手动备份或开启自动备份。
@@ -150,7 +150,7 @@ pnpm tauri build
 ```
 
 NSIS 安装包输出在 `src-tauri\target\release\bundle\nsis\`，文件名形如
-`Hua Skyrim Launcher_0.2.8_x64-setup.exe`。
+`Hua Skyrim Launcher_0.2.9_x64-setup.exe`。
 
 > 应用内更新检查依赖 Windows 自带的 `curl.exe` 访问 GitHub API 与 Release 资源；`/UPDATE` 安装模式会保留数据目录、快捷方式与已记住的安装位置。
 

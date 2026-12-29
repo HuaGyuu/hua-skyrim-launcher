@@ -14,7 +14,7 @@ multiple instances that are isolated from one another. Each instance has its own
 At launch, SKSE enters the selected instance. The current instance's Mod files are never written back to the shared base, and saves
 are never shared with other instances.
 
-> Current version: `0.2.8` · License: GPL-3.0-or-later · Platform: Windows 10/11 x64
+> Current version: `0.2.9` · License: GPL-3.0-or-later · Platform: Windows 10/11 x64
 >
 > Releases and installers: [github.com/HuaGyuu/hua-skyrim-launcher/releases](https://github.com/HuaGyuu/hua-skyrim-launcher/releases)
 
@@ -43,7 +43,7 @@ The default look is a white base with a Skyrim blue accent. In Settings you can 
 - **In-game error dialog capture**: Watches for error dialogs raised by the game process (for example, `skee64.dll` plugin errors, version mismatches, or a missing Address Library), shows the error in the launcher immediately, and writes the dialog text to the instance's `logs/game-error-*.log`. These entries are also included in the "Export diagnostics" report, so failures are no longer silent and unlogged. If the game crashes without a dialog, the `crash-*.log` written by CrashLogger is also detected when the session ends and shown as a crash notice, and can be exported as a diagnostic report.
 - **Pre-launch Compatibility Check**: Before launching the game, the launcher automatically checks enabled Mods: whether SKSE runtime DLLs match the game base version (for example, AE SKSE 2.3.1 enabled on a 1.5.97 base), whether an SKSE script package overwrites `Data\Scripts`, whether RaceMenu SE and AE builds are mixed, and whether Address Library provides a database that matches the game base. When an issue is found, a dialog explains the cause and suggests what to do; you can resolve it first or choose "Launch anyway". The check first uses the instance's own `root/SkyrimSE.exe` when a Mod provides one (for example a 1.5.97 downgrade prerequisite pack), and it also warns when several Mods provide the same `EngineFixes.dll` so you can confirm the effective version by priority. The instance overview also shows the preflight result, and you can re-run the check at any time.
 - **Instance Error Center**: The "Error Center" in the instance overview collects Compatibility Check findings, system dialog records, and error summaries from SKSE, RaceMenu (skee64), CrashLogger, and Papyrus logs. Expand an entry to read the original log. At the end of every game session, SKSE, Papyrus, and crash logs from the shared Documents folder are saved as per-instance snapshots under `logs/skse-*/`. From the Error Center you can also turn Papyrus script logging for the instance on or off with one click (this writes `[Papyrus] bEnableLogging` to the instance's `config\Skyrim.ini`).
-- **Playtime tracking**: Automatically accumulates playtime for each instance (settled when the game exits or is stopped). The "Stats" page shows total playtime, a ranking of instances by playtime and their share, the last played time, and any game currently running.
+- **Playtime tracking**: Automatically accumulates playtime for each instance (settled when the game exits or is stopped) and records daily playtime by local date (older sessions are backfilled from `logs/launch-*.log`). The "Stats" page shows total playtime, a daily playtime line chart and daily details, the instance ranking, and any game currently running. Click an instance to open its own stats page with its daily chart and recent sessions.
 - **In-app update checks and downloads**: "Software update" in Settings checks GitHub for the latest Release. When a new version is available, it shows the release notes and installer size, downloads the installer in-app with a progress bar, and starts it (in `/UPDATE` mode, which preserves existing data and the installation location).
 - **Changeable Data Directory**: Settings can migrate the Data Directory to any empty folder: existing instances, Mods, saves, and settings are copied automatically (the old directory is left in place as a backup), and `%APPDATA%\HuaSkyrimLauncher\data-root.txt` is written to remember the new location. You can also restore the default directory. Migration is not allowed while the game is running. The current Data Directory can also be opened directly from Settings.
 - **Import saves between instances**: On an instance's "Saves" page you can import saves from another instance into the current one. A same-named `.ess` file is never overwritten. Nothing is backed up automatically by default; back up first, or enable automatic backups.
@@ -151,7 +151,7 @@ pnpm tauri build
 ```
 
 The NSIS installer is written to `src-tauri\target\release\bundle\nsis\` with a filename like
-`Hua Skyrim Launcher_0.2.8_x64-setup.exe`.
+`Hua Skyrim Launcher_0.2.9_x64-setup.exe`.
 
 > In-app update checks rely on the `curl.exe` bundled with Windows to access the GitHub API and Release assets; `/UPDATE` install mode preserves the Data Directory, shortcuts, and the remembered installation location.
 

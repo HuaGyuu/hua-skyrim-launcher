@@ -1,15 +1,24 @@
 <script lang="ts">
-  import type { Dashboard, RunningGame } from "../types";
+  import type { Dashboard, PlayStats, RunningGame } from "../types";
+  import type { DailyPoint } from "../playStats";
   import { formatDateTime, formatDuration, formatDurationShort, relativeTime } from "../format";
+  import { activeDayCount, buildDailySeries, sumDuration } from "../playStats";
   import { t } from "../i18n.svelte";
   import Icon from "./Icon.svelte";
+  import PlayTimeChart from "./PlayTimeChart.svelte";
+  import DailyPlayTable from "./DailyPlayTable.svelte";
 
   type Props = {
     dashboard: Dashboard;
     running: RunningGame[];
-    onOpenInstance: (id: string) => void;
+    stats: PlayStats | null;
+    statsLoading: boolean;
+    statsError: string;
+    onOpenInstanceStats: (id: string) => void;
   };
-  let { dashboard, running, onOpenInstance }: Props = $props();
+  let { dashboard, running, stats, statsLoading, statsError, onOpenInstanceStats }: Props = $props();
+
+  let range = $state(7);
 
   const instances = $derived(
     [...dashboard.instances].sort((a, b) => (b.playTimeMs ?? 0) - (a.playTimeMs ?? 0))
@@ -27,10 +36,26 @@
       }))
       .slice(0, 3)
   );
+  const statsById = $derived(new Map((stats?.instances ?? []).map((item) => [item.instanceId, item])));
+
+  const points = $derived(stats ? buildDailySeries(stats.days, range) : []);
+  const rangeTotal = $derived(sumDuration(points));
+  const rangeActiveDays = $derived(activeDayCount(points));
+  const rangeAverage = $derived(rangeActiveDays > 0 ? rangeTotal / rangeActiveDays : 0);
+  const bestDay = $derived(
+    points.reduce<DailyPoint | null>(
+      (best, point) => (best === null || point.durationMs > best.durationMs ? point : best),
+      null
+    )
+  );
 
   function barWidth(ms: number): string {
     if (!ms || ms <= 0) return "0%";
     return `${Math.max(4, Math.min(100, (ms / maxMs) * 100))}%`;
+  }
+
+  function instanceDayCount(id: string): number {
+    return statsById.get(id)?.days.length ?? 0;
   }
 </script>
 
@@ -81,6 +106,63 @@
     </div>
   </section>
 
+  <section class="panel panel-pad stats-trend-panel">
+    <div class="section-title trend-title">
+      <div class="trend-heading">
+        <h3>{t("每日游玩时长")}</h3>
+        <span class="trend-hint">{t("按本地日期汇总；一次跨天的会话计入开始当天。")}</span>
+      </div>
+      <div class="range-tabs" role="group" aria-label={t("时间范围")}>
+        <button class={range === 7 ? "active" : ""} type="button" onclick={() => (range = 7)}>{t("近 7 天")}</button>
+        <button class={range === 30 ? "active" : ""} type="button" onclick={() => (range = 30)}>{t("近 30 天")}</button>
+        <button class={range === 0 ? "active" : ""} type="button" onclick={() => (range = 0)}>{t("全部")}</button>
+      </div>
+    </div>
+
+    {#if statsError}
+      <div class="stats-error">{statsError}</div>
+    {:else if !stats}
+      <div class="stats-loading">{statsLoading ? t("正在读取游玩统计…") : t("暂无游玩统计")}</div>
+    {:else if stats.days.length === 0}
+      <div class="stats-empty">
+        <span class="empty-icon"><Icon name="chart" size={22} /></span>
+        <strong>{t("还没有按日游玩记录")}</strong>
+        <span>{t("启动一次游戏并结束后，这里会按天记录游玩时长。")}</span>
+      </div>
+    {:else}
+      <div class="trend-summary">
+        <div class="trend-metric">
+          <span>{t("所选范围总时长")}</span>
+          <strong>{formatDuration(rangeTotal)}</strong>
+        </div>
+        <div class="trend-metric">
+          <span>{t("有记录的天数")}</span>
+          <strong>{t("{0} 天", [rangeActiveDays])}</strong>
+        </div>
+        <div class="trend-metric">
+          <span>{t("平均每个游玩日")}</span>
+          <strong>{formatDuration(Math.round(rangeAverage))}</strong>
+        </div>
+        {#if bestDay && bestDay.durationMs > 0}
+          <div class="trend-metric trend-best">
+            <span>{t("最多的一天")}</span>
+            <strong>{formatDuration(bestDay.durationMs)}</strong>
+            <small>{bestDay.date}</small>
+          </div>
+        {/if}
+      </div>
+      <PlayTimeChart {points} />
+      <p class="trend-caption">
+        <Icon name="info" size={13} />
+        {t("鼠标悬停在折线上可查看当天详情；下方列出有游玩记录的日期。")}
+      </p>
+      <div class="daily-section">
+        <h4>{t("每日明细")}</h4>
+        <DailyPlayTable {points} />
+      </div>
+    {/if}
+  </section>
+
   <section class="panel panel-pad stats-list-panel">
     <div class="section-title">
       <h3>{t("各实例时长")}</h3>
@@ -99,8 +181,8 @@
           <button
             type="button"
             class={`play-row accent-${instance.accent || "frost"}`}
-            onclick={() => onOpenInstance(instance.id)}
-            title={t("进入实例：{0}", [instance.name])}
+            onclick={() => onOpenInstanceStats(instance.id)}
+            title={t("查看实例统计：{0}", [instance.name])}
           >
             <span class="play-rank">{String(index + 1).padStart(2, "0")}</span>
             <span class="play-identity">
@@ -112,7 +194,7 @@
                 {/if}
               </span>
               <span class="play-meta">
-                {t("上次游玩 {0} · {1} 个 Mod · {2} 个存档", [relativeTime(instance.lastPlayedAt), instance.modCount, instance.saveCount])}
+                {t("上次游玩 {0} · {1} 个 Mod · {2} 个存档", [relativeTime(instance.lastPlayedAt), instance.modCount, instance.saveCount])}{#if instanceDayCount(instance.id) > 0}{" · "}{t("游玩 {0} 天", [instanceDayCount(instance.id)])}{/if}
               </span>
               <span class="play-bar" aria-hidden="true">
                 <span class="play-bar-fill" style={`width: ${barWidth(instance.playTimeMs ?? 0)};`}></span>
@@ -233,6 +315,124 @@
     line-height: 1.45;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .stats-trend-panel {
+    min-height: 160px;
+  }
+
+  .trend-title {
+    align-items: flex-start;
+  }
+
+  .trend-heading {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .trend-hint {
+    color: var(--muted-2);
+    font-size: 11px;
+  }
+
+  .range-tabs {
+    display: inline-flex;
+    flex: 0 0 auto;
+    gap: 3px;
+    padding: 3px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-soft);
+  }
+
+  .range-tabs button {
+    padding: 5px 11px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+
+  .range-tabs button:hover {
+    color: var(--text);
+  }
+
+  .range-tabs button.active {
+    background: rgba(var(--accent-rgb), 0.16);
+    color: var(--text);
+    font-weight: 620;
+  }
+
+  .trend-summary {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin: 12px 0 14px;
+  }
+
+  .trend-metric {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 135px;
+    padding: 10px 13px;
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    background: var(--surface-soft);
+  }
+
+  .trend-metric span {
+    color: var(--muted-2);
+    font-size: 10.5px;
+  }
+
+  .trend-metric strong {
+    color: var(--text);
+    font-size: 15px;
+    font-weight: 650;
+  }
+
+  .trend-metric small {
+    color: var(--muted-2);
+    font-size: 10px;
+  }
+
+  .trend-caption {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 4px;
+    color: var(--muted-2);
+    font-size: 11px;
+  }
+
+  .daily-section {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+
+  .daily-section h4 {
+    margin: 0;
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 620;
+  }
+
+  .stats-loading,
+  .stats-error {
+    padding: 22px 8px;
+    color: var(--muted);
+    font-size: 12px;
+    text-align: center;
+  }
+
+  .stats-error {
+    color: var(--danger, #e37c7c);
   }
 
   .stats-list-panel {

@@ -9,8 +9,8 @@ use crate::launch;
 use crate::model::{
     ArchiveGroupChoice, BaseInfo, Dashboard, DataDirChangeResult, DataDirInfo, DownloadedUpdate,
     ErrorCenterReport, InstanceDetail, LaunchResult, ModConflictReport, OrderSnapshot, PresetList,
-    PluginOrderReport, PreflightReport, RepairResult, SaveBackupSettings, SaveImportResult,
-    RuntimeStatus, Tool, ToolRunInfo, UpdateInfo,
+    PlayStats, PluginOrderReport, PreflightReport, RepairResult, SaveBackupSettings,
+    SaveImportResult, RuntimeStatus, Tool, ToolRunInfo, UpdateInfo,
 };
 use crate::report;
 use crate::store::Store;
@@ -53,6 +53,11 @@ fn cmd<T>(result: AppResult<T>) -> Result<T, String> {
 #[tauri::command(async)]
 pub fn get_dashboard(state: State<'_, AppState>) -> Result<Dashboard, String> {
     cmd(store(&state).dashboard())
+}
+
+#[tauri::command(async)]
+pub fn get_play_stats(state: State<'_, AppState>) -> Result<PlayStats, String> {
+    cmd(store(&state).play_stats())
 }
 
 #[tauri::command]

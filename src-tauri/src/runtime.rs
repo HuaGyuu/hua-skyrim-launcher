@@ -238,6 +238,9 @@ fn finalize_session(root: &Path, instance_id: &str, started_at: i64) {
         meta.play_time_ms = meta.play_time_ms.saturating_add(duration_ms);
         let policy = meta.save_backup.clone();
         let _ = store.save_meta(&meta);
+        if let Ok(dir) = store.instance_dir(instance_id) {
+            crate::playstats::record_session(&dir, started_at, ended_at);
+        }
         // Final save snapshot after the game exits, when enabled.
         if policy.auto_enabled && policy.on_exit {
             if let Ok(dir) = store.instance_dir(instance_id) {
@@ -385,6 +388,9 @@ pub fn recover_sessions(root: &Path) {
             if let Ok(mut meta) = store.load_meta(&marker.instance_id) {
                 meta.play_time_ms = meta.play_time_ms.saturating_add(duration_ms);
                 let _ = store.save_meta(&meta);
+                if let Ok(dir) = store.instance_dir(&marker.instance_id) {
+                    crate::playstats::record_session(&dir, marker.started_at, ended);
+                }
             }
             let _ = fs::remove_file(&path);
         }

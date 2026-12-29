@@ -12,6 +12,7 @@ mod inifile;
 mod launch;
 mod model;
 mod nexus;
+mod playstats;
 mod plugins;
 mod presets;
 mod report;
@@ -60,6 +61,7 @@ pub fn run() {
         .manage(AppState::new(root))
         .invoke_handler(tauri::generate_handler![
             commands::get_dashboard,
+            commands::get_play_stats,
             commands::pick_folder,
             commands::pick_archives,
             commands::register_base,

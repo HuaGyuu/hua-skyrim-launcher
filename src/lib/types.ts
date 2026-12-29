@@ -36,6 +36,33 @@ export type InstanceSummary = {
   playTimeMs: number;
 };
 
+export type PlaySession = {
+  startedAt: number;
+  endedAt: number;
+  durationMs: number;
+};
+
+export type PlayDayStat = {
+  /** Local calendar date, `YYYY-MM-DD`. */
+  date: string;
+  durationMs: number;
+  sessionCount: number;
+};
+
+export type InstancePlayStats = {
+  instanceId: string;
+  name: string;
+  accent: Accent | string;
+  totalMs: number;
+  days: PlayDayStat[];
+  sessions: PlaySession[];
+};
+
+export type PlayStats = {
+  days: PlayDayStat[];
+  instances: InstancePlayStats[];
+};
+
 export type ModEntry = {
   id: string;
   name: string;

@@ -2,7 +2,7 @@
   import { onMount, untrack } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { listen } from "@tauri-apps/api/event";
-  import type { BaseInfo, Dashboard, InstanceDetail, PreflightReport } from "./lib/types";
+  import type { BaseInfo, Dashboard, InstanceDetail, PlayStats, PreflightReport } from "./lib/types";
   import { api, errorText } from "./lib/api";
   import { syncLocaleToBackend, t } from "./lib/i18n.svelte";
   import { toast } from "./lib/toast.svelte";
@@ -17,6 +17,7 @@
   import SettingsView from "./lib/components/SettingsView.svelte";
   import InstanceView from "./lib/components/InstanceView.svelte";
   import StatsView from "./lib/components/StatsView.svelte";
+  import InstanceStatsView from "./lib/components/InstanceStatsView.svelte";
   import ModBrowserView from "./lib/components/ModBrowserView.svelte";
   import CreateInstanceModal from "./lib/components/CreateInstanceModal.svelte";
   import ErrorDialog from "./lib/components/ErrorDialog.svelte";
@@ -28,6 +29,10 @@
   let dashboard = $state<Dashboard | null>(null);
   let view = $state<View>("home");
   let detail = $state<InstanceDetail | null>(null);
+  let playStats = $state<PlayStats | null>(null);
+  let playStatsLoading = $state(false);
+  let playStatsError = $state("");
+  let statsInstanceId = $state<string | null>(null);
   let loading = $state(true);
   let loadError = $state("");
   let detailLoading = $state(false);
@@ -39,6 +44,10 @@
   let pendingLaunchId = $state<string | null>(null);
   let lastFinishedTick = 0;
   let windowShown = false;
+
+  const statsInstanceSummary = $derived(
+    dashboard?.instances.find((item) => item.id === statsInstanceId) ?? null
+  );
 
   function showMainWindow() {
     if (windowShown) return;
@@ -108,6 +117,7 @@
     lastFinishedTick = tick;
     untrack(() => {
       void loadDashboard();
+      if (view === "stats") void loadPlayStats();
       if (view === "instance" && detail) {
         const id = detail.summary.id;
         api
@@ -135,8 +145,21 @@
     }
   }
 
+  async function loadPlayStats() {
+    playStatsLoading = true;
+    try {
+      playStats = await api.getPlayStats();
+      playStatsError = "";
+    } catch (error) {
+      playStatsError = errorText(error);
+    } finally {
+      playStatsLoading = false;
+    }
+  }
+
   async function openInstance(id: string) {
     view = "instance";
+    statsInstanceId = null;
     detail = null;
     detailError = "";
     detailLoading = true;
@@ -156,6 +179,7 @@
 
   function backHome() {
     view = "home";
+    statsInstanceId = null;
     detail = null;
     detailError = "";
     void loadDashboard();
@@ -163,19 +187,32 @@
 
   function openSettings() {
     view = "settings";
+    statsInstanceId = null;
     detail = null;
     detailError = "";
   }
 
   function openStats() {
     view = "stats";
+    statsInstanceId = null;
     detail = null;
     detailError = "";
     void loadDashboard();
+    void loadPlayStats();
+  }
+
+  function openInstanceStats(id: string) {
+    view = "stats";
+    statsInstanceId = id;
+    detail = null;
+    detailError = "";
+    void loadDashboard();
+    void loadPlayStats();
   }
 
   function openBrowse() {
     view = "browse";
+    statsInstanceId = null;
     detail = null;
     detailError = "";
   }
@@ -418,11 +455,36 @@
     {dashboard}
   />
     {:else if view === "stats" && dashboard}
-      <StatsView
-        {dashboard}
-        onOpenInstance={openInstance}
-        running={runtime.status.running}
-      />
+      {#if statsInstanceId}
+        {#if statsInstanceSummary}
+          <InstanceStatsView
+            instance={statsInstanceSummary}
+            stats={playStats}
+            loading={playStatsLoading}
+            error={playStatsError}
+            onBack={openStats}
+            onOpenInstance={openInstance}
+          />
+        {:else}
+          <StatsView
+            {dashboard}
+            stats={playStats}
+            statsLoading={playStatsLoading}
+            statsError={playStatsError}
+            onOpenInstanceStats={openInstanceStats}
+            running={runtime.status.running}
+          />
+        {/if}
+      {:else}
+        <StatsView
+          {dashboard}
+          stats={playStats}
+          statsLoading={playStatsLoading}
+          statsError={playStatsError}
+          onOpenInstanceStats={openInstanceStats}
+          running={runtime.status.running}
+        />
+      {/if}
     {:else if dashboard}
       <HomeView
         {dashboard}

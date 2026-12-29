@@ -108,3 +108,38 @@ export function formatDurationShort(ms: number): string {
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${pad(hours)}:${pad(minutes)}:${pad(seconds)}`;
 }
+
+function dateFromKey(key: string): Date | null {
+  const parts = key.split("-").map(Number);
+  if (parts.length !== 3 || parts.some((value) => !Number.isFinite(value))) return null;
+  return new Date(parts[0], parts[1] - 1, parts[2]);
+}
+
+export function formatDateKeyLong(key: string): string {
+  const date = dateFromKey(key);
+  if (!date) return key;
+  return new Intl.DateTimeFormat(intlLocale(), {
+    year: "numeric",
+    month: "long",
+    day: "numeric"
+  }).format(date);
+}
+
+export function formatDateKeyShort(key: string): string {
+  const date = dateFromKey(key);
+  if (!date) return key;
+  return new Intl.DateTimeFormat(intlLocale(), { month: "numeric", day: "numeric" }).format(date);
+}
+
+export function formatWeekday(key: string): string {
+  const date = dateFromKey(key);
+  if (!date) return "";
+  return new Intl.DateTimeFormat(intlLocale(), { weekday: "short" }).format(date);
+}
+
+export function formatClockTime(ms: number): string {
+  return new Intl.DateTimeFormat(intlLocale(), {
+    hour: "2-digit",
+    minute: "2-digit"
+  }).format(new Date(ms));
+}
