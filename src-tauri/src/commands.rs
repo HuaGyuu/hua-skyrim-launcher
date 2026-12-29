@@ -822,6 +822,7 @@ pub fn nexus_search_mods(
     page_size: Option<u32>,
     include_adult: Option<bool>,
     only_mod_managers: Option<bool>,
+    category: Option<String>,
 ) -> Result<crate::nexus::NexusSearchResult, String> {
     cmd(crate::nexus::search_mods(
         &state.root(),
@@ -831,6 +832,18 @@ pub fn nexus_search_mods(
         page_size.unwrap_or(12),
         include_adult.unwrap_or(false),
         only_mod_managers.unwrap_or(false),
+        category.as_deref().unwrap_or(""),
+    ))
+}
+
+#[tauri::command(async)]
+pub fn nexus_list_categories(
+    state: State<'_, AppState>,
+    include_adult: Option<bool>,
+) -> Result<Vec<crate::nexus::NexusCategory>, String> {
+    cmd(crate::nexus::list_categories(
+        &state.root(),
+        include_adult.unwrap_or(false),
     ))
 }
 
@@ -882,6 +895,11 @@ pub fn nexus_open_mod_page(
         &mod_id,
         file_id.as_deref(),
     ))
+}
+
+#[tauri::command(async)]
+pub fn nexus_open_mod_website(state: State<'_, AppState>, mod_id: String) -> Result<(), String> {
+    cmd(crate::nexus::open_mod_website(&state.root(), &mod_id))
 }
 
 #[tauri::command(async)]

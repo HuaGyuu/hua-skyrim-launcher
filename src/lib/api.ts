@@ -15,6 +15,7 @@ import type {
   ModBrowserSettings,
   ModBrowserSettingsInput,
   ModConflictReport,
+  NexusCategory,
   NexusDependencyGroup,
   NexusFileVersion,
   NexusModDetail,
@@ -174,7 +175,10 @@ export const api = {
     pageSize?: number;
     includeAdult?: boolean;
     onlyModManagers?: boolean;
+    category?: string;
   }) => call<NexusSearchResult>("nexus_search_mods", params),
+  nexusListCategories: (includeAdult = false) =>
+    call<NexusCategory[]>("nexus_list_categories", { includeAdult }),
   nexusGetMod: (modId: string) => call<NexusModDetail>("nexus_get_mod", { modId }),
   nexusListModFiles: (params: {
     modUid: string;
@@ -188,6 +192,8 @@ export const api = {
     call<NexusDependencyGroup[]>("nexus_get_dependencies", { versionUid }),
   nexusOpenModPage: (modId: string, fileId?: string | null) =>
     call<void>("nexus_open_mod_page", { modId, fileId: fileId ?? null }),
+  nexusOpenModWebsite: (modId: string) =>
+    call<void>("nexus_open_mod_website", { modId }),
   translateTexts: (engine: string, target: string, texts: string[]) =>
     call<TranslateResult>("translate_texts", { engine, target, texts }),
   translateTest: (engine: string, target: string) =>

@@ -5,6 +5,7 @@
     InstanceDetail,
     ModBrowserSettings,
     ModEntry,
+    NexusCategory,
     NexusDependencyGroup,
     NexusFileVersion,
     NexusModDetail,
@@ -14,10 +15,12 @@
   import { api, errorText } from "../api";
   import { formatBytes, formatDateTime } from "../format";
   import { i18n, t } from "../i18n.svelte";
+  import { nexusCategoryLabel } from "../nexusCategories";
   import { toast } from "../toast.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
   import ModBrowserSettingsPanel from "./ModBrowserSettings.svelte";
+  import Select from "./Select.svelte";
 
   type Props = {
     dashboard: Dashboard;
@@ -41,6 +44,7 @@
   let sort = $state("endorsements");
   let includeAdult = $state(false);
   let categoryFilter = $state("");
+  let categories = $state<NexusCategory[]>([]);
   let searching = $state(false);
   let searchError = $state("");
   let searchTicket = 0;
@@ -130,16 +134,24 @@
     });
   });
   const importedDepCount = $derived(depRows.filter((row) => row.imported).length);
-  const categoryOptions = $derived.by(() => {
-    const set = new Set<string>();
-    for (const mod of results?.mods ?? []) {
-      if (mod.category) set.add(mod.category);
-    }
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
-  });
-  const visibleMods = $derived(
-    (results?.mods ?? []).filter((mod) => !categoryFilter || mod.category === categoryFilter)
-  );
+  const visibleMods = $derived(results?.mods ?? []);
+  const sortOptions = $derived([
+    { value: "endorsements", label: t("推荐数") },
+    { value: "downloads", label: t("下载量") },
+    { value: "updated", label: t("最近更新") },
+    { value: "new", label: t("最新发布") }
+  ]);
+  const categorySelectOptions = $derived([
+    { value: "", label: t("全部分类") },
+    ...categories.map((category) => ({
+      value: category.name,
+      label: `${nexusCategoryLabel(category.name)} (${formatCount(category.count)})`
+    }))
+  ]);
+  const instanceOptions = $derived([
+    { value: "", label: t("不选择实例（仅前往下载）") },
+    ...dashboard.instances.map((item) => ({ value: item.id, label: item.name }))
+  ]);
   const totalPages = $derived.by(() => {
     if (!results) return 0;
     if (results.total !== null) {
@@ -326,6 +338,15 @@
     }
   }
 
+  async function loadCategories() {
+    try {
+      categories = await api.nexusListCategories(includeAdult);
+    } catch {
+      // 分类列表读取失败时仍可浏览，下拉只保留「全部分类」。
+      categories = [];
+    }
+  }
+
   function handleSettingsSaved(next: ModBrowserSettings) {
     const engineChanged =
       settings?.translationEngine !== next.translationEngine ||
@@ -360,13 +381,11 @@
         page: targetPage,
         pageSize: 12,
         includeAdult,
-        onlyModManagers: false
+        onlyModManagers: false,
+        category: categoryFilter || undefined
       });
       if (ticket !== searchTicket) return;
       results = result;
-      if (categoryFilter && !result.mods.some((mod) => mod.category === categoryFilter)) {
-        categoryFilter = "";
-      }
       pageInput = String(result.page);
       if (settings?.translationEnabled && settings.autoTranslateList) {
         void translateMods(result.mods, false);
@@ -376,6 +395,12 @@
     } finally {
       if (ticket === searchTicket) searching = false;
     }
+  }
+
+  function applyCategory(next: string) {
+    if (categoryFilter === next) return;
+    categoryFilter = next;
+    void search(1);
   }
 
   async function translateMods(mods: NexusModSummary[], manual: boolean) {
@@ -718,6 +743,15 @@
     }
   }
 
+  async function openModWebsite() {
+    if (!detail) return;
+    try {
+      await api.nexusOpenModWebsite(detail.gameScopedId);
+    } catch (error) {
+      toast.error(errorText(error), t("无法打开浏览器"));
+    }
+  }
+
   function modCardKeydown(mod: NexusModSummary, event: KeyboardEvent) {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -728,6 +762,7 @@
   // ---------- 生命周期 ----------
   onMount(() => {
     void loadSettings();
+    void loadCategories();
     void search(1);
   });
 </script>
@@ -786,6 +821,14 @@
           <button class="btn btn-sm" onclick={() => void backFromDetail()}><Icon name="back" size={14} />{detailHistory.length > 0 ? t("返回上一页") : t("返回 Mod 列表")}</button>
         </div>
 
+        {#if settings && !settings.hasNexusKey}
+          <div class="notice-strip danger" style="margin-bottom: 12px;">
+            <Icon name="alert" size={15} />
+            <span>{t("请先在「Mod 浏览 → 设置」中填写 Nexus API Key，才能读取文件列表与前置 Mod。")}</span>
+            <button class="btn btn-sm" onclick={() => (tab = "settings")}>{t("去填写 API Key")}</button>
+          </div>
+        {/if}
+
         <section class="panel panel-pad detail-hero">
           <div class="detail-hero-main">
             {#if detail.thumbnailUrl}
@@ -801,7 +844,7 @@
               <div class="detail-meta">
                 <span>{detail.author || t("未知作者")}</span>
                 {#if detail.version}<span>v{detail.version}</span>{/if}
-                {#if detail.category}<span class="tag category-tag">{detail.category}</span>{/if}
+                {#if detail.category}<span class="tag category-tag">{nexusCategoryLabel(detail.category)}</span>{/if}
                 <span>{t("{0} 次下载", [formatCount(detail.downloads)])}</span>
                 <span>{t("{0} 个推荐", [formatCount(detail.endorsements)])}</span>
                 {#if detail.adult}<span class="tag gold">{t("成人内容")}</span>{/if}
@@ -833,6 +876,9 @@
                 {/if}
               </button>
             {/if}
+            <button class="btn btn-sm" onclick={() => void openModWebsite()}>
+              <Icon name="globe" size={14} />{t("打开网址")}
+            </button>
           </div>
         </section>
 
@@ -1000,17 +1046,14 @@
               <div class="section-title"><h3>{t("下载与检测")}</h3></div>
               <div class="form-row">
                 <label class="field-label" for="browser-instance">{t("选择实例")}</label>
-                <select
+                <Select
                   id="browser-instance"
-                  class="input"
+                  variant="input"
+                  ariaLabel={t("选择实例")}
                   value={instanceId}
-                  onchange={(event) => void handleInstanceChange(event.currentTarget.value)}
-                >
-                  <option value="">{t("不选择实例（仅前往下载）")}</option>
-                  {#each dashboard.instances as item (item.id)}
-                    <option value={item.id}>{item.name}</option>
-                  {/each}
-                </select>
+                  onValueChange={(next) => void handleInstanceChange(next)}
+                  options={instanceOptions}
+                />
               </div>
 
               {#if instanceId}
@@ -1105,26 +1148,35 @@
           </button>
         </form>
         <div class="search-options">
-          <label class="inline-field">
+          <div class="inline-field">
             <span>{t("排序")}</span>
-            <select class="mini-select" bind:value={sort} onchange={() => void search(1)}>
-              <option value="endorsements">{t("推荐数")}</option>
-              <option value="downloads">{t("下载量")}</option>
-              <option value="updated">{t("最近更新")}</option>
-              <option value="new">{t("最新发布")}</option>
-            </select>
-          </label>
-          <label class="inline-field">
+            <Select
+              variant="mini"
+              ariaLabel={t("排序")}
+              bind:value={sort}
+              onValueChange={() => void search(1)}
+              options={sortOptions}
+            />
+          </div>
+          <div class="inline-field">
             <span>{t("分类")}</span>
-            <select class="mini-select" bind:value={categoryFilter}>
-              <option value="">{t("全部分类")}</option>
-              {#each categoryOptions as category (category)}
-                <option value={category}>{category}</option>
-              {/each}
-            </select>
-          </label>
+            <Select
+              variant="mini"
+              ariaLabel={t("分类")}
+              value={categoryFilter}
+              onValueChange={applyCategory}
+              options={categorySelectOptions}
+            />
+          </div>
           <label class="inline-check">
-            <input type="checkbox" bind:checked={includeAdult} onchange={() => void search(1)} />
+            <input
+              type="checkbox"
+              bind:checked={includeAdult}
+              onchange={() => {
+                void loadCategories();
+                void search(1);
+              }}
+            />
             {t("包含成人内容")}
           </label>
           {#if settings && !settings.hasNexusKey}
@@ -1152,7 +1204,7 @@
               {t("第 {0} 页", [results.page])}
             {/if}
             {#if categoryFilter}
-              {" · "}{t("当前分类 {0} 个", [visibleMods.length])}
+              {" · "}{t("分类：{0}", [nexusCategoryLabel(categoryFilter)])}
             {/if}
           {:else if searching}
             {t("正在搜索…")}
@@ -1169,8 +1221,8 @@
       {:else if results && visibleMods.length === 0}
         <div class="empty-browser">
           <div class="empty-icon"><Icon name="search" size={24} /></div>
-          <h3>{results.mods.length > 0 ? t("这个分类下当前页没有 Mod") : t("没有找到匹配的 Mod")}</h3>
-          <p>{results.mods.length > 0 ? t("试试其他分类，或翻到下一页看看。") : t("换一个名称关键词，或清空搜索框浏览推荐 Mod。")}</p>
+          <h3>{t("没有找到匹配的 Mod")}</h3>
+          <p>{categoryFilter ? t("试试其他分类，或换一个名称关键词。") : t("换一个名称关键词，或清空搜索框浏览推荐 Mod。")}</p>
         </div>
       {:else if results}
         <div class="mod-grid">
@@ -1201,13 +1253,13 @@
                       <button
                         type="button"
                         class="tag category-tag"
-                        title={t("只看分类「{0}」", [mod.category])}
+                        title={t("只看分类「{0}」", [nexusCategoryLabel(mod.category)])}
                         onclick={(event) => {
                           event.stopPropagation();
-                          categoryFilter = mod.category;
+                          applyCategory(mod.category);
                         }}
                       >
-                        {mod.category}
+                        {nexusCategoryLabel(mod.category)}
                       </button>
                     {/if}
                   </div>
@@ -1383,17 +1435,6 @@
     align-items: center;
     gap: 6px;
     color: var(--muted);
-  }
-
-  .mini-select {
-    min-height: 30px;
-    padding: 0 9px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    background: var(--surface-soft);
-    color: var(--text);
-    font-size: 11.5px;
-    outline: none;
   }
 
   .inline-check {

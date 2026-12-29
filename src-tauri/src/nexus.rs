@@ -11,9 +11,10 @@ use crate::translate::TranslationUsage;
 
 pub const GAME_DOMAIN: &str = "skyrimspecialedition";
 const API_BASE: &str = "https://api.nexusmods.com/v3";
+const GRAPHQL_URL: &str = "https://api.nexusmods.com/v2/graphql";
 const SITE_BASE: &str = "https://www.nexusmods.com";
 const APP_NAME: &str = "Hua-Skyrim-Launcher";
-const APP_VERSION: &str = "0.2.4";
+const APP_VERSION: &str = "0.2.5";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -44,6 +45,14 @@ pub struct NexusSearchResult {
     pub page: u32,
     pub page_size: u32,
     pub has_more: bool,
+}
+
+/// One Skyrim Special Edition mod category (from the Nexus GraphQL facet).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct NexusCategory {
+    pub name: String,
+    pub count: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -264,9 +273,20 @@ pub fn search_mods(
     page_size: u32,
     include_adult: bool,
     only_mod_managers: bool,
+    category: &str,
 ) -> AppResult<NexusSearchResult> {
     let page = page.max(1);
     let page_size = page_size.clamp(1, 50);
+    if !category.trim().is_empty() {
+        return search_mods_graphql(
+            query,
+            sort,
+            page,
+            page_size,
+            include_adult,
+            category.trim(),
+        );
+    }
     let sort_field = match sort {
         "downloads" | "updated" | "new" | "endorsements" => sort,
         _ => "endorsements",
@@ -352,6 +372,193 @@ pub fn search_mods(
         page_size,
         has_more,
     })
+}
+
+fn graphql_request(query: &str, variables: Value, timeout_secs: u64) -> AppResult<Value> {
+    let body = json!({ "query": query, "variables": variables }).to_string();
+    let headers = vec![("Content-Type".to_string(), "application/json".to_string())];
+    let response = http::request(
+        "POST",
+        GRAPHQL_URL,
+        &headers,
+        Some(body.as_bytes()),
+        timeout_secs,
+    )?;
+    let value = parse_json(&response);
+    if !(200..300).contains(&response.status) {
+        return Err(api_error(response.status, &value));
+    }
+    if let Some(errors) = value.get("errors").and_then(Value::as_array) {
+        if !errors.is_empty() {
+            let detail = errors
+                .iter()
+                .filter_map(|error| error.get("message").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("; ");
+            return Err(AppError::msg(crate::tr!("Nexus GraphQL 错误：{}", detail)));
+        }
+    }
+    Ok(value.get("data").cloned().unwrap_or(Value::Null))
+}
+
+fn graphql_mod_summary(node: &Value) -> NexusModSummary {
+    NexusModSummary {
+        id: text(node, "id"),
+        game_scoped_id: num(node, "modId").to_string(),
+        name: text(node, "name"),
+        summary: text(node, "summary"),
+        version: text(node, "version"),
+        author: text(node, "author"),
+        category: text(node, "category"),
+        thumbnail_url: text(node, "thumbnailUrl"),
+        endorsements: num(node, "endorsements"),
+        downloads: num(node, "downloads"),
+        unique_downloads: num(node, "uniqueDownloads"),
+        file_size_kb: num(node, "fileSize"),
+        created_at: text(node, "createdAt"),
+        updated_at: text(node, "updatedAt"),
+        adult: bool_field(node, "adultContent"),
+        supports_mod_managers: bool_field(node, "supportsVortex"),
+    }
+}
+
+/// The v3 REST search cannot filter by category. This GraphQL query can, and
+/// returns real per-category pages (totalCount is the category's total).
+fn search_mods_graphql(
+    query: &str,
+    sort: &str,
+    page: u32,
+    page_size: u32,
+    include_adult: bool,
+    category: &str,
+) -> AppResult<NexusSearchResult> {
+    let mut filter = serde_json::Map::new();
+    filter.insert(
+        "gameDomainName".into(),
+        json!({ "value": GAME_DOMAIN, "op": "EQUALS" }),
+    );
+    filter.insert(
+        "categoryName".into(),
+        json!({ "value": category, "op": "EQUALS" }),
+    );
+    let trimmed = query.trim();
+    if !trimmed.is_empty() {
+        filter.insert("name".into(), json!({ "value": trimmed, "op": "WILDCARD" }));
+    }
+    if !include_adult {
+        filter.insert(
+            "adultContent".into(),
+            json!({ "value": false, "op": "EQUALS" }),
+        );
+    }
+    let sort_field = match sort {
+        "downloads" => "downloads",
+        "updated" => "updatedAt",
+        "new" => "createdAt",
+        _ => "endorsements",
+    };
+    let mut sort_entry = serde_json::Map::new();
+    sort_entry.insert(sort_field.to_string(), json!({ "direction": "DESC" }));
+    let variables = json!({
+        "filter": Value::Object(filter),
+        "sort": [Value::Object(sort_entry)],
+        "count": page_size,
+        "offset": (page - 1) * page_size,
+    });
+    let data = graphql_request(
+        r#"
+query SearchMods($filter: ModsFilter, $sort: [ModsSort!], $count: Int, $offset: Int) {
+  mods(filter: $filter, sort: $sort, count: $count, offset: $offset) {
+    totalCount
+    nodes {
+      id
+      modId
+      name
+      summary
+      version
+      author
+      category
+      thumbnailUrl
+      endorsements
+      downloads
+      fileSize
+      createdAt
+      updatedAt
+      adultContent
+      supportsVortex
+    }
+  }
+}
+"#,
+        variables,
+        40,
+    )?;
+    let mods_value = data.get("mods").cloned().unwrap_or(Value::Null);
+    let nodes = mods_value
+        .get("nodes")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mods: Vec<NexusModSummary> = nodes.iter().map(graphql_mod_summary).collect();
+    let total = mods_value.get("totalCount").and_then(Value::as_u64);
+    let has_more = total
+        .map(|count| (page as u64) * (page_size as u64) < count)
+        .unwrap_or(mods.len() >= page_size as usize);
+    Ok(NexusSearchResult {
+        mods,
+        total,
+        page,
+        page_size,
+        has_more,
+    })
+}
+
+/// Full Skyrim Special Edition category list, from the GraphQL categoryName
+/// facet (count is the number of mods in that category).
+pub fn list_categories(root: &Path, include_adult: bool) -> AppResult<Vec<NexusCategory>> {
+    let _ = root;
+    let mut filter = serde_json::Map::new();
+    filter.insert(
+        "gameDomainName".into(),
+        json!({ "value": GAME_DOMAIN, "op": "EQUALS" }),
+    );
+    if !include_adult {
+        filter.insert(
+            "adultContent".into(),
+            json!({ "value": false, "op": "EQUALS" }),
+        );
+    }
+    let data = graphql_request(
+        r#"
+query SkyrimCategories($filter: ModsFilter, $facets: ModsFacet) {
+  mods(filter: $filter, facets: $facets, count: 1) {
+    facets { facet value count }
+  }
+}
+"#,
+        json!({
+            "filter": Value::Object(filter),
+            "facets": { "categoryName": [] }
+        }),
+        40,
+    )?;
+    let facets = data
+        .get("mods")
+        .and_then(|mods| mods.get("facets"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut categories: Vec<NexusCategory> = facets
+        .iter()
+        .filter(|facet| text(facet, "facet") == "categoryName")
+        .map(|facet| NexusCategory {
+            name: text(facet, "value"),
+            count: num(facet, "count"),
+        })
+        .filter(|category| !category.name.is_empty())
+        .collect();
+    categories.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
+    Ok(categories)
 }
 
 pub fn get_mod(root: &Path, mod_id: &str) -> AppResult<NexusModDetail> {
@@ -629,6 +836,15 @@ pub fn open_mod_page(root: &Path, mod_id: &str, file_id: Option<&str>) -> AppRes
     http::open_url(&mod_page_url(mod_id, file_id))
 }
 
+fn mod_website_url(mod_id: &str) -> String {
+    format!("{SITE_BASE}/{GAME_DOMAIN}/mods/{mod_id}")
+}
+
+pub fn open_mod_website(root: &Path, mod_id: &str) -> AppResult<()> {
+    let _ = root;
+    http::open_url(&mod_website_url(mod_id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -697,5 +913,42 @@ mod tests {
             mod_page_url("19080", None),
             "https://www.nexusmods.com/skyrimspecialedition/mods/19080?tab=files"
         );
+    }
+
+    #[test]
+    fn builds_mod_website_url() {
+        assert_eq!(
+            mod_website_url("19080"),
+            "https://www.nexusmods.com/skyrimspecialedition/mods/19080"
+        );
+    }
+
+    #[test]
+    fn maps_graphql_mod_summary() {
+        let node = json!({
+            "id": "7318624284988",
+            "modId": 12604,
+            "name": "SkyUI",
+            "summary": "Elegant interface",
+            "version": "6.12",
+            "author": "SkyUI Team",
+            "category": "User Interface",
+            "thumbnailUrl": "https://example.com/a.png",
+            "endorsements": 512764,
+            "downloads": 27128669,
+            "fileSize": 2624,
+            "createdAt": "2017-10-01T11:55:43Z",
+            "updatedAt": "2026-12-06T13:45:35Z",
+            "adultContent": false,
+            "supportsVortex": true
+        });
+        let summary = graphql_mod_summary(&node);
+        assert_eq!(summary.id, "7318624284988");
+        assert_eq!(summary.game_scoped_id, "12604");
+        assert_eq!(summary.name, "SkyUI");
+        assert_eq!(summary.category, "User Interface");
+        assert_eq!(summary.downloads, 27128669);
+        assert_eq!(summary.file_size_kb, 2624);
+        assert!(summary.supports_mod_managers);
     }
 }

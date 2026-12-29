@@ -976,5 +976,19 @@
   "请先在「Mod 浏览 → 设置」中填写 Nexus API Key，才能读取文件列表与前置 Mod。": "Fill in the Nexus API Key in Mod Browser → Settings to read the file list and prerequisite mods.",
   "这个分类下当前页没有 Mod": "No mods in this category on this page",
   "选择实例后会自动检测当前 Mod 与 Nexus 声明的前置是否已导入；不选择实例也可以直接前往下载。": "Select an instance to automatically check whether the current mod and its Nexus-declared prerequisites are imported. You can still go to download without selecting one.",
-  "选择实例后检测": "Select an instance to check"
+  "选择实例后检测": "Select an instance to check",
+  "Mod 面板": "Mod panel",
+  "分类：{0}": "Category: {0}",
+  "打开网址": "Open website",
+  "搜索预设": "Search presets",
+  "搜索预设名称或备注…": "Search preset name or note…",
+  "收起 Mod 面板": "Collapse Mod panel",
+  "文件冲突、插件顺序、排序快照与预设都在这里。": "File conflicts, plugin order, sort snapshots and presets all live here.",
+  "显示或收起右侧的 Mod 面板": "Show or hide the Mod panel on the right",
+  "没有匹配的预设": "No matching presets",
+  "清除 Nexus API Key": "Clear Nexus API Key",
+  "点「切换」即可一键切换预设；切换前会自动存一份排序快照。": "Click “Switch” to apply a preset; a sort snapshot is saved before switching.",
+  "试试其他分类，或换一个名称关键词。": "Try another category, or a different name keyword.",
+  "返回 Mod 面板": "Back to Mod panel",
+  "还没有预设。点击上方「保存当前为预设」，就能把当前的 Mod 启用状态和排序保存下来。": "No presets yet. Click “Save current as preset” above to save the current mod enabled state and ordering."
 }

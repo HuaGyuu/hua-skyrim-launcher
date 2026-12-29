@@ -472,6 +472,11 @@ export type NexusSearchResult = {
   hasMore: boolean;
 };
 
+export type NexusCategory = {
+  name: string;
+  count: number;
+};
+
 export type NexusMainFile = {
   id: string;
   gameScopedId: string;

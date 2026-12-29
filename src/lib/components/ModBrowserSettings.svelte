@@ -4,6 +4,7 @@
   import { i18n, t } from "../i18n.svelte";
   import { toast } from "../toast.svelte";
   import Icon from "./Icon.svelte";
+  import Select from "./Select.svelte";
 
   type Props = {
     settings: ModBrowserSettings;
@@ -94,6 +95,7 @@
     try {
       const updated = await api.clearModBrowserSecret(kind);
       current = updated;
+      if (kind === "nexus") nexusKey = "";
       onSaved(updated);
       toast.success(t("已清除保存的密钥"));
     } catch (error) {
@@ -139,6 +141,13 @@
         bind:value={nexusKey}
       />
     </div>
+    {#if current.hasNexusKey}
+      <div class="row-actions" style="margin-top: 10px;">
+        <button class="btn btn-sm" onclick={() => void clearSecret("nexus")}>
+          {t("清除 Nexus API Key")}
+        </button>
+      </div>
+    {/if}
   </section>
 
   <section class="panel panel-pad">
@@ -157,20 +166,32 @@
     <div class="two-cols">
       <div class="form-row">
         <label class="field-label" for="translate-engine">{t("翻译引擎")}</label>
-        <select id="translate-engine" class="input" bind:value={translationEngine}>
-          <option value="microsoft">{t("Microsoft 翻译（免登录免费，推荐）")}</option>
-          <option value="deepl">{t("DeepL API（Free 50 万字符/月）")}</option>
-        </select>
+        <Select
+          id="translate-engine"
+          variant="input"
+          ariaLabel={t("翻译引擎")}
+          bind:value={translationEngine}
+          options={[
+            { value: "microsoft", label: t("Microsoft 翻译（免登录免费，推荐）") },
+            { value: "deepl", label: t("DeepL API（Free 50 万字符/月）") }
+          ]}
+        />
       </div>
       <div class="form-row">
         <label class="field-label" for="translate-target">{t("目标语言")}</label>
-        <select id="translate-target" class="input" bind:value={translationTarget}>
-          <option value="app">{t("跟随软件语言")}</option>
-          <option value="zh-Hans">{t("简体中文")}</option>
-          <option value="en-US">English</option>
-          <option value="ja">日本語</option>
-          <option value="ko">한국어</option>
-        </select>
+        <Select
+          id="translate-target"
+          variant="input"
+          ariaLabel={t("目标语言")}
+          bind:value={translationTarget}
+          options={[
+            { value: "app", label: t("跟随软件语言") },
+            { value: "zh-Hans", label: t("简体中文") },
+            { value: "en-US", label: "English" },
+            { value: "ja", label: "日本語" },
+            { value: "ko", label: "한국어" }
+          ]}
+        />
       </div>
     </div>
 
@@ -321,10 +342,6 @@
 
   .two-cols .form-row {
     margin-bottom: 10px;
-  }
-
-  select.input {
-    appearance: auto;
   }
 
   .save-bar {

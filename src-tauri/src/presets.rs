@@ -1,11 +1,12 @@
 use std::path::PathBuf;
 
 use crate::error::{AppError, AppResult};
-use crate::model::{InstanceDetail, Preset, PresetList};
+use crate::model::{InstanceDetail, OrderSnapshot, Preset, PresetList};
 use crate::store::Store;
 use crate::util::{new_id, now_ms, read_json, write_json};
 
 const FILE_NAME: &str = "presets.json";
+const ACTIVE_FILE_NAME: &str = "preset-active.json";
 const MAX_PRESETS: usize = 50;
 const MAX_NAME_CHARS: usize = 60;
 const MAX_NOTE_CHARS: usize = 200;
@@ -26,6 +27,39 @@ fn write_list(store: &Store, id: &str, list: &Vec<Preset>) -> AppResult<()> {
     write_json(&presets_path(store, id)?, list)
 }
 
+fn active_path(store: &Store, id: &str) -> AppResult<PathBuf> {
+    Ok(store.instance_dir(id)?.join(ACTIVE_FILE_NAME))
+}
+
+/// The preset the user last applied. Two presets can hold an identical state,
+/// so matching by state alone can never tell them apart.
+fn read_active(store: &Store, id: &str) -> Option<String> {
+    let path = active_path(store, id).ok()?;
+    if !path.is_file() {
+        return None;
+    }
+    read_json::<String>(&path).ok()
+}
+
+fn write_active(store: &Store, id: &str, preset_id: Option<&str>) -> AppResult<()> {
+    let path = active_path(store, id)?;
+    match preset_id {
+        Some(value) => write_json(&path, &value.to_string()),
+        None => {
+            if path.is_file() {
+                std::fs::remove_file(path)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn state_matches(state: &OrderSnapshot, preset: &Preset) -> bool {
+    state.mods == preset.mods
+        && state.plugin_order == preset.plugin_order
+        && state.disabled_plugins == preset.disabled_plugins
+}
+
 fn normalize_kind(kind: &str) -> String {
     match kind.trim().to_ascii_lowercase().as_str() {
         "enb" => "enb".to_string(),
@@ -39,14 +73,20 @@ fn normalize_kind(kind: &str) -> String {
 pub fn report(store: &Store, id: &str) -> AppResult<PresetList> {
     let presets = list(store, id)?;
     let state = crate::snapshots::current_snapshot(store, id)?;
-    let active_id = presets
-        .iter()
-        .find(|preset| {
-            state.mods == preset.mods
-                && state.plugin_order == preset.plugin_order
-                && state.disabled_plugins == preset.disabled_plugins
+    let recorded = read_active(store, id);
+    let active_id = recorded
+        .and_then(|active| {
+            presets
+                .iter()
+                .find(|preset| preset.id == active && state_matches(&state, preset))
+                .map(|preset| preset.id.clone())
         })
-        .map(|preset| preset.id.clone());
+        .or_else(|| {
+            presets
+                .iter()
+                .find(|preset| state_matches(&state, preset))
+                .map(|preset| preset.id.clone())
+        });
     Ok(PresetList { presets, active_id })
 }
 
@@ -69,8 +109,9 @@ pub fn create(store: &Store, id: &str, name: &str, kind: &str, note: &str) -> Ap
     }
     let snapshot = crate::snapshots::current_snapshot(store, id)?;
     let now = now_ms();
+    let preset_id = new_id("p");
     presets.push(Preset {
-        id: new_id("p"),
+        id: preset_id.clone(),
         name,
         kind: normalize_kind(kind),
         note: note.trim().chars().take(MAX_NOTE_CHARS).collect(),
@@ -81,6 +122,7 @@ pub fn create(store: &Store, id: &str, name: &str, kind: &str, note: &str) -> Ap
         disabled_plugins: snapshot.disabled_plugins,
     });
     write_list(store, id, &presets)?;
+    write_active(store, id, Some(&preset_id))?;
     report(store, id)
 }
 
@@ -102,6 +144,7 @@ pub fn apply(store: &Store, id: &str, preset_id: &str) -> AppResult<InstanceDeta
         &preset.disabled_plugins,
     )?;
     let _ = crate::snapshots::record_auto(store, id);
+    write_active(store, id, Some(&preset.id))?;
     Ok(detail)
 }
 
@@ -119,6 +162,7 @@ pub fn overwrite(store: &Store, id: &str, preset_id: &str) -> AppResult<PresetLi
     preset.disabled_plugins = snapshot.disabled_plugins;
     preset.updated_at = now_ms();
     write_list(store, id, &presets)?;
+    write_active(store, id, Some(preset_id))?;
     report(store, id)
 }
 
@@ -165,6 +209,9 @@ pub fn delete(store: &Store, id: &str, preset_id: &str) -> AppResult<PresetList>
     };
     presets.remove(position);
     write_list(store, id, &presets)?;
+    if read_active(store, id).as_deref() == Some(preset_id) {
+        write_active(store, id, None)?;
+    }
     report(store, id)
 }
 
@@ -287,5 +334,28 @@ mod tests {
         assert_eq!(left.presets.len(), 1);
         assert!(delete(&store, &id, &preset_id).is_err());
         assert!(apply(&store, &id, &preset_id).is_err());
+    }
+
+    #[test]
+    fn tracks_identical_presets_by_last_applied() {
+        let (_temp, store, id) = setup();
+        let first = create(&store, &id, "预设一", "enb", "").unwrap();
+        let second = create(&store, &id, "预设二", "enb", "").unwrap();
+        assert_eq!(
+            second.active_id.as_deref(),
+            Some(second.presets[1].id.as_str())
+        );
+
+        // 两个预设的状态完全相同，切换后应按最近应用的预设显示「使用中」。
+        apply(&store, &id, &first.presets[0].id).unwrap();
+        assert_eq!(
+            report(&store, &id).unwrap().active_id.as_deref(),
+            Some(first.presets[0].id.as_str())
+        );
+        apply(&store, &id, &second.presets[1].id).unwrap();
+        assert_eq!(
+            report(&store, &id).unwrap().active_id.as_deref(),
+            Some(second.presets[1].id.as_str())
+        );
     }
 }

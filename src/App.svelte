@@ -21,6 +21,7 @@
   import CreateInstanceModal from "./lib/components/CreateInstanceModal.svelte";
   import ErrorDialog from "./lib/components/ErrorDialog.svelte";
   import PreflightModal from "./lib/components/PreflightModal.svelte";
+  import TooltipLayer from "./lib/components/TooltipLayer.svelte";
 
   type View = "home" | "settings" | "instance" | "stats" | "browse";
 
@@ -51,6 +52,9 @@
   }
 
   onMount(() => {
+    // 禁用 WebView 的默认右键菜单（返回 / 刷新 / 另存为 / 打印…）。
+    const suppressContextMenu = (event: MouseEvent) => event.preventDefault();
+    window.addEventListener("contextmenu", suppressContextMenu);
     // 先把当前语言同步给后端，保证首个后端报错就是当前语言；失败也继续启动。
     void (async () => {
       try {
@@ -81,7 +85,10 @@
       requestAnimationFrame(reveal);
     });
     const revealTimer = setTimeout(reveal, 1200);
-    return () => clearTimeout(revealTimer);
+    return () => {
+      clearTimeout(revealTimer);
+      window.removeEventListener("contextmenu", suppressContextMenu);
+    };
   });
 
   $effect(() => {
@@ -437,6 +444,7 @@
 
 <Toasts />
 <ErrorDialog />
+<TooltipLayer />
 
 <CreateInstanceModal
   open={showCreate}
