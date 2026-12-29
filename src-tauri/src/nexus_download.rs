@@ -558,10 +558,10 @@ fn run_task(app: AppHandle, root: PathBuf, task_id: String, install_only: bool) 
                             if let Some(item) = task.items.iter_mut().find(|item| item.id == item_id) {
                                 item.state = "waiting_auth".to_string();
                                 item.message = if expired {
-                                    crate::tr!("授权已过期，请在浏览器重新点击「Vortex」（Mod manager download）")
+                                    crate::tr!("授权已过期：请重新在网页顶部 Download 区点「Vortex」按钮（不要点 Slow download）")
                                 } else {
                                     crate::tr!(
-                                        "等待浏览器授权（第 {}/{} 个文件）：在网页点击「Vortex」（Mod manager download）",
+                                        "等待浏览器授权（第 {}/{} 个文件）：请到网页顶部 Download 区点「Vortex」按钮（不要点 Slow download）",
                                         position,
                                         total
                                     )
@@ -599,7 +599,7 @@ fn run_task(app: AppHandle, root: PathBuf, task_id: String, install_only: bool) 
                         if !received {
                             update_item(&app, &task_id, &item_id, |item| {
                                 item.state = "failed".to_string();
-                                item.message = crate::tr!("等待浏览器授权超时，请重试");
+                                item.message = crate::tr!("等待浏览器授权超时，请重试（注意：不要点 Slow download）");
                             });
                             break;
                         }

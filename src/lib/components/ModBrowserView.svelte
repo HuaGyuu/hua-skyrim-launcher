@@ -72,6 +72,7 @@
   let detailModId = $state<string | null>(null);
   let detail = $state<NexusModDetail | null>(null);
   let detailSummary = $state("");
+  let detailHistory = $state<{ gameScopedId: string; summary: string; selectedVersionUid: string }[]>([]);
   let detailLoading = $state(false);
   let detailError = $state("");
   let files = $state<NexusFileVersion[]>([]);
@@ -134,6 +135,14 @@
     }
     return list;
   });
+
+  function scrollGallery(event: WheelEvent) {
+    const target = event.currentTarget as HTMLDivElement;
+    if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+      target.scrollLeft += event.deltaY;
+      event.preventDefault();
+    }
+  }
   const instanceMods = $derived(instanceDetail?.mods ?? []);
   const mainMatches = $derived(
     selectedFile ? findMatches(selectedFile, instanceMods) : { exact: [] as ModEntry[], fuzzy: [] as ModEntry[] }
@@ -507,8 +516,32 @@
 
   // ---------- 详情 ----------
   async function openMod(mod: NexusModSummary) {
-    detailModId = mod.gameScopedId;
-    detailSummary = mod.summary ?? "";
+    detailHistory = [];
+    await openModDetail(mod.gameScopedId, mod.summary ?? "");
+  }
+
+  async function openPrereqDetail(candidate: NexusFileVersion) {
+    if (!detailModId || candidate.modId === detailModId) return;
+    detailHistory = [
+      ...detailHistory,
+      { gameScopedId: detailModId, summary: detailSummary, selectedVersionUid }
+    ];
+    await openModDetail(candidate.modId, "");
+  }
+
+  async function backFromDetail() {
+    const previous = detailHistory[detailHistory.length - 1];
+    if (!previous) {
+      backToList();
+      return;
+    }
+    detailHistory = detailHistory.slice(0, -1);
+    await openModDetail(previous.gameScopedId, previous.summary, previous.selectedVersionUid);
+  }
+
+  async function openModDetail(gameScopedId: string, summary: string, preferredVersionUid = "") {
+    detailModId = gameScopedId;
+    detailSummary = summary;
     detail = null;
     detailError = "";
     detailLoading = true;
@@ -527,7 +560,7 @@
     depsVersionUid = "";
     depOverrides = {};
     try {
-      const loaded = await api.nexusGetMod(mod.gameScopedId);
+      const loaded = await api.nexusGetMod(gameScopedId);
       detail = loaded;
       if (settings?.translationEnabled && settings.autoTranslateDetail) {
         void translateDetail(false);
@@ -536,6 +569,9 @@
         filesError = t("请先在「Mod 浏览 → 设置」中填写 Nexus API Key，才能读取文件列表、前置与下载。");
       } else {
         await loadFiles(loaded);
+        if (preferredVersionUid && files.some((item) => item.versionUid === preferredVersionUid)) {
+          selectedVersionUid = preferredVersionUid;
+        }
         if (instanceId && !instanceDetail) await loadInstanceDetail();
         if (includePrereqs) await loadDependencies();
       }
@@ -572,6 +608,7 @@
   }
 
   function backToList() {
+    detailHistory = [];
     detailModId = null;
     detail = null;
     detailError = "";
@@ -889,7 +926,7 @@
     try {
       await api.nexusOpenTaskPage(task.id, itemId);
       toast.info(
-        t("请在浏览器中登录并点击「Vortex」（Mod manager download），启动器会自动继续下载。"),
+        t("请在浏览器中登录并点击页面顶部 Download 区的「Vortex」按钮（不要点 Slow download），启动器会自动继续下载。"),
         t("等待浏览器授权")
       );
     } catch (error) {
@@ -1095,7 +1132,15 @@
           <button class="btn btn-sm" onclick={() => void clearFinishedTasks()}>{t("清理已结束")}</button>
         {/if}
       </div>
-      <p class="hint">{t("等待浏览器授权时已自动打开浏览器；如果页面被关闭，可点「重新打开授权页」。在网页对应文件旁点「Vortex」（Mod manager download）。")}</p>
+      <p class="hint">{t("等待浏览器授权时已自动打开浏览器；请在网页顶部 Download 区点「Vortex」按钮（不要点 Slow download）。页面关闭了可点「重新打开授权页」。")}</p>
+      {#if tasks.some((task) => task.state === "waiting_auth")}
+        <div class="notice-strip warning" style="margin-bottom: 10px;">
+          <Icon name="alert" size={15} />
+          <span>
+            {t("浏览器里若看到 Slow download / Fast download 弹窗，请按 Esc 关掉，再点页面顶部 Download 区的「Vortex」按钮。点 Slow download 只会在浏览器里下载文件，启动器收不到授权，会一直等待。")}
+          </span>
+        </div>
+      {/if}
       {#if authRemaining > 0}
         <div class="notice-strip warning" style="margin-bottom: 10px;">
           <Icon name="alert" size={15} />
@@ -1193,7 +1238,7 @@
         </div>
       {:else if detail}
         <div class="detail-top">
-          <button class="btn btn-sm" onclick={backToList}><Icon name="back" size={14} />{t("返回 Mod 列表")}</button>
+          <button class="btn btn-sm" onclick={() => void backFromDetail()}><Icon name="back" size={14} />{detailHistory.length > 0 ? t("返回上一页") : t("返回 Mod 列表")}</button>
           <button class="btn btn-sm" onclick={() => void api.nexusOpenModPage(detail!.gameScopedId, selectedFile?.versionGameScopedId || detail!.mainFileVersion?.gameScopedId || null).catch((error) => toast.error(errorText(error)))}>
             <Icon name="globe" size={14} />{t("在浏览器打开所选文件")}
           </button>
@@ -1255,7 +1300,7 @@
               <h3>{t("Mod 图片")}</h3>
               <span class="tag">{t("{0} 张", [galleryImages.length])}</span>
             </div>
-            <div class="detail-gallery">
+            <div class="detail-gallery" onwheel={scrollGallery}>
               {#each galleryImages as image (image.id)}
                 <button
                   type="button"
@@ -1312,7 +1357,13 @@
                 <div class="prereq-preview">
                   {#each depRows as row (row.group.id)}
                     <div class="prereq-preview-row">
-                      <span class="prereq-name">{row.candidate.modName}</span>
+                      <button
+                        type="button"
+                        class="prereq-name prereq-name-link"
+                        onclick={() => void openPrereqDetail(row.candidate)}
+                      >
+                        {row.candidate.modName}
+                      </button>
                       <span class="tag" class:success={row.action === "skip"} class:gold={row.action === "download"}>
                         {depStatusLabel(row)}
                       </span>
@@ -1461,7 +1512,13 @@
                     </div>
                     {#each depRows as row (row.group.id)}
                       <div class="prereq-preview-row">
-                        <span class="prereq-name">{row.candidate.modName}</span>
+                        <button
+                          type="button"
+                          class="prereq-name prereq-name-link"
+                          onclick={() => void openPrereqDetail(row.candidate)}
+                        >
+                          {row.candidate.modName}
+                        </button>
                         <span class="tag" class:success={row.action === "skip"} class:gold={row.action === "download"}>
                           {depStatusLabel(row)}
                         </span>
@@ -1500,7 +1557,7 @@
                     ? t("当前设置：新下载并导入的 Mod 会自动启用。")
                     : t("当前设置：新下载并导入的 Mod 会保持停用。")}
                 {/if}
-                {t(" 免费账号在下载每个文件时，需要在浏览器点一次「Vortex」（Mod manager download）。")}
+                {t(" 免费账号在下载每个文件时，需要在浏览器页面顶部 Download 区点一次「Vortex」按钮（不要点 Slow download）。")}
               </p>
             </section>
           </div>
@@ -1846,8 +1903,8 @@
         {/if}
         <p class="preflight-footnote">
           {instanceId
-            ? t("免费账号下载每个文件时，启动器会打开浏览器对应页面；请在网页点击「Vortex」（Mod manager download）完成授权。授权后会自动下载并按顺序导入（前置先装、主 Mod 后装）。")
-            : t("免费账号下载每个文件时，启动器会打开浏览器对应页面；请在网页点击「Vortex」（Mod manager download）完成授权。授权后会自动下载（前置先装、主 Mod 后装）。")}
+            ? t("免费账号下载每个文件时，启动器会打开浏览器对应页面；请在网页顶部 Download 区点「Vortex」按钮（不要点 Slow download）完成授权。授权后会自动下载并按顺序导入（前置先装、主 Mod 后装）。")
+            : t("免费账号下载每个文件时，启动器会打开浏览器对应页面；请在网页顶部 Download 区点「Vortex」按钮（不要点 Slow download）完成授权。授权后会自动下载（前置先装、主 Mod 后装）。")}
         </p>
 
       {#if unsupportedSelected}
@@ -2356,16 +2413,18 @@
   }
 
   .detail-gallery {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    display: flex;
+    flex-wrap: nowrap;
     gap: 8px;
-    max-height: 360px;
-    overflow-y: auto;
-    padding-right: 2px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-bottom: 6px;
+    scroll-behavior: smooth;
   }
 
   .detail-gallery-item {
     display: block;
+    flex: 0 0 240px;
     overflow: hidden;
     padding: 0;
     border: 1px solid var(--border);
@@ -2373,6 +2432,15 @@
     background: var(--surface-soft);
     aspect-ratio: 16 / 9;
     cursor: zoom-in;
+  }
+
+  .detail-gallery::-webkit-scrollbar {
+    height: 10px;
+  }
+
+  .detail-gallery::-webkit-scrollbar-thumb {
+    border-radius: 99px;
+    background: var(--border);
   }
 
   .detail-gallery-item img {
@@ -2568,6 +2636,20 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  .prereq-name-link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent-strong);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .prereq-name-link:hover {
+    text-decoration: underline;
   }
 
   .download-bar {

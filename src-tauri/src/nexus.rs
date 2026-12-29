@@ -13,7 +13,7 @@ pub const GAME_DOMAIN: &str = "skyrimspecialedition";
 const API_BASE: &str = "https://api.nexusmods.com/v3";
 const SITE_BASE: &str = "https://www.nexusmods.com";
 const APP_NAME: &str = "Hua-Skyrim-Launcher";
-const APP_VERSION: &str = "0.2.2";
+const APP_VERSION: &str = "0.2.3";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -114,7 +114,7 @@ pub struct NexusFileVersion {
 impl NexusFileVersion {
     pub fn browser_url(&self) -> String {
         format!(
-            "{SITE_BASE}/{GAME_DOMAIN}/mods/{}?tab=files&file_id={}",
+            "{SITE_BASE}/{GAME_DOMAIN}/mods/{}?tab=files&file_id={}&nmm=1",
             self.mod_id, self.version_game_scoped_id
         )
     }
@@ -764,7 +764,7 @@ pub fn open_mod_page(root: &Path, mod_id: &str, file_id: Option<&str>) -> AppRes
     let _ = root;
     let mut url = format!("{SITE_BASE}/{GAME_DOMAIN}/mods/{mod_id}?tab=files");
     if let Some(file_id) = file_id.filter(|value| !value.is_empty()) {
-        url.push_str(&format!("&file_id={}", encode_query(file_id)));
+        url.push_str(&format!("&file_id={}&nmm=1", encode_query(file_id)));
     }
     http::open_url(&url)
 }
@@ -825,6 +825,7 @@ mod tests {
         assert_eq!(version.size_bytes, 2686976);
         assert!(version.supports_mod_managers);
         assert!(version.browser_url().contains("file_id=851754"));
+        assert!(version.browser_url().contains("nmm=1"));
     }
 
     #[test]

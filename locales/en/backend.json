@@ -368,5 +368,8 @@
   "微软翻译请求过于频繁，请稍后再试": "Too many Microsoft translation requests; try again later",
   "授权已过期，请在浏览器重新点击「Vortex」（Mod manager download）": "Authorization expired; click \"Vortex\" (Mod manager download) in the browser again",
   "等待浏览器授权：在网页点击「Vortex」（Mod manager download）": "Waiting for browser authorization: click \"Vortex\" (Mod manager download) on the web page",
-  "等待浏览器授权（第 {}/{} 个文件）：在网页点击「Vortex」（Mod manager download）": "Waiting for browser authorization (file {0} of {1}): click “Vortex” (Mod manager download) on the page"
+  "等待浏览器授权（第 {}/{} 个文件）：在网页点击「Vortex」（Mod manager download）": "Waiting for browser authorization (file {0} of {1}): click “Vortex” (Mod manager download) on the page",
+  "授权已过期：请重新在网页顶部 Download 区点「Vortex」按钮（不要点 Slow download）": "Authorization expired: click the “Vortex” button in the Download area at the top of the page again (do not click Slow download)",
+  "等待浏览器授权超时，请重试（注意：不要点 Slow download）": "Timed out waiting for browser authorization. Try again (do not click Slow download).",
+  "等待浏览器授权（第 {}/{} 个文件）：请到网页顶部 Download 区点「Vortex」按钮（不要点 Slow download）": "Waiting for browser authorization (file {0} of {1}): click the “Vortex” button in the Download area at the top of the page (do not click Slow download)"
 }

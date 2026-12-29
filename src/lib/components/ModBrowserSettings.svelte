@@ -179,7 +179,7 @@
       </span>
     </div>
     <p class="hint">
-      {t("在 Nexus Mods 的个人设置里生成 Personal API Key，用于搜索之外的文件列表、前置解析和下载授权。免费账号下载文件时还需要在浏览器点一次「Vortex」（Mod manager download）。")}
+      {t("在 Nexus Mods 的个人设置里生成 Personal API Key，用于搜索之外的文件列表、前置解析和下载授权。免费账号下载文件时还需要在浏览器页面顶部 Download 区点一次「Vortex」按钮（不要点 Slow download）。")}
     </p>
     <div class="form-row">
       <label class="field-label" for="nexus-api-key">{t("Nexus API Key")}</label>
@@ -248,7 +248,7 @@
       </span>
     </div>
     <p class="hint">
-      {t("免费账号下载文件时，启动器会打开系统浏览器到对应 Mod 文件页；你在网页点击「Vortex」（Mod manager download），浏览器把 nxm:// 链接交给启动器，启动器再换取下载链接。注册 nxm 协议会接管系统中所有 nxm 链接（如果装过 Vortex / MO2 会改由本启动器处理）。")}
+      {t("免费账号下载文件时，启动器会打开系统浏览器到对应 Mod 文件页；你在网页顶部 Download 区点击「Vortex」按钮（不要点 Slow download），浏览器把 nxm:// 链接交给启动器，启动器再换取下载链接。注册 nxm 协议会接管系统中所有 nxm 链接（如果装过 Vortex / MO2 会改由本启动器处理）。")}
     </p>
     <div class="row-actions">
       <button class="btn btn-sm btn-primary" onclick={() => void registerNxm()} disabled={registeringNxm}>
