@@ -22,11 +22,21 @@
   let saving = $state(false);
   let deleteOpen = $state(false);
   let deleting = $state(false);
+  let cloneOpen = $state(false);
   let cloning = $state(false);
+  let savingSnapshotKeep = $state(false);
   let snapshotKeep = $state("");
+  let lastKeepSyncId = "";
+  let lastKeepSyncValue = "";
 
   $effect(() => {
-    snapshotKeep = detail.autoSnapshotKeep == null ? "" : String(detail.autoSnapshotKeep);
+    const id = detail.summary.id;
+    const persisted = detail.autoSnapshotKeep == null ? "" : String(detail.autoSnapshotKeep);
+    // 只在外观保存等刷新后保留尚未保存的输入；切换实例或已保存值变化时才回填。
+    if (id === lastKeepSyncId && persisted === lastKeepSyncValue) return;
+    lastKeepSyncId = id;
+    lastKeepSyncValue = persisted;
+    snapshotKeep = persisted;
   });
 
   $effect(() => {
@@ -42,6 +52,19 @@
       toast.error(t("实例名称不能为空"));
       return;
     }
+    saving = true;
+    try {
+      const updated = await api.updateInstance(detail.summary.id, name.trim(), accent);
+      onUpdate(updated);
+      toast.success(t("已保存实例外观"));
+    } catch (error) {
+      toast.error(errorText(error), t("保存失败"));
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function saveSnapshotKeep() {
     // type="number" inputs bind a number in Svelte, so coerce before trimming.
     const rawKeep = String(snapshotKeep ?? "").trim();
     let limit: number | null = null;
@@ -53,16 +76,15 @@
       }
       limit = parsed;
     }
-    saving = true;
+    savingSnapshotKeep = true;
     try {
-      const updated = await api.updateInstance(detail.summary.id, name.trim(), accent);
       const withSnapshot = await api.setInstanceAutoSnapshotKeep(detail.summary.id, limit);
       onUpdate(withSnapshot);
-      toast.success(t("实例设置已保存"));
+      toast.success(t("已保存自动快照保留份数"));
     } catch (error) {
       toast.error(errorText(error), t("保存失败"));
     } finally {
-      saving = false;
+      savingSnapshotKeep = false;
     }
   }
 
@@ -101,6 +123,7 @@
     cloning = true;
     try {
       const copy = await api.cloneInstance(detail.summary.id);
+      cloneOpen = false;
       toast.success(t("已复制为「{0}」", [copy.summary.name]));
       onOpenInstance(copy.summary.id);
     } catch (error) {
@@ -190,15 +213,26 @@
   <div class="section-title"><h3>{t("排序快照")}</h3></div>
   <div class="form-row">
     <label class="field-label" for="edit-snapshot-keep">{t("自动快照保留份数")}</label>
-    <input
-      id="edit-snapshot-keep"
-      class="input"
-      type="number"
-      min="1"
-      max="500"
-      placeholder={t("留空 = 跟随全局设置")}
-      bind:value={snapshotKeep}
-    />
+    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+      <input
+        id="edit-snapshot-keep"
+        class="input"
+        type="number"
+        min="1"
+        max="500"
+        style="max-width:180px;"
+        placeholder={t("留空 = 跟随全局设置")}
+        bind:value={snapshotKeep}
+      />
+      <button
+        class="btn"
+        onclick={() => void saveSnapshotKeep()}
+        disabled={savingSnapshotKeep}
+      >
+        {#if savingSnapshotKeep}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
+        {t("保存")}
+      </button>
+    </div>
     <p class="muted" style="font-size:11.5px; margin-top:6px; line-height:1.6;">
       {t("每次 Mod 顺序或启用状态变化后自动留下的排序快照数量，超出后删除最旧的。留空则使用全局设置；这里的值优先于全局设置。")}
     </p>
@@ -210,7 +244,7 @@
   <p class="modal-copy">
     {t("把当前实例的 Mod、存档、配置和排序快照复制成一个新实例，新实例的名称会加上「（复制）」后缀。")}
   </p>
-  <button class="btn" onclick={() => void cloneInstance()} disabled={cloning}>
+  <button class="btn" onclick={() => (cloneOpen = true)} disabled={cloning}>
     {#if cloning}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
     <Icon name="copy" size={14} />{t("复制这个实例")}
   </button>
@@ -246,6 +280,30 @@
     <button class="btn btn-danger" onclick={deleteInstance} disabled={deleting}>
       {#if deleting}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
       {t("确认删除")}
+    </button>
+  </div>
+</Modal>
+
+<Modal
+  open={cloneOpen}
+  title={t("复制实例")}
+  width="470px"
+  onClose={() => {
+    if (!cloning) cloneOpen = false;
+  }}
+>
+  <div class="modal-icon-badge"><Icon name="copy" size={20} /></div>
+  <div class="modal-copy">
+    {t("确定要复制实例「{0}」吗？", [detail.summary.name])}<br />
+    {t("会复制它的 Mod、存档、配置、排序快照、预设与工具，新实例名称带「（复制）」后缀。复制大型实例可能需要一些时间，并占用额外的磁盘空间；共享游戏本体不会被复制。")}
+  </div>
+  <div class="form-actions" style="margin-top:20px;">
+    <button class="btn" onclick={() => (cloneOpen = false)} disabled={cloning}>
+      {t("取消")}
+    </button>
+    <button class="btn btn-primary" onclick={cloneInstance} disabled={cloning}>
+      {#if cloning}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
+      {t("确认复制")}
     </button>
   </div>
 </Modal>

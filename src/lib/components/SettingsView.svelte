@@ -453,7 +453,7 @@
           <button class="btn" onclick={openBase}><Icon name="folder" size={15} />{t("打开本体目录")}</button>
           <BaseScanButton
             label={t("自动扫描")}
-            size="sm"
+            size="md"
             variant="soft"
             onregistered={onBaseRegistered}
           />
@@ -469,7 +469,7 @@
         <div class="form-actions">
           <BaseScanButton
             label={t("自动扫描游戏本体")}
-            size="sm"
+            size="md"
             variant="primary"
             onregistered={onBaseRegistered}
           />
@@ -480,7 +480,6 @@
       {/if}
     </section>
 
-    <div style="display:flex; flex-direction:column; gap:16px;">
       <section class="panel panel-pad">
         <div class="section-title">
           <h3>{t("数据目录")}</h3>
@@ -660,7 +659,7 @@
         <p class="update-repo">GitHub：github.com/HuaGyuu/hua-skyrim-launcher</p>
       </section>
 
-      <section class="panel panel-pad">
+      <section class="panel panel-pad settings-about">
         <div class="section-title"><h3>{t("关于")}</h3><span class="tag">v{dashboard.version}</span></div>
         <div class="about-box">
           <p>
@@ -678,7 +677,6 @@
           </p>
         </div>
       </section>
-    </div>
   </div>
 </div>
 
@@ -723,6 +721,18 @@
 </Modal>
 
 <style>
+  .settings-grid {
+    align-items: stretch;
+  }
+
+  .settings-about {
+    grid-column: 1 / -1;
+  }
+
+  .about-box {
+    max-width: 820px;
+  }
+
   .appearance-panel {
     margin-bottom: 16px;
   }

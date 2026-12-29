@@ -84,6 +84,8 @@
   let conflictError = $state("");
   let conflictQuery = $state("");
   let modSearchQuery = $state("");
+  let selectedModId = $state<string | null>(null);
+  let lastDragEndAt = 0;
   let conflictScope = $state<string | null>(null);
   let conflictLimit = $state(80);
   let pluginReport = $state<PluginOrderReport | null>(null);
@@ -145,6 +147,44 @@
     const rows = detail.mods.map((mod, index) => ({ mod, index }));
     if (!query) return rows;
     return rows.filter(({ mod }) => mod.name.toLowerCase().includes(query));
+  });
+  const selectedMod = $derived(detail.mods.find((mod) => mod.id === selectedModId) ?? null);
+  const selectedModIndex = $derived(
+    selectedMod ? detail.mods.findIndex((mod) => mod.id === selectedMod.id) : -1
+  );
+  const selectedModConflict = $derived(
+    selectedMod ? (conflictStats.get(selectedMod.id) ?? null) : null
+  );
+  const selectedModPlugins = $derived.by(() => {
+    const mod = selectedMod;
+    if (!mod) return [];
+    const entries = new Map(
+      (pluginReport?.entries ?? []).map((entry) => [entry.name.toLowerCase(), entry] as const)
+    );
+    const disabled = new Set(
+      (pluginReport?.disabled ?? []).map((entry) => entry.name.toLowerCase())
+    );
+    return mod.plugins.map((name) => {
+      const key = name.toLowerCase();
+      const entry = entries.get(key);
+      return {
+        name,
+        kind:
+          entry?.isLight || key.endsWith(".esl")
+            ? "ESL"
+            : key.endsWith(".esm")
+              ? "ESM"
+              : "ESP",
+        order: entry ? entry.index : null,
+        status: entry
+          ? "active"
+          : disabled.has(key)
+            ? "disabled"
+            : pluginReport === null
+              ? "unknown"
+              : "inactive"
+      };
+    });
   });
   const conflictFiltered = $derived.by(() => {
     const all = conflictReport?.conflicts ?? [];
@@ -306,6 +346,36 @@
 
   function focusConflictMod(modId: string) {
     conflictScope = conflictScope === modId ? null : modId;
+    conflictTab = "files";
+    conflictPanelOpen = true;
+    conflictLimit = 80;
+  }
+
+  function selectMod(mod: ModEntry, event: MouseEvent | KeyboardEvent) {
+    if (event.type === "keydown" && event.target !== event.currentTarget) return;
+    const target = event.target as Element | null;
+    if (
+      event.type === "click" &&
+      target?.closest("button, input, label, a, select, textarea, .mod-grip")
+    ) {
+      return;
+    }
+    if (Date.now() - lastDragEndAt < 250) return;
+    selectedModId = selectedModId === mod.id ? null : mod.id;
+    if (selectedModId) conflictPanelOpen = true;
+  }
+
+  function selectModKeydown(mod: ModEntry, event: KeyboardEvent) {
+    if (event.target !== event.currentTarget) return;
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      selectMod(mod, event);
+    }
+  }
+
+  function showModConflicts(mod: ModEntry) {
+    selectedModId = null;
+    conflictScope = mod.id;
     conflictTab = "files";
     conflictPanelOpen = true;
     conflictLimit = 80;
@@ -729,6 +799,7 @@
   function endDrag() {
     dragIndex = null;
     dropIndex = null;
+    lastDragEndAt = Date.now();
   }
 
   function dropOn(event: DragEvent, index: number) {
@@ -744,6 +815,7 @@
     try {
       const updated = await api.removeMod(detail.summary.id, removeTarget.id);
       onUpdate(updated);
+      if (selectedModId === removeTarget.id) selectedModId = null;
       toast.success(t("已移除 {0}", [removeTarget.name]));
       removeTarget = null;
     } catch (error) {
@@ -916,9 +988,14 @@
       <div
         class="mod-row"
         class:disabled={!mod.enabled}
+        class:selected={selectedModId === mod.id}
         class:dragging={dragIndex === index}
         class:drop-target={dropIndex === index && dragIndex !== null && dragIndex !== index}
+        role="button"
+        tabindex="0"
         draggable={!isBusy && !reordering && !modSearchActive}
+        onclick={(event) => selectMod(mod, event)}
+        onkeydown={(event) => selectModKeydown(mod, event)}
         ondragstart={(event) => beginDrag(event, index)}
         ondragover={(event) => dragOver(event, index)}
         ondrop={(event) => dropOn(event, index)}
@@ -991,7 +1068,98 @@
 {/if}
   </div>
 
-  {#if conflictPanelOpen}
+  {#if conflictPanelOpen && selectedMod}
+    <aside class="conflict-panel mod-detail-panel" aria-label={t("Mod 详情")}>
+      <div class="conflict-panel-head">
+        <div class="conflict-panel-title">
+          <strong>{t("Mod 详情")}</strong>
+          <p>
+            {t("第 {0} 位 · 列表越靠上优先级越高", [
+              String(selectedModIndex + 1).padStart(2, "0")
+            ])}
+          </p>
+        </div>
+        <button
+          class="btn-icon"
+          onclick={() => (selectedModId = null)}
+          title={t("返回冲突检查")}
+          aria-label={t("返回冲突检查")}
+        >
+          <Icon name="x" size={15} />
+        </button>
+      </div>
+
+      <div class="mod-detail-name">{selectedMod.name}</div>
+      <div class="mod-detail-tags">
+        <span class={`tag ${selectedMod.enabled ? "success" : ""}`}>
+          {selectedMod.enabled ? t("已启用") : t("已停用")}
+        </span>
+        <span class="tag">{t("{0} 插件", [selectedMod.plugins.length])}</span>
+        <span class="tag">{t("{0} 文件", [selectedMod.fileCount])}</span>
+        <span class="tag">{formatBytes(selectedMod.sizeBytes)}</span>
+        {#if selectedMod.rootFileCount > 0}
+          <span class="tag">{t("根目录 {0}", [selectedMod.rootFileCount])}</span>
+        {/if}
+      </div>
+
+      <div class="mod-detail-meta">
+        <div class="mod-detail-meta-row">
+          <span>{t("来源压缩包")}</span>
+          <strong title={selectedMod.sourceArchive}>{selectedMod.sourceArchive || "—"}</strong>
+        </div>
+        <div class="mod-detail-meta-row">
+          <span>{t("安装时间")}</span>
+          <strong>{formatDateTime(selectedMod.installedAt)}</strong>
+        </div>
+        {#if selectedModConflict}
+          <div class="mod-detail-meta-row">
+            <span>{t("冲突情况")}</span>
+            <strong>
+              {t("参与 {0} 个冲突，其中 {1} 个生效", [
+                selectedModConflict.conflictCount,
+                selectedModConflict.wonCount
+              ])}
+            </strong>
+          </div>
+        {/if}
+      </div>
+
+      {#if selectedModConflict && selectedModConflict.conflictCount > 0}
+        <div class="mod-detail-actions">
+          <button class="btn btn-sm" onclick={() => showModConflicts(selectedMod)}>
+            <Icon name="alert" size={13} />{t("查看它的冲突")}
+          </button>
+        </div>
+      {/if}
+
+      <div class="mod-detail-section">
+        <strong>{t("插件列表")}</strong>
+        <span class="muted">{selectedMod.plugins.length}</span>
+      </div>
+
+      {#if selectedMod.plugins.length === 0}
+        <p class="conflict-empty">{t("这个 Mod 没有包含插件")}</p>
+      {:else}
+        <div class="mod-plugin-list">
+          {#each selectedModPlugins as plugin (plugin.name)}
+            <div class="mod-plugin-row">
+              <div class="mod-plugin-main">
+                <span class="mod-plugin-name" title={plugin.name}>{plugin.name}</span>
+                {#if plugin.order !== null}
+                  <div class="mod-plugin-meta">{t("加载顺序 #{0}", [plugin.order])}</div>
+                {:else if plugin.status === "disabled"}
+                  <div class="mod-plugin-meta">{t("已禁用")}</div>
+                {:else if plugin.status === "inactive"}
+                  <div class="mod-plugin-meta">{t("未激活")}</div>
+                {/if}
+              </div>
+              <span class="tag">{plugin.kind}</span>
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </aside>
+  {:else if conflictPanelOpen}
     <aside class="conflict-panel" aria-label={t("Mod 冲突面板")}>
       <div class="conflict-panel-head">
         <div class="conflict-panel-title">
@@ -2447,5 +2615,149 @@
 
   .conflict-refresh {
     margin-left: auto;
+  }
+
+  .mod-row {
+    cursor: pointer;
+  }
+
+  .mod-row .mod-grip {
+    cursor: grab;
+  }
+
+  .mod-row.dragging {
+    cursor: grabbing;
+  }
+
+  .mod-row.selected {
+    border-color: rgba(var(--accent-rgb), 0.5);
+    background: rgba(var(--accent-rgb), 0.08);
+  }
+
+  .mod-row:focus-visible {
+    outline: 2px solid var(--gold);
+    outline-offset: 2px;
+  }
+
+  .mod-detail-panel {
+    gap: 11px;
+  }
+
+  .mod-detail-panel > * {
+    flex-shrink: 0;
+  }
+
+  .mod-detail-name {
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+  }
+
+  .mod-detail-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .mod-detail-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 9px 10px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.022);
+  }
+
+  .mod-detail-meta-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 10.5px;
+    line-height: 1.5;
+  }
+
+  .mod-detail-meta-row span {
+    width: 62px;
+    flex: 0 0 auto;
+    color: var(--muted-2);
+  }
+
+  .mod-detail-meta-row strong {
+    flex: 1;
+    min-width: 0;
+    color: var(--muted);
+    font-weight: 500;
+    overflow-wrap: anywhere;
+  }
+
+  .mod-detail-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .mod-detail-section {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .mod-detail-section strong {
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .mod-detail-section .muted {
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .mod-plugin-list {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 5px;
+    min-height: 0;
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+
+  .mod-plugin-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 8px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.022);
+  }
+
+  .mod-plugin-main {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .mod-plugin-name {
+    display: block;
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 550;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+
+  .mod-plugin-meta {
+    margin-top: 2px;
+    color: var(--muted-2);
+    font-size: 10px;
+  }
+
+  .mod-plugin-row .tag {
+    flex: 0 0 auto;
   }
 </style>

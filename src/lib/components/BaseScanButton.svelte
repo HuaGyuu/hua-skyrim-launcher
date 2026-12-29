@@ -9,7 +9,7 @@
   type Props = {
     onregistered: (info: BaseInfo) => void;
     label?: string;
-    size?: "lg" | "sm";
+    size?: "lg" | "md" | "sm";
     variant?: "primary" | "soft";
   };
   let {
@@ -72,7 +72,7 @@
 <div class={`scan-wrap${size === "sm" ? " align-end" : ""}`}>
   <button
     type="button"
-    class={`btn ${variant === "primary" ? "btn-primary" : ""} ${size === "lg" ? "btn-lg" : "btn-sm"}`}
+    class={`btn ${variant === "primary" ? "btn-primary" : ""} ${size === "lg" ? "btn-lg" : size === "sm" ? "btn-sm" : ""}`}
     onclick={scan}
     disabled={scanning}
   >
@@ -80,7 +80,7 @@
       <span class="spinner" style="width:14px;height:14px;"></span>
       {t("正在扫描…")}
     {:else}
-      <Icon name="search" size={size === "lg" ? 17 : 14} />
+      <Icon name="search" size={size === "lg" ? 17 : size === "md" ? 15 : 14} />
       {buttonLabel}
     {/if}
   </button>
