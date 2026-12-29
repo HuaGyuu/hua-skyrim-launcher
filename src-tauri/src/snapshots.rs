@@ -188,6 +188,11 @@ mod tests {
             source_archive: String::new(),
             installed_at: 0,
             plugin_headers: vec![],
+            nexus_mod_id: None,
+            nexus_mod_name: None,
+            nexus_file_version_id: None,
+            nexus_version: None,
+            nexus_url: None,
         }
     }
 

@@ -707,3 +707,304 @@ pub fn pick_program() -> Option<String> {
         .pick_file()
         .map(|path| path.to_string_lossy().to_string())
 }
+
+// ---------- Mod 浏览（Nexus 搜索、下载、翻译） ----------
+
+fn default_download_dir() -> String {
+    dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
+        .map(|path| path.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+fn mod_browser_settings_view(root: &Path) -> crate::error::AppResult<crate::nexus::ModBrowserSettingsView> {
+    let store = Store::new(root.to_path_buf());
+    let config = store.mod_browser_config()?;
+    Ok(crate::nexus::ModBrowserSettingsView {
+        config,
+        has_nexus_key: crate::secrets::has_secret(root, crate::secrets::NEXUS_API_KEY),
+        nexus_key_hint: crate::secrets::mask_secret(root, crate::secrets::NEXUS_API_KEY),
+        has_microsoft_key: crate::secrets::has_secret(root, crate::secrets::MICROSOFT_API_KEY),
+        microsoft_key_hint: crate::secrets::mask_secret(root, crate::secrets::MICROSOFT_API_KEY),
+        microsoft_region: crate::secrets::get_secret(root, crate::secrets::MICROSOFT_REGION)
+            .unwrap_or_default(),
+        has_deepl_key: crate::secrets::has_secret(root, crate::secrets::DEEPL_API_KEY),
+        deepl_key_hint: crate::secrets::mask_secret(root, crate::secrets::DEEPL_API_KEY),
+        nxm_registered: crate::nexus_download::nxm_registered(),
+        default_download_dir: default_download_dir(),
+        translation_usage: crate::translate::usage(root),
+    })
+}
+
+#[tauri::command(async)]
+pub fn get_mod_browser_settings(
+    state: State<'_, AppState>,
+) -> Result<crate::nexus::ModBrowserSettingsView, String> {
+    cmd(mod_browser_settings_view(&state.root()))
+}
+
+#[tauri::command(async)]
+pub fn save_mod_browser_settings(
+    state: State<'_, AppState>,
+    input: crate::nexus::ModBrowserSettingsInput,
+) -> Result<crate::nexus::ModBrowserSettingsView, String> {
+    let root = state.root();
+    let engine = match input.translation_engine.trim() {
+        "microsoft" => "microsoft".to_string(),
+        "deepl" => "deepl".to_string(),
+        other => return Err(crate::tr!("不支持的翻译引擎：{}", other)),
+    };
+    let target = match input.translation_target.trim() {
+        "app" => "app".to_string(),
+        "zh-Hans" => "zh-Hans".to_string(),
+        "en-US" => "en-US".to_string(),
+        "ja" => "ja".to_string(),
+        "ko" => "ko".to_string(),
+        other => return Err(crate::tr!("不支持的翻译目标语言：{}", other)),
+    };
+    let download_dir = match input.download_dir.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(dir) => {
+            let path = PathBuf::from(dir);
+            if !path.is_absolute() {
+                return Err(crate::tr!("下载位置必须是完整路径"));
+            }
+            std::fs::create_dir_all(&path)
+                .map_err(|error| crate::tr!("无法创建下载目录：{}", error))?;
+            Some(path.to_string_lossy().to_string())
+        }
+    };
+    let config = crate::model::ModBrowserConfig {
+        download_dir,
+        auto_enable: input.auto_enable,
+        translation_enabled: input.translation_enabled,
+        translation_engine: engine,
+        translation_target: target,
+        auto_translate_list: input.auto_translate_list,
+        auto_translate_detail: input.auto_translate_detail,
+    };
+    Store::new(root.clone())
+        .save_mod_browser_config(config)
+        .map_err(|error| error.to_string())?;
+    if let Some(value) = input.nexus_api_key.as_deref() {
+        crate::secrets::set_secret(&root, crate::secrets::NEXUS_API_KEY, Some(value))
+            .map_err(|error| error.to_string())?;
+    }
+    if let Some(value) = input.microsoft_api_key.as_deref() {
+        crate::secrets::set_secret(&root, crate::secrets::MICROSOFT_API_KEY, Some(value))
+            .map_err(|error| error.to_string())?;
+    }
+    if let Some(value) = input.microsoft_region.as_deref() {
+        crate::secrets::set_secret(&root, crate::secrets::MICROSOFT_REGION, Some(value))
+            .map_err(|error| error.to_string())?;
+    }
+    if let Some(value) = input.deepl_api_key.as_deref() {
+        crate::secrets::set_secret(&root, crate::secrets::DEEPL_API_KEY, Some(value))
+            .map_err(|error| error.to_string())?;
+    }
+    cmd(mod_browser_settings_view(&root))
+}
+
+#[tauri::command(async)]
+pub fn clear_mod_browser_secret(
+    state: State<'_, AppState>,
+    kind: String,
+) -> Result<crate::nexus::ModBrowserSettingsView, String> {
+    let root = state.root();
+    let name = match kind.as_str() {
+        "nexus" => crate::secrets::NEXUS_API_KEY,
+        "microsoft" => crate::secrets::MICROSOFT_API_KEY,
+        "microsoft_region" => crate::secrets::MICROSOFT_REGION,
+        "deepl" => crate::secrets::DEEPL_API_KEY,
+        _ => return Err(crate::tr!("未知的密钥类型")),
+    };
+    crate::secrets::set_secret(&root, name, None).map_err(|error| error.to_string())?;
+    cmd(mod_browser_settings_view(&root))
+}
+
+#[tauri::command]
+pub fn nexus_pick_download_dir() -> Option<String> {
+    rfd::FileDialog::new()
+        .set_title(crate::tr!("选择 Mod 下载位置"))
+        .pick_folder()
+        .map(|path| path.to_string_lossy().to_string())
+}
+
+#[tauri::command(async)]
+pub fn nexus_search_mods(
+    state: State<'_, AppState>,
+    query: String,
+    sort: Option<String>,
+    page: Option<u32>,
+    page_size: Option<u32>,
+    include_adult: Option<bool>,
+    only_mod_managers: Option<bool>,
+) -> Result<crate::nexus::NexusSearchResult, String> {
+    cmd(crate::nexus::search_mods(
+        &state.root(),
+        &query,
+        sort.as_deref().unwrap_or("endorsements"),
+        page.unwrap_or(1),
+        page_size.unwrap_or(12),
+        include_adult.unwrap_or(false),
+        only_mod_managers.unwrap_or(false),
+    ))
+}
+
+#[tauri::command(async)]
+pub fn nexus_get_mod(
+    state: State<'_, AppState>,
+    mod_id: String,
+) -> Result<crate::nexus::NexusModDetail, String> {
+    cmd(crate::nexus::get_mod(&state.root(), &mod_id))
+}
+
+#[tauri::command(async)]
+pub fn nexus_list_mod_files(
+    state: State<'_, AppState>,
+    mod_uid: String,
+    mod_id: String,
+    mod_name: String,
+    mod_author: String,
+    mod_version: String,
+    primary_version_uid: String,
+) -> Result<Vec<crate::nexus::NexusFileVersion>, String> {
+    cmd(crate::nexus::list_file_versions(
+        &state.root(),
+        &mod_uid,
+        &mod_id,
+        &mod_name,
+        &mod_author,
+        &mod_version,
+        &primary_version_uid,
+    ))
+}
+
+#[tauri::command(async)]
+pub fn nexus_get_dependencies(
+    state: State<'_, AppState>,
+    version_uid: String,
+) -> Result<Vec<crate::nexus::NexusDependencyGroup>, String> {
+    cmd(crate::nexus::get_dependencies(&state.root(), &version_uid))
+}
+
+#[tauri::command(async)]
+pub fn nexus_test_key(state: State<'_, AppState>) -> Result<String, String> {
+    cmd(crate::nexus::test_key(&state.root()))
+}
+
+#[tauri::command(async)]
+pub fn nexus_register_nxm() -> Result<bool, String> {
+    cmd(crate::nexus_download::register_nxm())?;
+    Ok(crate::nexus_download::nxm_registered())
+}
+
+#[tauri::command]
+pub fn nexus_nxm_status() -> bool {
+    crate::nexus_download::nxm_registered()
+}
+
+#[tauri::command(async)]
+pub fn nexus_open_mod_page(
+    state: State<'_, AppState>,
+    mod_id: String,
+    file_id: Option<String>,
+) -> Result<(), String> {
+    cmd(crate::nexus::open_mod_page(
+        &state.root(),
+        &mod_id,
+        file_id.as_deref(),
+    ))
+}
+
+#[tauri::command(async)]
+pub fn nexus_open_url(url: String) -> Result<(), String> {
+    cmd(crate::nexus::open_url(&url))
+}
+
+#[tauri::command(async)]
+pub fn nexus_start_download(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    request: crate::nexus_download::NexusTaskRequest,
+) -> Result<crate::nexus_download::NexusDownloadTask, String> {
+    cmd(crate::nexus_download::start_download(
+        app,
+        state.root(),
+        request,
+    ))
+}
+
+#[tauri::command(async)]
+pub fn nexus_list_tasks() -> Vec<crate::nexus_download::NexusDownloadTask> {
+    crate::nexus_download::list_tasks()
+}
+
+#[tauri::command(async)]
+pub fn nexus_cancel_task(
+    app: tauri::AppHandle,
+    task_id: String,
+) -> Result<(), String> {
+    cmd(crate::nexus_download::cancel_task(&app, &task_id))
+}
+
+#[tauri::command(async)]
+pub fn nexus_install_fomod_item(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    task_id: String,
+    item_id: String,
+    selected: Vec<String>,
+) -> Result<crate::nexus_download::NexusDownloadTask, String> {
+    cmd(crate::nexus_download::install_fomod_item(
+        app,
+        state.root(),
+        &task_id,
+        &item_id,
+        selected,
+    ))
+}
+
+#[tauri::command(async)]
+pub fn nexus_open_task_page(
+    app: tauri::AppHandle,
+    task_id: String,
+    item_id: String,
+) -> Result<(), String> {
+    cmd(crate::nexus_download::open_task_page(
+        &app, &task_id, &item_id,
+    ))
+}
+
+#[tauri::command(async)]
+pub fn translate_texts(
+    state: State<'_, AppState>,
+    engine: String,
+    target: String,
+    texts: Vec<String>,
+) -> Result<crate::translate::TranslateResult, String> {
+    cmd(crate::translate::translate_texts(
+        &state.root(),
+        &engine,
+        &target,
+        &texts,
+    ))
+}
+
+#[tauri::command(async)]
+pub fn translate_test(
+    state: State<'_, AppState>,
+    engine: String,
+    target: String,
+) -> Result<String, String> {
+    cmd(crate::translate::test_engine(
+        &state.root(),
+        &engine,
+        &target,
+    ))
+}
+
+#[tauri::command(async)]
+pub fn clear_translation_cache(state: State<'_, AppState>) -> Result<(), String> {
+    cmd(crate::translate::clear_cache(&state.root()))
+}

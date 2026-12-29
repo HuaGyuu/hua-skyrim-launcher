@@ -21,6 +21,10 @@ pub struct Config {
     /// override of its own. None means the default (30).
     #[serde(default)]
     pub auto_snapshot_keep: Option<u32>,
+    /// Settings of the built-in Mod browser (Nexus search, downloads,
+    /// translation). Secrets are stored separately via Windows DPAPI.
+    #[serde(default)]
+    pub mod_browser: ModBrowserConfig,
 }
 
 impl Default for Config {
@@ -29,8 +33,67 @@ impl Default for Config {
             base_path: None,
             schema_version: 1,
             auto_snapshot_keep: None,
+            mod_browser: ModBrowserConfig::default(),
         }
     }
+}
+
+fn default_translation_engine() -> String {
+    "microsoft".to_string()
+}
+
+fn default_translation_target() -> String {
+    "app".to_string()
+}
+
+/// Non-secret settings of the built-in Mod browser page.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModBrowserConfig {
+    /// Folder used when no instance is selected.
+    #[serde(default)]
+    pub download_dir: Option<String>,
+    /// Whether freshly downloaded mods are enabled after import.
+    #[serde(default = "default_true")]
+    pub auto_enable: bool,
+    #[serde(default = "default_true")]
+    pub translation_enabled: bool,
+    /// `microsoft` or `deepl`.
+    #[serde(default = "default_translation_engine")]
+    pub translation_engine: String,
+    /// `app` (follow the launcher language), `zh-Hans`, `en-US`, `ja`, `ko`.
+    #[serde(default = "default_translation_target")]
+    pub translation_target: String,
+    #[serde(default)]
+    pub auto_translate_list: bool,
+    #[serde(default)]
+    pub auto_translate_detail: bool,
+}
+
+impl Default for ModBrowserConfig {
+    fn default() -> Self {
+        Self {
+            download_dir: None,
+            auto_enable: true,
+            translation_enabled: true,
+            translation_engine: default_translation_engine(),
+            translation_target: default_translation_target(),
+            auto_translate_list: false,
+            auto_translate_detail: false,
+        }
+    }
+}
+
+/// Extra options used when a downloaded archive is imported into an instance.
+#[derive(Debug, Clone, Default)]
+pub struct InstallModMeta {
+    pub name: Option<String>,
+    pub enabled: bool,
+    pub nexus_mod_id: Option<String>,
+    pub nexus_mod_name: Option<String>,
+    pub nexus_file_version_id: Option<String>,
+    pub nexus_version: Option<String>,
+    pub nexus_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,6 +118,18 @@ pub struct ModEntry {
     /// Not part of the UI contract; the frontend simply ignores this field.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plugin_headers: Vec<PluginRef>,
+    /// Nexus Mods provenance, filled for Mods installed from the built-in
+    /// browser. Older Mods and locally imported archives leave these empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nexus_mod_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nexus_mod_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nexus_file_version_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nexus_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nexus_url: Option<String>,
 }
 
 impl ModEntry {

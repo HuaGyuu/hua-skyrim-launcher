@@ -6,18 +6,23 @@ mod datadir;
 mod diagnostics;
 mod error;
 mod fomod;
+mod http;
 mod i18n;
 mod inifile;
 mod launch;
 mod model;
+mod nexus;
+mod nexus_download;
 mod plugins;
 mod presets;
 mod report;
 mod runtime;
 mod saves;
+mod secrets;
 mod snapshots;
 mod store;
 mod tools;
+mod translate;
 mod update;
 mod util;
 
@@ -27,6 +32,16 @@ use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // A second launch caused by an nxm:// link is forwarded to the running
+    // launcher and exits immediately.
+    for arg in std::env::args().skip(1) {
+        if arg.starts_with("nxm://") {
+            if crate::nexus_download::forward_nxm(&arg) {
+                std::process::exit(0);
+            }
+            crate::nexus_download::push_initial_nxm(&arg);
+        }
+    }
     let root = Store::default_root();
     if let Err(error) = Store::new(root.clone()).ensure_root() {
         eprintln!(
@@ -40,6 +55,10 @@ pub fn run() {
         .setup(|app| {
             let state = app.state::<AppState>();
             crate::runtime::recover_sessions(&state.root());
+            crate::nexus_download::start_nxm_listener(app.handle().clone());
+            for url in crate::nexus_download::take_initial_nxm() {
+                let _ = crate::nexus_download::handle_nxm(app.handle(), &url);
+            }
             // Fallback: if the frontend never signals readiness, still show the
             // main window after a short delay instead of leaving it hidden.
             let handle = app.handle().clone();
@@ -128,6 +147,27 @@ pub fn run() {
             commands::get_error_center,
             commands::set_papyrus_logging,
             commands::set_language,
+            commands::get_mod_browser_settings,
+            commands::save_mod_browser_settings,
+            commands::clear_mod_browser_secret,
+            commands::nexus_pick_download_dir,
+            commands::nexus_search_mods,
+            commands::nexus_get_mod,
+            commands::nexus_list_mod_files,
+            commands::nexus_get_dependencies,
+            commands::nexus_test_key,
+            commands::nexus_register_nxm,
+            commands::nexus_nxm_status,
+            commands::nexus_open_mod_page,
+            commands::nexus_open_url,
+            commands::nexus_start_download,
+            commands::nexus_list_tasks,
+            commands::nexus_cancel_task,
+            commands::nexus_install_fomod_item,
+            commands::nexus_open_task_page,
+            commands::translate_texts,
+            commands::translate_test,
+            commands::clear_translation_cache,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

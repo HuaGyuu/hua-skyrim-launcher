@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { getCurrentWindow } from "@tauri-apps/api/window";
+  import { listen } from "@tauri-apps/api/event";
   import type { BaseInfo, Dashboard, InstanceDetail, PreflightReport } from "./lib/types";
   import { api, errorText } from "./lib/api";
   import { syncLocaleToBackend, t } from "./lib/i18n.svelte";
@@ -16,11 +17,12 @@
   import SettingsView from "./lib/components/SettingsView.svelte";
   import InstanceView from "./lib/components/InstanceView.svelte";
   import StatsView from "./lib/components/StatsView.svelte";
+  import ModBrowserView from "./lib/components/ModBrowserView.svelte";
   import CreateInstanceModal from "./lib/components/CreateInstanceModal.svelte";
   import ErrorDialog from "./lib/components/ErrorDialog.svelte";
   import PreflightModal from "./lib/components/PreflightModal.svelte";
 
-  type View = "home" | "settings" | "instance" | "stats";
+  type View = "home" | "settings" | "instance" | "stats" | "browse";
 
   let dashboard = $state<Dashboard | null>(null);
   let view = $state<View>("home");
@@ -59,6 +61,24 @@
       await loadDashboard();
     })();
     startRuntimePolling();
+    void listen<string>("nexus-instance-updated", (event) => {
+      void loadDashboard();
+      const id = event.payload;
+      if (view === "instance" && detail?.summary.id === id) {
+        api
+          .getInstance(id)
+          .then((fresh) => {
+            if (view === "instance" && detail?.summary.id === id) detail = fresh;
+          })
+          .catch(() => {});
+      }
+    }).catch(() => {});
+    void listen<{ modId: string; fileId: string }>("nexus-nxm-unmatched", () => {
+      toast.info(
+        t("收到浏览器授权，但当前没有等待它的下载任务"),
+        t("nxm 授权")
+      );
+    }).catch(() => {});
 
     // 等首帧（两次 requestAnimationFrame）绘制完成后再显示窗口，避免 WebView
     // 首帧尚未绘制时先露出深色底造成“启动黑屏一下”；不等待 dashboard 加载完成。
@@ -152,6 +172,12 @@
     detail = null;
     detailError = "";
     void loadDashboard();
+  }
+
+  function openBrowse() {
+    view = "browse";
+    detail = null;
+    detailError = "";
   }
 
   async function pickBase() {
@@ -329,6 +355,7 @@
     onNavigate={(target) => {
       if (target === "home") backHome();
       else if (target === "stats") openStats();
+      else if (target === "browse") openBrowse();
       else openSettings();
     }}
   />
@@ -385,6 +412,11 @@
         onBaseChanged={() => void loadDashboard()}
         onBaseRegistered={handleBaseRegistered}
         onDataDirChanged={handleDataDirChanged}
+      />
+    {:else if view === "browse" && dashboard}
+      <ModBrowserView
+        {dashboard}
+        onInstancesChanged={() => void loadDashboard()}
       />
     {:else if view === "stats" && dashboard}
       <StatsView

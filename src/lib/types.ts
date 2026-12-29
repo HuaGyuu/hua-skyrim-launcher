@@ -46,6 +46,11 @@ export type ModEntry = {
   rootFileCount: number;
   sourceArchive: string;
   installedAt: number;
+  nexusModId?: string | null;
+  nexusModName?: string | null;
+  nexusFileVersionId?: string | null;
+  nexusVersion?: string | null;
+  nexusUrl?: string | null;
 };
 
 export type ModConflictProvider = {
@@ -436,4 +441,168 @@ export type PandoraInstallProgress = {
   phase: "downloading" | "extracting" | "done";
   downloaded: number;
   total: number;
+};
+
+// ---------- Mod 浏览（Nexus） ----------
+
+export type NexusModSummary = {
+  id: string;
+  gameScopedId: string;
+  name: string;
+  summary: string;
+  version: string;
+  author: string;
+  category: string;
+  thumbnailUrl: string;
+  endorsements: number;
+  downloads: number;
+  uniqueDownloads: number;
+  fileSizeKb: number;
+  createdAt: string;
+  updatedAt: string;
+  adult: boolean;
+  supportsModManagers: boolean;
+};
+
+export type NexusSearchResult = {
+  mods: NexusModSummary[];
+  total: number | null;
+  page: number;
+  pageSize: number;
+  hasMore: boolean;
+};
+
+export type NexusMainFile = {
+  id: string;
+  gameScopedId: string;
+  isPrimary: boolean;
+  supportsModManagers: boolean;
+};
+
+export type NexusModDetail = {
+  id: string;
+  gameScopedId: string;
+  name: string;
+  author: string;
+  version: string;
+  description: string;
+  category: string;
+  tags: string[];
+  downloads: number;
+  endorsements: number;
+  thumbnailUrl: string;
+  adult: boolean;
+  status: string;
+  mainFileVersion: NexusMainFile | null;
+  url: string;
+};
+
+export type NexusFileVersion = {
+  modUid: string;
+  modId: string;
+  modName: string;
+  modAuthor: string;
+  modVersion: string;
+  fileUid: string;
+  fileName: string;
+  versionUid: string;
+  versionGameScopedId: string;
+  versionName: string;
+  version: string;
+  category: string;
+  uploadedAt: string;
+  isPrimary: boolean;
+  supportsModManagers: boolean;
+  securityScanStatus: string;
+  sizeBytes: number;
+  description: string;
+  modUrl: string;
+};
+
+export type NexusDependencyGroup = {
+  id: string;
+  candidates: NexusFileVersion[];
+};
+
+export type TranslationUsage = {
+  month: string;
+  microsoft: number;
+  deepl: number;
+};
+
+export type ModBrowserSettings = {
+  downloadDir: string | null;
+  autoEnable: boolean;
+  translationEnabled: boolean;
+  translationEngine: string;
+  translationTarget: string;
+  autoTranslateList: boolean;
+  autoTranslateDetail: boolean;
+  hasNexusKey: boolean;
+  nexusKeyHint: string | null;
+  hasMicrosoftKey: boolean;
+  microsoftKeyHint: string | null;
+  microsoftRegion: string;
+  hasDeeplKey: boolean;
+  deeplKeyHint: string | null;
+  nxmRegistered: boolean;
+  defaultDownloadDir: string;
+  translationUsage: TranslationUsage;
+};
+
+export type ModBrowserSettingsInput = {
+  downloadDir: string | null;
+  autoEnable: boolean;
+  translationEnabled: boolean;
+  translationEngine: string;
+  translationTarget: string;
+  autoTranslateList: boolean;
+  autoTranslateDetail: boolean;
+  nexusApiKey?: string | null;
+  microsoftApiKey?: string | null;
+  microsoftRegion?: string | null;
+  deeplApiKey?: string | null;
+};
+
+export type NexusDownloadItem = {
+  id: string;
+  role: "main" | "prerequisite" | string;
+  file: NexusFileVersion;
+  installEnabled: boolean;
+  state: string;
+  message: string;
+  archivePath: string | null;
+  downloadedBytes: number;
+  totalBytes: number;
+  installedModId: string | null;
+  installedModName: string | null;
+  browserUrl: string;
+};
+
+export type NexusDownloadTask = {
+  id: string;
+  instanceId: string | null;
+  instanceName: string | null;
+  downloadDir: string;
+  autoEnable: boolean;
+  state: string;
+  items: NexusDownloadItem[];
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type NexusTaskRequest = {
+  instanceId: string | null;
+  downloadDir: string;
+  autoEnable: boolean;
+  items: { role: "main" | "prerequisite"; file: NexusFileVersion; installEnabled: boolean }[];
+};
+
+export type TranslateResult = {
+  translations: string[];
+  engine: string;
+  target: string;
+  cached: number;
+  usedChars: number;
 };

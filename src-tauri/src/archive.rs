@@ -1105,6 +1105,11 @@ fn extract_into_mod(
             .unwrap_or_default(),
         installed_at: now_ms(),
         plugin_headers,
+        nexus_mod_id: None,
+        nexus_mod_name: None,
+        nexus_file_version_id: None,
+        nexus_version: None,
+        nexus_url: None,
     })
 }
 

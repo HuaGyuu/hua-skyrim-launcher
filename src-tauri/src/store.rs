@@ -8,8 +8,9 @@ use crate::error::{AppError, AppResult, ResultExt};
 use crate::inifile::seed_config_files;
 use crate::launch::{latest_log_info, read_latest_log};
 use crate::model::{
-    ArchiveGroupChoice, BaseInfo, Config, Dashboard, InstanceDetail, InstanceMeta, InstancePaths,
-    InstanceSummary, ModEntry, RepairResult, SaveBackupSettings, SaveImportResult,
+    ArchiveGroupChoice, BaseInfo, Config, Dashboard, InstallModMeta, InstanceDetail, InstanceMeta,
+    InstancePaths, InstanceSummary, ModBrowserConfig, ModEntry, RepairResult, SaveBackupSettings,
+    SaveImportResult,
 };
 use crate::plugins::compute_load_order_with_prefs;
 use crate::saves::{
@@ -91,6 +92,20 @@ impl Store {
 
     fn save_config(&self, config: &Config) -> AppResult<()> {
         write_json(&self.config_path(), config)
+    }
+
+    pub fn mod_browser_config(&self) -> AppResult<ModBrowserConfig> {
+        Ok(self.load_config()?.mod_browser)
+    }
+
+    pub fn save_mod_browser_config(
+        &self,
+        value: ModBrowserConfig,
+    ) -> AppResult<ModBrowserConfig> {
+        let mut config = self.load_config().unwrap_or_default();
+        config.mod_browser = value;
+        self.save_config(&config)?;
+        Ok(config.mod_browser)
     }
 
     pub fn instance_dir(&self, id: &str) -> AppResult<PathBuf> {
@@ -520,6 +535,50 @@ impl Store {
             progress,
         )?;
         self.save_installed_mod(id, entry)
+    }
+
+    /// Installs a downloaded archive with the extra options used by the Mod
+    /// browser (custom display name, enabled flag and Nexus provenance).
+    /// `fomod_selected = Some(...)` installs through the FOMOD plan, otherwise
+    /// the normal group-classification plan is used.
+    pub fn install_mod_download(
+        &self,
+        id: &str,
+        archive_path: &Path,
+        meta: &InstallModMeta,
+        fomod_selected: Option<&[String]>,
+        choices: &[ArchiveGroupChoice],
+        progress: Option<&dyn Fn(u64, u64, usize, usize)>,
+    ) -> AppResult<(InstanceDetail, String)> {
+        let dir = self.instance_dir(id)?;
+        let mut entry = match fomod_selected {
+            Some(selected) => install_archive_fomod(
+                archive_path,
+                &dir.join("mods"),
+                &dir.join("config"),
+                selected,
+                progress,
+            )?,
+            None => install_archive_with_progress(
+                archive_path,
+                &dir.join("mods"),
+                &dir.join("config"),
+                choices,
+                progress,
+            )?,
+        };
+        if let Some(name) = meta.name.as_deref().map(str::trim).filter(|name| !name.is_empty()) {
+            entry.name = name.to_string();
+        }
+        entry.enabled = meta.enabled;
+        entry.nexus_mod_id = meta.nexus_mod_id.clone();
+        entry.nexus_mod_name = meta.nexus_mod_name.clone();
+        entry.nexus_file_version_id = meta.nexus_file_version_id.clone();
+        entry.nexus_version = meta.nexus_version.clone();
+        entry.nexus_url = meta.nexus_url.clone();
+        let mod_id = entry.id.clone();
+        let detail = self.save_installed_mod(id, entry)?;
+        Ok((detail, mod_id))
     }
 
     fn save_installed_mod(&self, id: &str, entry: ModEntry) -> AppResult<InstanceDetail> {
@@ -992,6 +1051,11 @@ mod tests {
                 source_archive: String::new(),
                 installed_at: 0,
                 plugin_headers: vec![],
+                nexus_mod_id: None,
+                nexus_mod_name: None,
+                nexus_file_version_id: None,
+                nexus_version: None,
+                nexus_url: None,
             });
         }
         store.save_meta(&meta).unwrap();
@@ -1022,6 +1086,11 @@ mod tests {
                 source_archive: String::new(),
                 installed_at: 0,
                 plugin_headers: vec![],
+                nexus_mod_id: None,
+                nexus_mod_name: None,
+                nexus_file_version_id: None,
+                nexus_version: None,
+                nexus_url: None,
             });
         }
         store.save_meta(&meta).unwrap();
@@ -1182,6 +1251,11 @@ mod tests {
                 masters: vec!["MissingMaster.esm".into()],
                 is_light: false,
             }],
+            nexus_mod_id: None,
+            nexus_mod_name: None,
+            nexus_file_version_id: None,
+            nexus_version: None,
+            nexus_url: None,
         });
         meta.mods.push(ModEntry {
             id: "m_provider".into(),
@@ -1198,6 +1272,11 @@ mod tests {
                 masters: vec![],
                 is_light: false,
             }],
+            nexus_mod_id: None,
+            nexus_mod_name: None,
+            nexus_file_version_id: None,
+            nexus_version: None,
+            nexus_url: None,
         });
         meta.mods.push(ModEntry {
             id: "m_unrelated".into(),
@@ -1214,6 +1293,11 @@ mod tests {
                 masters: vec![],
                 is_light: false,
             }],
+            nexus_mod_id: None,
+            nexus_mod_name: None,
+            nexus_file_version_id: None,
+            nexus_version: None,
+            nexus_url: None,
         });
         store.save_meta(&meta).unwrap();
         let before = store.instance_detail(&id).unwrap();
@@ -1258,6 +1342,11 @@ mod tests {
                 masters: vec!["ReportMissing.esm".into()],
                 is_light: false,
             }],
+            nexus_mod_id: None,
+            nexus_mod_name: None,
+            nexus_file_version_id: None,
+            nexus_version: None,
+            nexus_url: None,
         });
         store.save_meta(&meta).unwrap();
 
@@ -1294,6 +1383,11 @@ mod tests {
                 source_archive: String::new(),
                 installed_at: 0,
                 plugin_headers: vec![],
+                nexus_mod_id: None,
+                nexus_mod_name: None,
+                nexus_file_version_id: None,
+                nexus_version: None,
+                nexus_url: None,
             });
         }
         store.save_meta(&meta).unwrap();
@@ -1346,6 +1440,11 @@ mod tests {
             source_archive: String::new(),
             installed_at: 0,
             plugin_headers: vec![],
+            nexus_mod_id: None,
+            nexus_mod_name: None,
+            nexus_file_version_id: None,
+            nexus_version: None,
+            nexus_url: None,
         });
         store.save_meta(&meta).unwrap();
         let mod_root = dir.join("mods").join("m_skse").join("root");

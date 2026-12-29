@@ -3,13 +3,13 @@
   import Icon from "./Icon.svelte";
   import { t } from "../i18n.svelte";
 
-  type View = "home" | "settings" | "instance" | "stats";
+  type View = "home" | "settings" | "instance" | "stats" | "browse";
   let {
     view,
     onNavigate
   }: {
     view: View;
-    onNavigate: (view: "home" | "stats" | "settings") => void;
+    onNavigate: (view: "home" | "stats" | "settings" | "browse") => void;
   } = $props();
 
   const active = $derived(view === "instance" ? "home" : view);
@@ -27,6 +27,14 @@
     >
       <Icon name="home" size={21} />
       <span>{t("实例")}</span>
+    </button>
+    <button
+      class={`rail-item${active === "browse" ? " active" : ""}`}
+      onclick={() => onNavigate("browse")}
+      title={t("Mod 浏览")}
+    >
+      <Icon name="globe" size={21} />
+      <span>{t("Mod 浏览")}</span>
     </button>
     <button
       class={`rail-item${active === "stats" ? " active" : ""}`}
