@@ -125,9 +125,30 @@
     }
   }
 
+  const PLUGIN_COMPACT_STORAGE_KEY = "hsl:plugin-compact";
+  const MOD_PLUGIN_COMPACT_STORAGE_KEY = "hsl:mod-plugin-compact";
+
+  function storedCompactFlag(key: string): boolean {
+    try {
+      return localStorage.getItem(key) === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  function rememberCompactFlag(key: string, on: boolean) {
+    try {
+      localStorage.setItem(key, on ? "1" : "0");
+    } catch {
+      // 无法写入本地存储时只保留当前会话内的紧凑模式状态。
+    }
+  }
+
   const initialInstanceId = untrack(() => detail.summary.id);
   let conflictPanelOpen = $state(storedSidebarOpen(initialInstanceId));
   let modCompact = $state(storedModCompact());
+  let pluginCompact = $state(storedCompactFlag(PLUGIN_COMPACT_STORAGE_KEY));
+  let modPluginCompact = $state(storedCompactFlag(MOD_PLUGIN_COMPACT_STORAGE_KEY));
   let sidebarPrefInstance = initialInstanceId;
   let conflictTab = $state<"files" | "plugins" | "snapshots" | "presets">("files");
   let conflictReport = $state<ModConflictReport | null>(null);
@@ -147,9 +168,45 @@
   let pluginQuery = $state("");
   let pluginDuplicateOnly = $state(false);
   let pluginLimit = $state(500);
-  let pluginDragIndex = $state<number | null>(null);
-  let pluginDropIndex = $state<number | null>(null);
+  let pluginListEl = $state<HTMLElement | null>(null);
+  let modPluginListEl = $state<HTMLElement | null>(null);
   let pluginSaving = $state(false);
+
+  type PluginDragState = {
+    pointerId: number;
+    id: number;
+    fromIndex: number;
+    targetIndex: number;
+    startY: number;
+    grabOffset: number;
+    active: boolean;
+  };
+  type PluginDragMetric = { id: number; top: number; height: number };
+  let pluginDrag = $state<PluginDragState | null>(null);
+  let pluginDragMetrics: PluginDragMetric[] | null = null;
+  let pluginDragRowMap: Map<number, HTMLElement> | null = null;
+  let pluginDragPointerY = 0;
+  let pluginDragFrame = 0;
+  let pluginDragScrollEl: HTMLElement | null = null;
+  let pluginDragScrollMax = 0;
+
+  type DetailPluginDragState = {
+    pointerId: number;
+    name: string;
+    fromIndex: number;
+    targetIndex: number;
+    startY: number;
+    grabOffset: number;
+    active: boolean;
+  };
+  type DetailPluginDragMetric = { name: string; top: number; height: number };
+  let detailPluginDrag = $state<DetailPluginDragState | null>(null);
+  let detailPluginDragMetrics: DetailPluginDragMetric[] | null = null;
+  let detailPluginDragRowMap: Map<string, HTMLElement> | null = null;
+  let detailPluginDragPointerY = 0;
+  let detailPluginDragFrame = 0;
+  let detailPluginDragScrollEl: HTMLElement | null = null;
+  let detailPluginDragScrollMax = 0;
   let snapshotList = $state<OrderSnapshot[]>([]);
   let snapshotLoading = $state(false);
   let snapshotError = $state("");
@@ -259,7 +316,7 @@
               ? "unknown"
               : "inactive"
       };
-    });
+    }).sort((a, b) => (a.order ?? Number.POSITIVE_INFINITY) - (b.order ?? Number.POSITIVE_INFINITY));
   });
   const conflictFiltered = $derived.by(() => {
     const all = conflictReport?.conflicts ?? [];
@@ -455,6 +512,16 @@
     }
   }
 
+  function togglePluginCompact() {
+    pluginCompact = !pluginCompact;
+    rememberCompactFlag(PLUGIN_COMPACT_STORAGE_KEY, pluginCompact);
+  }
+
+  function toggleModPluginCompact() {
+    modPluginCompact = !modPluginCompact;
+    rememberCompactFlag(MOD_PLUGIN_COMPACT_STORAGE_KEY, modPluginCompact);
+  }
+
   function closeSidebar() {
     selectedModId = null;
     setSidebarOpen(false);
@@ -523,33 +590,522 @@
     }
   }
 
-  function beginPluginDrag(event: DragEvent, index: number) {
+  function onPluginDragKeydown(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !pluginDrag) return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancelPluginDrag();
+  }
+
+  function cancelPluginDrag() {
+    if (!pluginDrag) return;
+    clearPluginDragVisual();
+    stopPluginDragFrame();
+    pluginDragMetrics = null;
+    pluginDragPointerY = 0;
+    pluginDragScrollEl = null;
+    pluginDragScrollMax = 0;
+    pluginDrag = null;
+    window.removeEventListener("keydown", onPluginDragKeydown, true);
+  }
+
+  function beginPluginDrag(event: PointerEvent, index: number) {
+    if (event.button !== 0 || pluginDrag || pluginSaving) return;
     if (!pluginCanDrag) return;
-    pluginDragIndex = index;
-    pluginDropIndex = index;
-    if (event.dataTransfer) {
-      event.dataTransfer.effectAllowed = "move";
-      event.dataTransfer.setData("text/plain", String(index));
+    const target = event.target as Element | null;
+    if (target?.closest("button, input, label, a, select, textarea")) return;
+    const row = event.currentTarget as HTMLElement;
+    const rect = row.getBoundingClientRect();
+    pluginDrag = {
+      pointerId: event.pointerId,
+      id: index,
+      fromIndex: index,
+      targetIndex: index,
+      startY: event.clientY,
+      grabOffset: event.clientY - rect.top,
+      active: false
+    };
+    try {
+      row.setPointerCapture(event.pointerId);
+    } catch {
+      // 指针捕获失败时仍可通过冒泡收到移动事件。
+    }
+    window.addEventListener("keydown", onPluginDragKeydown, true);
+  }
+
+  function pluginDragRows(): HTMLElement[] {
+    if (!pluginListEl) return [];
+    return Array.from(pluginListEl.querySelectorAll<HTMLElement>(":scope > .plugin-row"));
+  }
+
+  function measurePluginDrag() {
+    const rows = pluginDragRows();
+    pluginDragMetrics = rows.map((row) => {
+      const rect = row.getBoundingClientRect();
+      return { id: Number(row.dataset.pluginKey ?? "-1"), top: rect.top, height: rect.height };
+    });
+    pluginDragRowMap = new Map(
+      rows.map((row) => [Number(row.dataset.pluginKey ?? "-1"), row] as const)
+    );
+  }
+
+  function setPluginIndexText(el: HTMLElement | null, index: number) {
+    if (!el) return;
+    const text = String(index + 1);
+    const node = el.firstChild;
+    if (node && node.nodeType === Node.TEXT_NODE) node.nodeValue = text;
+    else el.textContent = text;
+  }
+
+  function applyPluginDragTransform(drag: PluginDragState) {
+    const metric = pluginDragMetrics?.find((item) => item.id === drag.id);
+    const row = pluginDragRowMap?.get(drag.id);
+    if (!metric || !row) return;
+    row.style.transform = `translateY(${pluginDragPointerY - drag.grabOffset - metric.top}px)`;
+  }
+
+  function applyPluginDragPreview(drag: PluginDragState, targetIndex: number) {
+    const metrics = pluginDragMetrics;
+    if (!metrics) return;
+    const ids = metrics.map((item) => item.id);
+    const next = ids.filter((id) => id !== drag.id);
+    next.splice(targetIndex, 0, drag.id);
+    for (let index = 0; index < next.length; index += 1) {
+      const id = next[index];
+      const row = pluginDragRowMap?.get(id);
+      if (!row) continue;
+      setPluginIndexText(row.querySelector<HTMLElement>(".plugin-index"), index);
+      if (id === drag.id) continue;
+      const oldIndex = ids.indexOf(id);
+      const delta = metrics[index].top - metrics[oldIndex].top;
+      row.style.transform = delta === 0 ? "" : `translateY(${delta}px)`;
     }
   }
 
-  function pluginDragOver(event: DragEvent, index: number) {
-    if (pluginDragIndex === null) return;
-    event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-    if (pluginDropIndex !== index) pluginDropIndex = index;
+  function clearPluginDragVisual() {
+    const rows = pluginDragRows();
+    for (const row of rows) {
+      row.style.transform = "";
+      setPluginIndexText(
+        row.querySelector<HTMLElement>(".plugin-index"),
+        Number(row.dataset.pluginKey ?? "0")
+      );
+    }
+    pluginDragRowMap = null;
   }
 
-  function endPluginDrag() {
-    pluginDragIndex = null;
-    pluginDropIndex = null;
+  const PLUGIN_DRAG_SCROLL_EDGE = 90;
+  const PLUGIN_DRAG_SCROLL_MAX_STEP = 18;
+
+  function findPluginDragScrollContainer(): HTMLElement | null {
+    let node: HTMLElement | null = pluginListEl;
+    while (node) {
+      const overflowY = getComputedStyle(node).overflowY;
+      if (
+        (overflowY === "auto" || overflowY === "scroll") &&
+        node.scrollHeight > node.clientHeight + 1
+      ) {
+        return node;
+      }
+      node = node.parentElement;
+    }
+    return null;
   }
 
-  function dropOnPlugin(event: DragEvent, index: number) {
+  function pluginDragScrollStep(container: HTMLElement): number {
+    const rect = container.getBoundingClientRect();
+    const fromTop = pluginDragPointerY - rect.top;
+    const fromBottom = rect.bottom - pluginDragPointerY;
+    if (fromTop < PLUGIN_DRAG_SCROLL_EDGE && container.scrollTop > 0) {
+      const intensity = Math.min(
+        1,
+        Math.max(0, PLUGIN_DRAG_SCROLL_EDGE - Math.max(fromTop, 0)) / PLUGIN_DRAG_SCROLL_EDGE
+      );
+      return -Math.max(4, Math.round(PLUGIN_DRAG_SCROLL_MAX_STEP * intensity));
+    }
+    if (fromBottom < PLUGIN_DRAG_SCROLL_EDGE && container.scrollTop < pluginDragScrollMax) {
+      const intensity = Math.min(
+        1,
+        Math.max(0, PLUGIN_DRAG_SCROLL_EDGE - Math.max(fromBottom, 0)) / PLUGIN_DRAG_SCROLL_EDGE
+      );
+      return Math.max(4, Math.round(PLUGIN_DRAG_SCROLL_MAX_STEP * intensity));
+    }
+    return 0;
+  }
+
+  function autoScrollPluginDrag(): boolean {
+    const drag = pluginDrag;
+    const container = pluginDragScrollEl;
+    if (!drag || !drag.active || !container || !pluginDragMetrics) return false;
+    const step = pluginDragScrollStep(container);
+    if (step === 0) return false;
+    const before = container.scrollTop;
+    const next = Math.min(pluginDragScrollMax, Math.max(0, before + step));
+    container.scrollTop = next;
+    const delta = next - before;
+    if (delta === 0) return false;
+    for (const metric of pluginDragMetrics) metric.top -= delta;
+    applyPluginDragFrame();
+    return true;
+  }
+
+  function stopPluginDragFrame() {
+    if (!pluginDragFrame) return;
+    cancelAnimationFrame(pluginDragFrame);
+    pluginDragFrame = 0;
+  }
+
+  function schedulePluginDragFrame() {
+    if (pluginDragFrame) return;
+    pluginDragFrame = requestAnimationFrame(() => {
+      pluginDragFrame = 0;
+      applyPluginDragFrame();
+      if (autoScrollPluginDrag()) schedulePluginDragFrame();
+    });
+  }
+
+  function applyPluginDragFrame() {
+    const drag = pluginDrag;
+    if (!drag || !drag.active) return;
+    const metrics = pluginDragMetrics;
+    if (!metrics) return;
+    const others = metrics.filter((item) => item.id !== drag.id);
+    let insertAt = others.length;
+    for (let index = 0; index < others.length; index += 1) {
+      if (pluginDragPointerY < others[index].top + others[index].height / 2) {
+        insertAt = index;
+        break;
+      }
+    }
+    if (insertAt !== drag.targetIndex) {
+      drag.targetIndex = insertAt;
+      applyPluginDragPreview(drag, insertAt);
+    }
+    applyPluginDragTransform(drag);
+  }
+
+  function movePluginDrag(event: PointerEvent) {
+    const drag = pluginDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (!drag.active) {
+      if (Math.abs(event.clientY - drag.startY) < 4) return;
+      drag.active = true;
+      pluginDragPointerY = event.clientY;
+      measurePluginDrag();
+      pluginDragScrollEl = findPluginDragScrollContainer();
+      pluginDragScrollMax = pluginDragScrollEl
+        ? Math.max(0, pluginDragScrollEl.scrollHeight - pluginDragScrollEl.clientHeight)
+        : 0;
+    } else {
+      pluginDragPointerY = event.clientY;
+    }
     event.preventDefault();
-    const from = pluginDragIndex;
-    endPluginDrag();
-    if (from !== null && from !== index) void movePlugin(from, index);
+    schedulePluginDragFrame();
+  }
+
+  function endPluginDrag(event: PointerEvent, cancelled = false) {
+    const drag = pluginDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const wasActive = drag.active;
+    clearPluginDragVisual();
+    stopPluginDragFrame();
+    pluginDragMetrics = null;
+    pluginDragPointerY = 0;
+    pluginDragScrollEl = null;
+    pluginDragScrollMax = 0;
+    pluginDrag = null;
+    window.removeEventListener("keydown", onPluginDragKeydown, true);
+    try {
+      (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
+    } catch {
+      // 指针捕获已释放时忽略。
+    }
+    if (cancelled || !wasActive) return;
+    if (drag.targetIndex !== drag.fromIndex) void movePlugin(drag.fromIndex, drag.targetIndex);
+  }
+
+  function detailPluginDragRows(): HTMLElement[] {
+    if (!modPluginListEl) return [];
+    return Array.from(modPluginListEl.querySelectorAll<HTMLElement>(":scope > .mod-plugin-row"));
+  }
+
+  function detailPluginDragActiveNames(): string[] {
+    return selectedModPlugins
+      .filter((plugin) => plugin.order !== null)
+      .map((plugin) => plugin.name);
+  }
+
+  function detailPluginDragSlots(): number[] {
+    return selectedModPlugins
+      .filter((plugin) => plugin.order !== null)
+      .map((plugin) => plugin.order as number)
+      .sort((a, b) => a - b);
+  }
+
+  function measureDetailPluginDrag() {
+    const rows = detailPluginDragRows();
+    detailPluginDragMetrics = rows.map((row) => {
+      const rect = row.getBoundingClientRect();
+      return { name: row.dataset.modPluginName ?? "", top: rect.top, height: rect.height };
+    });
+    detailPluginDragRowMap = new Map(
+      rows.map((row) => [row.dataset.modPluginName ?? "", row] as const)
+    );
+  }
+
+  function setModPluginOrderText(el: HTMLElement | null, order: number) {
+    if (!el) return;
+    const text = t("加载顺序 #{0}", [order]);
+    const node = el.firstChild;
+    if (node && node.nodeType === Node.TEXT_NODE) node.nodeValue = text;
+    else el.textContent = text;
+  }
+
+  function applyDetailPluginDragTransform(drag: DetailPluginDragState) {
+    const metric = detailPluginDragMetrics?.find((item) => item.name === drag.name);
+    const row = detailPluginDragRowMap?.get(drag.name);
+    if (!metric || !row) return;
+    row.style.transform = `translateY(${detailPluginDragPointerY - drag.grabOffset - metric.top}px)`;
+  }
+
+  function applyDetailPluginDragPreview(drag: DetailPluginDragState, targetIndex: number) {
+    const metrics = detailPluginDragMetrics;
+    if (!metrics) return;
+    const names = metrics.map((item) => item.name);
+    const next = names.filter((name) => name !== drag.name);
+    next.splice(targetIndex, 0, drag.name);
+    const slots = detailPluginDragSlots();
+    const activeNames = detailPluginDragActiveNames();
+    const activeNext = next.filter((name) => activeNames.includes(name));
+    for (let index = 0; index < next.length; index += 1) {
+      const name = next[index];
+      const row = detailPluginDragRowMap?.get(name);
+      if (!row) continue;
+      const activeIndex = activeNext.indexOf(name);
+      if (activeIndex >= 0 && activeIndex < slots.length) {
+        setModPluginOrderText(row.querySelector<HTMLElement>(".mod-plugin-order"), slots[activeIndex]);
+      }
+      if (name === drag.name) continue;
+      const oldIndex = names.indexOf(name);
+      const delta = metrics[index].top - metrics[oldIndex].top;
+      row.style.transform = delta === 0 ? "" : `translateY(${delta}px)`;
+    }
+  }
+
+  function clearDetailPluginDragVisual() {
+    const rows = detailPluginDragRows();
+    for (const row of rows) {
+      row.style.transform = "";
+      const plugin = selectedModPlugins.find((item) => item.name === row.dataset.modPluginName);
+      if (plugin && plugin.order !== null) {
+        setModPluginOrderText(row.querySelector<HTMLElement>(".mod-plugin-order"), plugin.order);
+      }
+    }
+    detailPluginDragRowMap = null;
+  }
+
+  function onDetailPluginDragKeydown(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !detailPluginDrag) return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancelDetailPluginDrag();
+  }
+
+  function cancelDetailPluginDrag() {
+    if (!detailPluginDrag) return;
+    clearDetailPluginDragVisual();
+    stopDetailPluginDragFrame();
+    detailPluginDragMetrics = null;
+    detailPluginDragPointerY = 0;
+    detailPluginDragScrollEl = null;
+    detailPluginDragScrollMax = 0;
+    detailPluginDrag = null;
+    window.removeEventListener("keydown", onDetailPluginDragKeydown, true);
+  }
+
+  function beginDetailPluginDrag(event: PointerEvent, name: string, order: number | null) {
+    if (event.button !== 0 || detailPluginDrag || pluginSaving || order === null) return;
+    if (!pluginReport) return;
+    const target = event.target as Element | null;
+    if (target?.closest("button, input, label, a, select, textarea")) return;
+    const rows = detailPluginDragRows();
+    const fromIndex = rows.findIndex((row) => row.dataset.modPluginName === name);
+    if (fromIndex < 0) return;
+    const row = event.currentTarget as HTMLElement;
+    const rect = row.getBoundingClientRect();
+    detailPluginDrag = {
+      pointerId: event.pointerId,
+      name,
+      fromIndex,
+      targetIndex: fromIndex,
+      startY: event.clientY,
+      grabOffset: event.clientY - rect.top,
+      active: false
+    };
+    try {
+      row.setPointerCapture(event.pointerId);
+    } catch {
+      // 指针捕获失败时仍可通过冒泡收到移动事件。
+    }
+    window.addEventListener("keydown", onDetailPluginDragKeydown, true);
+  }
+
+  const DETAIL_PLUGIN_DRAG_SCROLL_EDGE = 90;
+  const DETAIL_PLUGIN_DRAG_SCROLL_MAX_STEP = 18;
+
+  function findDetailPluginDragScrollContainer(): HTMLElement | null {
+    let node: HTMLElement | null = modPluginListEl;
+    while (node) {
+      const overflowY = getComputedStyle(node).overflowY;
+      if (
+        (overflowY === "auto" || overflowY === "scroll") &&
+        node.scrollHeight > node.clientHeight + 1
+      ) {
+        return node;
+      }
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  function detailPluginDragScrollStep(container: HTMLElement): number {
+    const rect = container.getBoundingClientRect();
+    const fromTop = detailPluginDragPointerY - rect.top;
+    const fromBottom = rect.bottom - detailPluginDragPointerY;
+    if (fromTop < DETAIL_PLUGIN_DRAG_SCROLL_EDGE && container.scrollTop > 0) {
+      const intensity = Math.min(
+        1,
+        Math.max(0, DETAIL_PLUGIN_DRAG_SCROLL_EDGE - Math.max(fromTop, 0)) / DETAIL_PLUGIN_DRAG_SCROLL_EDGE
+      );
+      return -Math.max(4, Math.round(DETAIL_PLUGIN_DRAG_SCROLL_MAX_STEP * intensity));
+    }
+    if (fromBottom < DETAIL_PLUGIN_DRAG_SCROLL_EDGE && container.scrollTop < detailPluginDragScrollMax) {
+      const intensity = Math.min(
+        1,
+        Math.max(0, DETAIL_PLUGIN_DRAG_SCROLL_EDGE - Math.max(fromBottom, 0)) / DETAIL_PLUGIN_DRAG_SCROLL_EDGE
+      );
+      return Math.max(4, Math.round(DETAIL_PLUGIN_DRAG_SCROLL_MAX_STEP * intensity));
+    }
+    return 0;
+  }
+
+  function autoScrollDetailPluginDrag(): boolean {
+    const drag = detailPluginDrag;
+    const container = detailPluginDragScrollEl;
+    if (!drag || !drag.active || !container || !detailPluginDragMetrics) return false;
+    const step = detailPluginDragScrollStep(container);
+    if (step === 0) return false;
+    const before = container.scrollTop;
+    const next = Math.min(detailPluginDragScrollMax, Math.max(0, before + step));
+    container.scrollTop = next;
+    const delta = next - before;
+    if (delta === 0) return false;
+    for (const metric of detailPluginDragMetrics) metric.top -= delta;
+    applyDetailPluginDragFrame();
+    return true;
+  }
+
+  function stopDetailPluginDragFrame() {
+    if (!detailPluginDragFrame) return;
+    cancelAnimationFrame(detailPluginDragFrame);
+    detailPluginDragFrame = 0;
+  }
+
+  function scheduleDetailPluginDragFrame() {
+    if (detailPluginDragFrame) return;
+    detailPluginDragFrame = requestAnimationFrame(() => {
+      detailPluginDragFrame = 0;
+      applyDetailPluginDragFrame();
+      if (autoScrollDetailPluginDrag()) scheduleDetailPluginDragFrame();
+    });
+  }
+
+  function applyDetailPluginDragFrame() {
+    const drag = detailPluginDrag;
+    if (!drag || !drag.active) return;
+    const metrics = detailPluginDragMetrics;
+    if (!metrics) return;
+    const others = metrics.filter((item) => item.name !== drag.name);
+    let insertAt = others.length;
+    for (let index = 0; index < others.length; index += 1) {
+      if (detailPluginDragPointerY < others[index].top + others[index].height / 2) {
+        insertAt = index;
+        break;
+      }
+    }
+    if (insertAt !== drag.targetIndex) {
+      drag.targetIndex = insertAt;
+      applyDetailPluginDragPreview(drag, insertAt);
+    }
+    applyDetailPluginDragTransform(drag);
+  }
+
+  function moveDetailPluginDrag(event: PointerEvent) {
+    const drag = detailPluginDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (!drag.active) {
+      if (Math.abs(event.clientY - drag.startY) < 4) return;
+      drag.active = true;
+      detailPluginDragPointerY = event.clientY;
+      measureDetailPluginDrag();
+      detailPluginDragScrollEl = findDetailPluginDragScrollContainer();
+      detailPluginDragScrollMax = detailPluginDragScrollEl
+        ? Math.max(0, detailPluginDragScrollEl.scrollHeight - detailPluginDragScrollEl.clientHeight)
+        : 0;
+    } else {
+      detailPluginDragPointerY = event.clientY;
+    }
+    event.preventDefault();
+    scheduleDetailPluginDragFrame();
+  }
+
+  async function commitDetailPluginDrag(namesBefore: string[], name: string, targetIndex: number) {
+    if (!pluginReport || pluginSaving) return;
+    const after = namesBefore.filter((item) => item !== name);
+    after.splice(targetIndex, 0, name);
+    const slots = detailPluginDragSlots();
+    const activeNames = detailPluginDragActiveNames();
+    const activeAfter = after.filter((item) => activeNames.includes(item));
+    if (activeAfter.length !== slots.length) return;
+    const names = pluginReport.entries.map((entry) => entry.name);
+    for (let index = 0; index < slots.length; index += 1) names[slots[index] - 1] = activeAfter[index];
+    pluginSaving = true;
+    try {
+      const updated = await api.reorderPlugins(detail.summary.id, names);
+      onUpdate(updated);
+    } catch (error) {
+      toast.error(errorText(error), t("无法调整插件顺序"));
+    } finally {
+      pluginSaving = false;
+    }
+  }
+
+  function endDetailPluginDrag(event: PointerEvent, cancelled = false) {
+    const drag = detailPluginDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const wasActive = drag.active;
+    const metrics = detailPluginDragMetrics;
+    clearDetailPluginDragVisual();
+    stopDetailPluginDragFrame();
+    detailPluginDragMetrics = null;
+    detailPluginDragPointerY = 0;
+    detailPluginDragScrollEl = null;
+    detailPluginDragScrollMax = 0;
+    detailPluginDrag = null;
+    window.removeEventListener("keydown", onDetailPluginDragKeydown, true);
+    try {
+      (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
+    } catch {
+      // 指针捕获已释放时忽略。
+    }
+    if (cancelled || !wasActive || !metrics) return;
+    if (drag.targetIndex !== drag.fromIndex) {
+      void commitDetailPluginDrag(
+        metrics.map((item) => item.name),
+        drag.name,
+        drag.targetIndex
+      );
+    }
   }
 
   async function togglePlugin(entry: { name: string }, enabled: boolean) {
@@ -1408,20 +1964,44 @@
       </div>
 
       <div class="mod-detail-section">
-        <strong>{t("插件列表")}</strong>
-        <span class="muted">{selectedMod.plugins.length}</span>
+        <div class="mod-detail-section-head">
+          <strong>{t("插件列表")}</strong>
+          <span class="muted">{selectedMod.plugins.length}</span>
+        </div>
+        <button
+          class={`btn btn-sm mod-detail-compact-btn${modPluginCompact ? " active" : ""}`}
+          onclick={toggleModPluginCompact}
+          aria-pressed={modPluginCompact}
+          title={t("紧凑模式：只显示插件名称与类型")}
+        >
+          <Icon name="minimize" size={12} />{t("紧凑模式")}
+        </button>
       </div>
 
       {#if selectedMod.plugins.length === 0}
         <p class="conflict-empty">{t("这个 Mod 没有包含插件")}</p>
       {:else}
-        <div class="mod-plugin-list">
+        <div
+          class={`mod-plugin-list${modPluginCompact ? " mod-plugin-compact" : ""}${detailPluginDrag ? " mod-plugin-dragging" : ""}`}
+          bind:this={modPluginListEl}
+        >
           {#each selectedModPlugins as plugin (plugin.name)}
-            <div class="mod-plugin-row">
+            <div
+              class={`mod-plugin-row${detailPluginDrag?.active === true && detailPluginDrag.name === plugin.name ? " dragging" : ""}`}
+              role="listitem"
+              data-mod-plugin-name={plugin.name}
+              onpointerdown={(event) => beginDetailPluginDrag(event, plugin.name, plugin.order)}
+              onpointermove={moveDetailPluginDrag}
+              onpointerup={(event) => endDetailPluginDrag(event)}
+              onpointercancel={(event) => endDetailPluginDrag(event, true)}
+            >
+              <span class="mod-plugin-grip" title={t("拖动调整插件顺序")} aria-hidden="true">
+                <Icon name="grip" size={12} />
+              </span>
               <div class="mod-plugin-main">
                 <span class="mod-plugin-name" title={plugin.name}>{plugin.name}</span>
                 {#if plugin.order !== null}
-                  <div class="mod-plugin-meta">{t("加载顺序 #{0}", [plugin.order])}</div>
+                  <div class="mod-plugin-meta"><span class="mod-plugin-order">{t("加载顺序 #{0}", [plugin.order])}</span></div>
                 {:else if plugin.status === "disabled"}
                   <div class="mod-plugin-meta">{t("已禁用")}</div>
                 {:else if plugin.status === "inactive"}
@@ -1429,6 +2009,24 @@
                 {/if}
               </div>
               <span class="tag">{plugin.kind}</span>
+              {#if plugin.status === "active"}
+                <button
+                  class="plugin-hide"
+                  title={t("单独禁用这个插件")}
+                  onclick={() => void togglePlugin(plugin, false)}
+                  disabled={pluginSaving}
+                >
+                  {t("禁用")}
+                </button>
+              {:else if plugin.status === "disabled"}
+                <button
+                  class="btn btn-sm"
+                  onclick={() => void togglePlugin(plugin, true)}
+                  disabled={pluginSaving}
+                >
+                  {t("启用")}
+                </button>
+              {/if}
             </div>
           {/each}
         </div>
@@ -1591,11 +2189,21 @@
             <span class="muted">
               {pluginCanDrag ? t("拖动排序，松手即保存") : t("清空搜索并取消「只看同名重复」后可拖动排序")}
             </span>
-            {#if pluginReport.manual}
-              <button class="btn btn-sm" onclick={() => void autoSortPlugins()} disabled={pluginSaving}>
-                {t("恢复自动排序")}
+            <div class="plugin-action-buttons">
+              <button
+                class={`btn btn-sm mod-compact-btn${pluginCompact ? " active" : ""}`}
+                onclick={togglePluginCompact}
+                aria-pressed={pluginCompact}
+                title={t("紧凑模式：只显示序号与插件名称")}
+              >
+                <Icon name="minimize" size={13} />{t("紧凑模式")}
               </button>
-            {/if}
+              {#if pluginReport.manual}
+                <button class="btn btn-sm" onclick={() => void autoSortPlugins()} disabled={pluginSaving}>
+                  {t("恢复自动排序")}
+                </button>
+              {/if}
+            </div>
           </div>
           <input
             class="conflict-search"
@@ -1611,16 +2219,20 @@
           {#if pluginFiltered.length === 0}
             <p class="conflict-empty">{t("没有匹配的插件")}</p>
           {:else}
-            <div class="conflict-list">
+            <div
+              class={`conflict-list${pluginDrag ? " plugin-dragging" : ""}${pluginCompact ? " plugin-compact" : ""}`}
+              bind:this={pluginListEl}
+            >
               {#each pluginVisible as entry (entry.index)}
                 <div
-                  class={`plugin-row${entry.duplicate ? " duplicate" : ""}${pluginDragIndex === entry.index - 1 ? " dragging" : ""}${pluginDropIndex === entry.index - 1 && pluginDragIndex !== null && pluginDragIndex !== entry.index - 1 ? " drop-target" : ""}`}
+                  class={`plugin-row${entry.duplicate ? " duplicate" : ""}${pluginDrag?.active === true && pluginDrag.id === entry.index - 1 ? " dragging" : ""}`}
                   role="listitem"
-                  draggable={pluginCanDrag}
-                  ondragstart={(event) => beginPluginDrag(event, entry.index - 1)}
-                  ondragover={(event) => pluginDragOver(event, entry.index - 1)}
-                  ondrop={(event) => dropOnPlugin(event, entry.index - 1)}
-                  ondragend={endPluginDrag}
+                  data-plugin-key={entry.index - 1}
+                  data-plugin-order={entry.index}
+                  onpointerdown={(event) => beginPluginDrag(event, entry.index - 1)}
+                  onpointermove={movePluginDrag}
+                  onpointerup={(event) => endPluginDrag(event)}
+                  onpointercancel={(event) => endPluginDrag(event, true)}
                 >
                   <span class="plugin-grip" title={t("拖动调整插件顺序")} aria-hidden="true">
                     <Icon name="grip" size={12} />
@@ -1664,7 +2276,7 @@
           {/if}
           {#if pluginReport.disabled.length > 0}
             <div class="plugin-disabled-head">{t("已禁用的插件（{0}）", [pluginReport.disabled.length])}</div>
-            <div class="plugin-disabled-list">
+            <div class={`plugin-disabled-list${pluginCompact ? " plugin-compact" : ""}`}>
               {#each pluginReport.disabled as entry (entry.name)}
                 <div class="plugin-row disabled-plugin">
                   <div class="plugin-main">
@@ -2520,6 +3132,14 @@
     font-size: 10.5px;
   }
 
+  .plugin-action-buttons {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+
   .plugin-grip {
     display: inline-flex;
     width: 12px;
@@ -2534,13 +3154,38 @@
     opacity: 1;
   }
 
-  .plugin-row.dragging {
-    opacity: 0.4;
+  .conflict-list.plugin-dragging {
+    user-select: none;
   }
 
-  .plugin-row.drop-target {
-    border-color: rgba(var(--accent-rgb), 0.5);
-    background: rgba(var(--accent-rgb), 0.07);
+  .conflict-list.plugin-dragging .plugin-row {
+    transition: none;
+    will-change: transform;
+  }
+
+  .conflict-list.plugin-compact .plugin-row,
+  .plugin-disabled-list.plugin-compact .plugin-row {
+    padding: 4px 8px;
+  }
+
+  .conflict-list.plugin-compact .plugin-meta,
+  .conflict-list.plugin-compact .plugin-dup,
+  .plugin-disabled-list.plugin-compact .plugin-meta {
+    display: none;
+  }
+
+  .plugin-row.dragging {
+    position: relative;
+    z-index: 20;
+    opacity: 1;
+    cursor: grabbing;
+    border-color: rgba(var(--accent-rgb), 0.55);
+    background: var(--surface-raised);
+    box-shadow:
+      inset 0 0 0 1px rgba(var(--accent-rgb), 0.55),
+      0 10px 24px rgba(0, 0, 0, 0.3);
+    transition: none;
+    will-change: transform;
   }
 
   .plugin-hide {
@@ -2935,6 +3580,17 @@
     font-variant-numeric: tabular-nums;
   }
 
+  .mod-detail-section-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .mod-detail-compact-btn.active {
+    border-color: rgba(var(--accent-rgb), 0.5);
+    background: rgba(var(--accent-rgb), 0.12);
+  }
+
   .mod-plugin-list {
     display: flex;
     flex: 1 1 auto;
@@ -2945,6 +3601,10 @@
     padding-right: 2px;
   }
 
+  .mod-plugin-list.mod-plugin-dragging {
+    user-select: none;
+  }
+
   .mod-plugin-row {
     display: flex;
     align-items: center;
@@ -2953,6 +3613,42 @@
     border: 1px solid var(--border);
     border-radius: 9px;
     background: var(--surface-soft);
+  }
+
+  .mod-plugin-grip {
+    display: inline-flex;
+    width: 12px;
+    flex: 0 0 auto;
+    align-items: center;
+    color: var(--muted-2);
+    cursor: grab;
+    opacity: 0.55;
+  }
+
+  .mod-plugin-row:hover .mod-plugin-grip {
+    opacity: 1;
+  }
+
+  .mod-plugin-row.dragging {
+    position: relative;
+    z-index: 20;
+    opacity: 1;
+    cursor: grabbing;
+    border-color: rgba(var(--accent-rgb), 0.55);
+    background: var(--surface-raised);
+    box-shadow:
+      inset 0 0 0 1px rgba(var(--accent-rgb), 0.55),
+      0 10px 24px rgba(0, 0, 0, 0.3);
+    transition: none;
+    will-change: transform;
+  }
+
+  .mod-plugin-list.mod-plugin-compact .mod-plugin-row {
+    padding: 4px 8px;
+  }
+
+  .mod-plugin-list.mod-plugin-compact .mod-plugin-meta {
+    display: none;
   }
 
   .mod-plugin-main {

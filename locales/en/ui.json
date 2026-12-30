@@ -1124,5 +1124,7 @@
   "更新内容": "What's new",
   "搜索结果": "Search results",
   "紧凑模式": "Compact mode",
-  "紧凑模式：只显示序号与 Mod 名称": "Compact mode: show only the index and mod name"
+  "紧凑模式：只显示序号与 Mod 名称": "Compact mode: show only the index and mod name",
+  "紧凑模式：只显示序号与插件名称": "Compact mode: show only the index and plugin name",
+  "紧凑模式：只显示插件名称与类型": "Compact mode: show only plugin name and type"
 }
