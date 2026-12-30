@@ -1561,6 +1561,7 @@ p {
   display: flex;
   flex-direction: column;
   gap: 7px;
+  user-select: none;
 }
 
 .mod-row {
@@ -1612,9 +1613,20 @@ p {
   opacity: 1;
 }
 
+.mod-list.mod-dragging {
+  user-select: none;
+}
+
 .mod-row.dragging {
-  opacity: 0.4;
+  position: relative;
+  z-index: 20;
+  opacity: 1;
   cursor: grabbing;
+  border-color: rgba(var(--accent-rgb), 0.55);
+  background: var(--surface-raised);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.3);
+  transition: none;
+  will-change: transform;
 }
 
 .mod-row.drop-target {
@@ -3053,6 +3065,12 @@ p {
 :root[data-theme="light"] .mod-row:hover {
   background: #f7faff;
   border-color: rgba(var(--accent-rgb), 0.26);
+}
+
+:root[data-theme="light"] .mod-row.dragging {
+  background: #ffffff;
+  border-color: rgba(var(--accent-rgb), 0.55);
+  box-shadow: 0 12px 28px rgba(26, 52, 96, 0.18);
 }
 
 :root[data-theme="light"] .mod-badges .tag {

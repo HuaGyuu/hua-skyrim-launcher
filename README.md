@@ -13,7 +13,7 @@
 每个实例拥有独立的 Mod、存档、INI、插件列表和根目录层。启动时通过 SKSE 进入对应的实例，
 不会把当前实例的 Mod 文件写回共享本体，也不会与其他实例共用存档。
 
-> 当前版本：`0.2.12` · 许可证：GPL-3.0-or-later · 平台：Windows 10/11 x64
+> 当前版本：`0.2.13` · 许可证：GPL-3.0-or-later · 平台：Windows 10/11 x64
 >
 > 发布页与安装包：[github.com/HuaGyuu/hua-skyrim-launcher/releases](https://github.com/HuaGyuu/hua-skyrim-launcher/releases)
 
@@ -148,7 +148,7 @@ pnpm tauri build
 ```
 
 NSIS 安装包输出在 `src-tauri\target\release\bundle\nsis\`，文件名形如
-`Hua Skyrim Launcher_0.2.12_x64-setup.exe`。
+`Hua Skyrim Launcher_0.2.13_x64-setup.exe`。
 
 > 应用内更新检查依赖 Windows 自带的 `curl.exe` 访问 GitHub API 与 Release 资源；`/UPDATE` 安装模式会保留数据目录、快捷方式与已记住的安装位置。
 

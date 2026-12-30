@@ -90,6 +90,46 @@
       : null
   );
 
+  type ReleaseNoteBlock = { kind: "heading" | "subheading" | "bullet" | "text"; html: string };
+
+  function escapeReleaseHtml(text: string): string {
+    return text
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function releaseNoteInline(text: string): string {
+    return escapeReleaseHtml(text)
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  }
+
+  function parseReleaseNotes(text: string): ReleaseNoteBlock[] {
+    const blocks: ReleaseNoteBlock[] = [];
+    for (const raw of text.replace(/\r\n?/g, "\n").split("\n")) {
+      const line = raw.trim();
+      if (!line) continue;
+      if (line.startsWith("### ")) {
+        blocks.push({ kind: "subheading", html: releaseNoteInline(line.slice(4)) });
+      } else if (line.startsWith("## ")) {
+        blocks.push({ kind: "heading", html: releaseNoteInline(line.slice(3)) });
+      } else if (line.startsWith("# ")) {
+        blocks.push({ kind: "heading", html: releaseNoteInline(line.slice(2)) });
+      } else if (/^[-*] /.test(line)) {
+        blocks.push({ kind: "bullet", html: releaseNoteInline(line.slice(2)) });
+      } else {
+        blocks.push({ kind: "text", html: releaseNoteInline(line) });
+      }
+    }
+    return blocks;
+  }
+
+  const releaseNoteBlocks = $derived(
+    updateInfo?.releaseNotes?.trim() ? parseReleaseNotes(updateInfo.releaseNotes.trim()) : []
+  );
+
   onMount(() => {
     void loadDataDirInfo();
     void listen<UpdateProgress>("update-download-progress", (event) => {
@@ -576,8 +616,23 @@
               </div>
               <strong class="update-name">{updateInfo.releaseName || `v${updateInfo.latestVersion}`}</strong>
               <span class="update-date">{t("发布于 ")}{formatPublished(updateInfo.publishedAt)}</span>
-              {#if updateInfo.releaseNotes?.trim()}
-                <div class="release-notes">{updateInfo.releaseNotes.trim()}</div>
+              {#if releaseNoteBlocks.length > 0}
+                <div class="release-notes-wrap">
+                  <span class="release-notes-label">{t("更新内容")}</span>
+                  <div class="release-notes">
+                    {#each releaseNoteBlocks as block}
+                      {#if block.kind === "heading"}
+                        <p class="release-note-heading">{@html block.html}</p>
+                      {:else if block.kind === "subheading"}
+                        <p class="release-note-subheading">{@html block.html}</p>
+                      {:else if block.kind === "bullet"}
+                        <p class="release-note-bullet">{@html block.html}</p>
+                      {:else}
+                        <p class="release-note-text">{@html block.html}</p>
+                      {/if}
+                    {/each}
+                  </div>
+                </div>
               {/if}
 
               {#if downloaded}
@@ -1064,9 +1119,26 @@
     font-size: 10.5px;
   }
 
-  .release-notes {
+  .release-notes-wrap {
     width: 100%;
-    max-height: 156px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .release-notes-label {
+    color: var(--muted-2);
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+
+  .release-notes {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+    max-height: 320px;
     overflow-y: auto;
     padding: 10px 11px;
     border: 1px solid var(--border);
@@ -1075,8 +1147,48 @@
     color: var(--muted);
     font-size: 11.5px;
     line-height: 1.65;
-    white-space: pre-wrap;
     word-break: break-word;
+  }
+
+  .release-notes p {
+    margin: 0;
+  }
+
+  .release-note-heading {
+    color: var(--text);
+    font-size: 13px;
+    font-weight: 650;
+  }
+
+  .release-note-subheading {
+    margin-top: 2px !important;
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .release-note-bullet {
+    position: relative;
+    padding-left: 12px;
+  }
+
+  .release-note-bullet::before {
+    content: "•";
+    position: absolute;
+    left: 0;
+    color: var(--accent);
+  }
+
+  .release-notes :global(code) {
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: rgba(var(--accent-rgb), 0.1);
+    font-size: 10.5px;
+  }
+
+  .release-notes :global(strong) {
+    color: var(--text);
+    font-weight: 600;
   }
 
   .update-done {

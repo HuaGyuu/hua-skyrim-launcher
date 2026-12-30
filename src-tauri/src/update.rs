@@ -487,6 +487,7 @@ mod tests {
         .unwrap();
         let release = parse_release(&value).unwrap();
         assert_eq!(release.tag, "v0.1.4");
+        assert_eq!(release.notes, "更新说明");
         assert_eq!(release.assets.len(), 1);
         assert_eq!(release.assets[0].size, 3_000_000);
         assert_eq!(normalize_tag(&release.tag), "0.1.4");
@@ -499,6 +500,7 @@ mod tests {
         }
         let info = check_update().expect("check_update should reach GitHub");
         assert!(!info.latest_version.is_empty());
+        assert!(!info.release_notes.is_empty(), "latest release should include release notes");
         assert!(info.asset_name.is_some(), "latest release should carry the setup exe");
         assert!(info.download_url.is_some());
         assert!(info.asset_size.unwrap_or(0) > 1_000_000);

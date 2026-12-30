@@ -73,9 +73,24 @@
   let modalTop = $state<HTMLElement | null>(null);
   const fomodImageCache = new Map<string, Promise<string | null>>();
 
-  let dragIndex = $state<number | null>(null);
-  let dropIndex = $state<number | null>(null);
+  type ModDragState = {
+    pointerId: number;
+    id: string;
+    startY: number;
+    grabOffset: number;
+    active: boolean;
+    order: string[];
+  };
+
+  type ModDragMetric = { id: string; top: number; height: number };
+
+  let modDrag = $state<ModDragState | null>(null);
+  let modListEl = $state<HTMLElement | null>(null);
+  let committingModOrder = $state<string[] | null>(null);
   let reordering = $state(false);
+  let modDragMetrics: ModDragMetric[] | null = null;
+  let modDragPointerY = 0;
+  let modDragFrame = 0;
 
   // 右侧「冲突检查」面板：文件冲突与插件顺序都按当前 Mod 列表实时重算。
   // 开合状态按实例记在本地存储里，离开再进入该实例的 Mod 页时沿用上次的选择。
@@ -171,10 +186,22 @@
   const conflictStats = $derived(
     new Map((conflictReport?.mods ?? []).map((summary) => [summary.modId, summary] as const))
   );
+  const orderedMods = $derived.by(() => {
+    const ids = modDrag?.active ? modDrag.order : committingModOrder;
+    if (!ids || ids.length !== detail.mods.length) return detail.mods;
+    const byId = new Map(detail.mods.map((mod) => [mod.id, mod] as const));
+    const ordered: ModEntry[] = [];
+    for (const id of ids) {
+      const mod = byId.get(id);
+      if (!mod) return detail.mods;
+      ordered.push(mod);
+    }
+    return ordered;
+  });
   const modSearchActive = $derived(modSearchQuery.trim().length > 0);
   const modSearchResults = $derived.by(() => {
     const query = modSearchQuery.trim().toLowerCase();
-    const rows = detail.mods.map((mod, index) => ({ mod, index }));
+    const rows = orderedMods.map((mod, index) => ({ mod, index }));
     if (!query) return rows;
     return rows.filter(({ mod }) => mod.name.toLowerCase().includes(query));
   });
@@ -817,51 +844,169 @@
   }
 
   /** 拖动结束后一次性提交完整顺序，避免逐条调用导致的多次写盘。 */
-  async function reorder(from: number, to: number) {
-    if (from === to || reordering) return;
-    const ids = detail.mods.map((mod) => mod.id);
-    const [moved] = ids.splice(from, 1);
-    if (!moved) return;
-    ids.splice(to, 0, moved);
+  async function commitModOrder(order: string[]) {
+    if (reordering) return;
     reordering = true;
+    committingModOrder = order;
     try {
-      const updated = await api.reorderMods(detail.summary.id, ids);
+      const updated = await api.reorderMods(detail.summary.id, order);
       onUpdate(updated);
     } catch (error) {
       toast.error(errorText(error), t("无法调整顺序"));
     } finally {
+      committingModOrder = null;
       reordering = false;
     }
   }
 
-  function beginDrag(event: DragEvent, index: number) {
-    if (isBusy || reordering || modSearchActive) return;
-    dragIndex = index;
-    dropIndex = index;
-    if (event.dataTransfer) {
-      event.dataTransfer.effectAllowed = "move";
-      event.dataTransfer.setData("text/plain", String(index));
+  function onModDragKeydown(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !modDrag) return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancelModDrag();
+  }
+
+  function cancelModDrag() {
+    const drag = modDrag;
+    if (!drag) return;
+    const row = modDragElement(drag.id);
+    if (row) row.style.transform = "";
+    stopModDragFrame();
+    modDragMetrics = null;
+    modDragPointerY = 0;
+    modDrag = null;
+    window.removeEventListener("keydown", onModDragKeydown, true);
+    if (drag.active) lastDragEndAt = Date.now();
+  }
+
+  function beginModDrag(event: PointerEvent, mod: ModEntry) {
+    if (event.button !== 0 || isBusy || reordering || modSearchActive || modDrag) return;
+    const target = event.target as Element | null;
+    if (target?.closest("button, input, label, a, select, textarea")) return;
+    const row = event.currentTarget as HTMLElement;
+    const rect = row.getBoundingClientRect();
+    modDrag = {
+      pointerId: event.pointerId,
+      id: mod.id,
+      startY: event.clientY,
+      grabOffset: event.clientY - rect.top,
+      active: false,
+      order: detail.mods.map((item) => item.id)
+    };
+    try {
+      row.setPointerCapture(event.pointerId);
+    } catch {
+      // 指针捕获失败时仍可通过冒泡收到移动事件。
     }
+    window.addEventListener("keydown", onModDragKeydown, true);
   }
 
-  function dragOver(event: DragEvent, index: number) {
-    if (dragIndex === null) return;
+  function modDragRows(): HTMLElement[] {
+    if (!modListEl) return [];
+    return Array.from(modListEl.querySelectorAll<HTMLElement>(":scope > .mod-row"));
+  }
+
+  function modDragElement(id: string): HTMLElement | null {
+    if (!modListEl) return null;
+    return modListEl.querySelector<HTMLElement>(`.mod-row[data-mod-id="${CSS.escape(id)}"]`);
+  }
+
+  /** 记录当前每一行的位置；拖动期间用缓存计算目标下标，避免每个 pointermove 都触发布局测量。 */
+  function measureModDrag() {
+    const drag = modDrag;
+    const dragged = drag ? modDragElement(drag.id) : null;
+    const previousTransform = dragged?.style.transform ?? "";
+    if (dragged) dragged.style.transform = "";
+    modDragMetrics = modDragRows().map((row) => {
+      const rect = row.getBoundingClientRect();
+      return { id: row.dataset.modId ?? "", top: rect.top, height: rect.height };
+    });
+    if (dragged) dragged.style.transform = previousTransform;
+  }
+
+  function applyModDragTransform(drag: ModDragState) {
+    const metric = modDragMetrics?.find((item) => item.id === drag.id);
+    const row = modDragElement(drag.id);
+    if (!metric || !row) return;
+    row.style.transform = `translateY(${modDragPointerY - drag.grabOffset - metric.top}px)`;
+  }
+
+  function stopModDragFrame() {
+    if (!modDragFrame) return;
+    cancelAnimationFrame(modDragFrame);
+    modDragFrame = 0;
+  }
+
+  function scheduleModDragFrame() {
+    if (modDragFrame) return;
+    modDragFrame = requestAnimationFrame(() => {
+      modDragFrame = 0;
+      applyModDragFrame();
+    });
+  }
+
+  function applyModDragFrame() {
+    const drag = modDrag;
+    if (!drag || !drag.active) return;
+    const metrics = modDragMetrics;
+    if (!metrics) return;
+    const others = metrics.filter((item) => item.id !== drag.id);
+    let insertAt = others.length;
+    for (let index = 0; index < others.length; index += 1) {
+      if (modDragPointerY < others[index].top + others[index].height / 2) {
+        insertAt = index;
+        break;
+      }
+    }
+    const next = drag.order.filter((id) => id !== drag.id);
+    next.splice(insertAt, 0, drag.id);
+    if (next.some((id, index) => id !== drag.order[index])) {
+      drag.order = next;
+      void tick().then(() => {
+        if (modDrag !== drag) return;
+        measureModDrag();
+        applyModDragTransform(drag);
+      });
+    }
+    applyModDragTransform(drag);
+  }
+
+  function moveModDrag(event: PointerEvent) {
+    const drag = modDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    if (!drag.active) {
+      if (Math.abs(event.clientY - drag.startY) < 4) return;
+      drag.active = true;
+      modDragPointerY = event.clientY;
+      measureModDrag();
+    } else {
+      modDragPointerY = event.clientY;
+    }
     event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
-    if (dropIndex !== index) dropIndex = index;
+    scheduleModDragFrame();
   }
 
-  function endDrag() {
-    dragIndex = null;
-    dropIndex = null;
-    lastDragEndAt = Date.now();
-  }
-
-  function dropOn(event: DragEvent, index: number) {
-    event.preventDefault();
-    const from = dragIndex;
-    endDrag();
-    if (from !== null && from !== index) void reorder(from, index);
+  function endModDrag(event: PointerEvent, cancelled = false) {
+    const drag = modDrag;
+    if (!drag || event.pointerId !== drag.pointerId) return;
+    const wasActive = drag.active;
+    const order = [...drag.order];
+    const row = modDragElement(drag.id);
+    if (row) row.style.transform = "";
+    stopModDragFrame();
+    modDragMetrics = null;
+    modDragPointerY = 0;
+    modDrag = null;
+    window.removeEventListener("keydown", onModDragKeydown, true);
+    try {
+      (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
+    } catch {
+      // 指针捕获已释放时忽略。
+    }
+    if (wasActive) lastDragEndAt = Date.now();
+    if (cancelled || !wasActive) return;
+    const original = detail.mods.map((mod) => mod.id);
+    if (order.some((id, index) => id !== original[index])) void commitModOrder(order);
   }
 
   async function confirmRemove() {
@@ -948,23 +1093,22 @@
   {#if modSearchActive && modSearchResults.length === 0}
     <p class="mod-search-empty">{t("没有匹配的 Mod")}</p>
   {:else}
-  <div class="mod-list">
+  <div class={`mod-list${modDrag?.active === true ? " mod-dragging" : ""}`} bind:this={modListEl}>
     {#each modSearchResults as { mod, index } (mod.id)}
       <div
         class="mod-row"
         class:disabled={!mod.enabled}
         class:selected={selectedModId === mod.id}
-        class:dragging={dragIndex === index}
-        class:drop-target={dropIndex === index && dragIndex !== null && dragIndex !== index}
+        class:dragging={modDrag?.active === true && modDrag.id === mod.id}
         role="button"
         tabindex="0"
-        draggable={!isBusy && !reordering && !modSearchActive}
+        data-mod-id={mod.id}
         onclick={(event) => selectMod(mod, event)}
         onkeydown={(event) => selectModKeydown(mod, event)}
-        ondragstart={(event) => beginDrag(event, index)}
-        ondragover={(event) => dragOver(event, index)}
-        ondrop={(event) => dropOn(event, index)}
-        ondragend={endDrag}
+        onpointerdown={(event) => beginModDrag(event, mod)}
+        onpointermove={moveModDrag}
+        onpointerup={(event) => endModDrag(event)}
+        onpointercancel={(event) => endModDrag(event, true)}
       >
         <div class="mod-grip" title={t("拖动调整顺序")} aria-hidden="true">
           <Icon name="grip" size={14} />
