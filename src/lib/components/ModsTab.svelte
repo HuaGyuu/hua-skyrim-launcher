@@ -318,6 +318,12 @@
       };
     }).sort((a, b) => (a.order ?? Number.POSITIVE_INFINITY) - (b.order ?? Number.POSITIVE_INFINITY));
   });
+  const selectedModActivePlugins = $derived(
+    selectedModPlugins.filter((plugin) => plugin.status !== "disabled")
+  );
+  const selectedModDisabledPlugins = $derived(
+    selectedModPlugins.filter((plugin) => plugin.status === "disabled")
+  );
   const conflictFiltered = $derived.by(() => {
     const all = conflictReport?.conflicts ?? [];
     const query = conflictQuery.trim().toLowerCase();
@@ -1985,7 +1991,7 @@
           class={`mod-plugin-list${modPluginCompact ? " mod-plugin-compact" : ""}${detailPluginDrag ? " mod-plugin-dragging" : ""}`}
           bind:this={modPluginListEl}
         >
-          {#each selectedModPlugins as plugin (plugin.name)}
+          {#each selectedModActivePlugins as plugin (plugin.name)}
             <div
               class={`mod-plugin-row${detailPluginDrag?.active === true && detailPluginDrag.name === plugin.name ? " dragging" : ""}`}
               role="listitem"
@@ -2030,6 +2036,28 @@
             </div>
           {/each}
         </div>
+        {#if selectedModDisabledPlugins.length > 0}
+          <div class="mod-plugin-disabled-head">
+            {t("已禁用的插件（{0}）", [selectedModDisabledPlugins.length])}
+          </div>
+          <div class={`mod-plugin-disabled-list${modPluginCompact ? " mod-plugin-compact" : ""}`}>
+            {#each selectedModDisabledPlugins as plugin (plugin.name)}
+              <div class="mod-plugin-row disabled-plugin">
+                <div class="mod-plugin-main">
+                  <span class="mod-plugin-name" title={plugin.name}>{plugin.name}</span>
+                </div>
+                <span class="tag">{plugin.kind}</span>
+                <button
+                  class="btn btn-sm"
+                  onclick={() => void togglePlugin(plugin, true)}
+                  disabled={pluginSaving}
+                >
+                  {t("启用")}
+                </button>
+              </div>
+            {/each}
+          </div>
+        {/if}
       {/if}
     </aside>
   {:else if conflictPanelOpen}
@@ -3648,6 +3676,34 @@
   }
 
   .mod-plugin-list.mod-plugin-compact .mod-plugin-meta {
+    display: none;
+  }
+
+  .mod-plugin-disabled-head {
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 10.5px;
+    font-weight: 600;
+  }
+
+  .mod-plugin-disabled-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-height: 0;
+    overflow-y: auto;
+    padding-right: 2px;
+  }
+
+  .mod-plugin-row.disabled-plugin {
+    opacity: 0.68;
+  }
+
+  .mod-plugin-disabled-list.mod-plugin-compact .mod-plugin-row {
+    padding: 4px 8px;
+  }
+
+  .mod-plugin-disabled-list.mod-plugin-compact .mod-plugin-meta {
     display: none;
   }
 
