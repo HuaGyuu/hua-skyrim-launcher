@@ -832,16 +832,26 @@
     if (!metrics) return;
     const ids = metrics.map((item) => item.id);
     const next = ids.filter((id) => id !== drag.id);
+    if (targetIndex < 0 || targetIndex > next.length) return;
     next.splice(targetIndex, 0, drag.id);
+    // 行高会随来源名、同名重复说明的换行而变化，必须按每行真实高度累加新布局，
+    // 否则把行平移到旧槽位顶部会让相邻行互相覆盖。
+    const gap = metrics.length > 1
+      ? Math.max(0, metrics[1].top - (metrics[0].top + metrics[0].height))
+      : 0;
+    let top = metrics[0].top;
     for (let index = 0; index < next.length; index += 1) {
       const id = next[index];
-      const row = pluginDragRowMap?.get(id);
-      if (!row) continue;
-      setPluginIndexText(row.querySelector<HTMLElement>(".plugin-index"), index);
-      if (id === drag.id) continue;
       const oldIndex = ids.indexOf(id);
-      const delta = metrics[index].top - metrics[oldIndex].top;
-      row.style.transform = delta === 0 ? "" : `translateY(${delta}px)`;
+      const row = pluginDragRowMap?.get(id);
+      if (row) {
+        setPluginIndexText(row.querySelector<HTMLElement>(".plugin-index"), index);
+        if (id !== drag.id) {
+          const delta = top - metrics[oldIndex].top;
+          row.style.transform = Math.abs(delta) < 0.01 ? "" : `translateY(${delta}px)`;
+        }
+      }
+      top += metrics[oldIndex].height + gap;
     }
   }
 
@@ -1035,22 +1045,31 @@
     if (!metrics) return;
     const names = metrics.map((item) => item.name);
     const next = names.filter((name) => name !== drag.name);
+    if (targetIndex < 0 || targetIndex > next.length) return;
     next.splice(targetIndex, 0, drag.name);
     const slots = detailPluginDragSlots();
     const activeNames = detailPluginDragActiveNames();
     const activeNext = next.filter((name) => activeNames.includes(name));
+    // 与插件顺序页一致：按每行真实高度累加新布局，兼容换行导致的变高行。
+    const gap = metrics.length > 1
+      ? Math.max(0, metrics[1].top - (metrics[0].top + metrics[0].height))
+      : 0;
+    let top = metrics[0].top;
     for (let index = 0; index < next.length; index += 1) {
       const name = next[index];
-      const row = detailPluginDragRowMap?.get(name);
-      if (!row) continue;
-      const activeIndex = activeNext.indexOf(name);
-      if (activeIndex >= 0 && activeIndex < slots.length) {
-        setModPluginOrderText(row.querySelector<HTMLElement>(".mod-plugin-order"), slots[activeIndex]);
-      }
-      if (name === drag.name) continue;
       const oldIndex = names.indexOf(name);
-      const delta = metrics[index].top - metrics[oldIndex].top;
-      row.style.transform = delta === 0 ? "" : `translateY(${delta}px)`;
+      const row = detailPluginDragRowMap?.get(name);
+      if (row) {
+        const activeIndex = activeNext.indexOf(name);
+        if (activeIndex >= 0 && activeIndex < slots.length) {
+          setModPluginOrderText(row.querySelector<HTMLElement>(".mod-plugin-order"), slots[activeIndex]);
+        }
+        if (name !== drag.name) {
+          const delta = top - metrics[oldIndex].top;
+          row.style.transform = Math.abs(delta) < 0.01 ? "" : `translateY(${delta}px)`;
+        }
+      }
+      top += metrics[oldIndex].height + gap;
     }
   }
 
