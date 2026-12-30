@@ -171,6 +171,15 @@
   let pluginListEl = $state<HTMLElement | null>(null);
   let pluginDisabledListEl = $state<HTMLElement | null>(null);
   let pluginDisabledExpanded = $state(false);
+  type PluginDisabledResizeState = {
+    pointerId: number;
+    startY: number;
+    startHeight: number;
+    minHeight: number;
+    maxHeight: number;
+  };
+  let pluginDisabledHeight = $state<number | null>(null);
+  let pluginDisabledResize = $state<PluginDisabledResizeState | null>(null);
   let modPluginListEl = $state<HTMLElement | null>(null);
   let modPluginDisabledListEl = $state<HTMLElement | null>(null);
   let flashPluginName = $state<string | null>(null);
@@ -647,6 +656,75 @@
       flashDetailPluginName = null;
       flashDetailPluginTimer = 0;
     }, 1500);
+  }
+
+  function pluginDisabledLimit(): { minHeight: number; maxHeight: number } {
+    const list = pluginDisabledListEl;
+    const active = pluginListEl;
+    if (!list || !active) return { minHeight: 88, maxHeight: 88 };
+    const height = list.getBoundingClientRect().height;
+    const activeHeight = active.getBoundingClientRect().height;
+    return {
+      minHeight: 88,
+      maxHeight: Math.max(88, height + Math.max(0, activeHeight - 64))
+    };
+  }
+
+  function beginPluginDisabledResize(event: PointerEvent) {
+    if (event.button !== 0) return;
+    const list = pluginDisabledListEl;
+    const active = pluginListEl;
+    if (!list || !active) return;
+    const startHeight = list.getBoundingClientRect().height;
+    const activeHeight = active.getBoundingClientRect().height;
+    pluginDisabledResize = {
+      pointerId: event.pointerId,
+      startY: event.clientY,
+      startHeight,
+      minHeight: 88,
+      maxHeight: Math.max(88, startHeight + Math.max(0, activeHeight - 64))
+    };
+    try {
+      (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    } catch {
+      // 指针捕获失败时仍可通过冒泡收到移动事件。
+    }
+    event.preventDefault();
+  }
+
+  function movePluginDisabledResize(event: PointerEvent) {
+    const resize = pluginDisabledResize;
+    if (!resize || event.pointerId !== resize.pointerId) return;
+    const next = Math.min(
+      resize.maxHeight,
+      Math.max(resize.minHeight, resize.startHeight - (event.clientY - resize.startY))
+    );
+    pluginDisabledHeight = Math.round(next);
+    event.preventDefault();
+  }
+
+  function endPluginDisabledResize(event: PointerEvent) {
+    const resize = pluginDisabledResize;
+    if (!resize || event.pointerId !== resize.pointerId) return;
+    pluginDisabledResize = null;
+    try {
+      (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
+    } catch {
+      // 指针捕获已释放时忽略。
+    }
+  }
+
+  function onPluginDisabledResizeKeydown(event: KeyboardEvent) {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    const list = pluginDisabledListEl;
+    if (!list) return;
+    event.preventDefault();
+    const limits = pluginDisabledLimit();
+    const current = list.getBoundingClientRect().height;
+    const delta = event.key === "ArrowUp" ? 16 : -16;
+    pluginDisabledHeight = Math.round(
+      Math.min(limits.maxHeight, Math.max(limits.minHeight, current + delta))
+    );
   }
 
   function showModConflicts(mod: ModEntry) {
@@ -2187,7 +2265,10 @@
       {/if}
     </aside>
   {:else if conflictPanelOpen}
-    <aside class="panel conflict-panel" aria-label={t("Mod 面板")}>
+    <aside
+      class={`panel conflict-panel${conflictTab === "plugins" && pluginDisabledExpanded && (pluginReport?.disabled.length ?? 0) > 0 ? " plugin-pane-open" : ""}${pluginDisabledResize ? " resizing" : ""}`}
+      aria-label={t("Mod 面板")}
+    >
       <div class="conflict-panel-head">
         <div class="conflict-panel-title">
           <strong>{t("Mod 面板")}</strong>
@@ -2475,14 +2556,28 @@
                 aria-controls="plugin-disabled-list"
                 aria-label={pluginDisabledExpanded ? t("收起已禁用的插件") : t("展开已禁用的插件")}
               >
-                <Icon name={pluginDisabledExpanded ? "chevronUp" : "chevronDown"} size={11} />
+                <Icon name={pluginDisabledExpanded ? "chevronDown" : "chevronUp"} size={11} />
                 {pluginDisabledExpanded ? t("收起") : t("展开")}
               </button>
             </div>
             {#if pluginDisabledExpanded}
+              <button
+                type="button"
+                class={`plugin-disabled-resize${pluginDisabledResize ? " resizing" : ""}`}
+                aria-label={t("拖动调节已禁用插件列表高度")}
+                onpointerdown={beginPluginDisabledResize}
+                onpointermove={movePluginDisabledResize}
+                onpointerup={endPluginDisabledResize}
+                onpointercancel={endPluginDisabledResize}
+                onlostpointercapture={endPluginDisabledResize}
+                onkeydown={onPluginDisabledResizeKeydown}
+              >
+                <span aria-hidden="true"></span>
+              </button>
               <div
                 id="plugin-disabled-list"
                 class={`plugin-disabled-list${pluginCompact ? " plugin-compact" : ""}`}
+                style={pluginDisabledHeight !== null ? `height: ${pluginDisabledHeight}px` : undefined}
                 bind:this={pluginDisabledListEl}
               >
                 {#each pluginReport.disabled as entry (entry.name)}
@@ -3470,20 +3565,65 @@
     outline: none;
   }
 
+  .conflict-panel.plugin-pane-open {
+    height: calc(100vh - 68px);
+  }
+
+  .conflict-panel.resizing {
+    user-select: none;
+  }
+
   .conflict-list.plugin-disabled-open {
-    max-height: 18vh;
+    flex: 1 1 0;
+    min-height: 64px;
+    max-height: none;
   }
 
   .plugin-disabled-list {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    height: 46vh;
-    max-height: 46vh;
-    min-height: 0;
+    flex: 0 1 auto;
+    height: 32vh;
+    min-height: 88px;
     overflow-y: auto;
     overscroll-behavior: contain;
     padding-right: 2px;
+  }
+
+  .plugin-disabled-resize {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 14px;
+    margin: -3px 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: ns-resize;
+    touch-action: none;
+  }
+
+  .plugin-disabled-resize span {
+    display: block;
+    width: 42px;
+    height: 4px;
+    border-radius: 99px;
+    background: var(--border);
+    transition: width 0.16s ease, background 0.16s ease;
+  }
+
+  .plugin-disabled-resize:hover span,
+  .plugin-disabled-resize:focus-visible span,
+  .plugin-disabled-resize.resizing span {
+    width: 58px;
+    background: rgba(var(--accent-rgb), 0.65);
+  }
+
+  .plugin-disabled-resize:focus-visible {
+    outline: none;
   }
 
   .disabled-plugin {
