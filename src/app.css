@@ -1148,6 +1148,11 @@ p {
   animation: page-in 0.45s var(--ease-out) both;
 }
 
+/* 侧栏占满可用窗口高度时，底部留白同样收到 14px，避免滚到页底把侧栏顶进标题栏。 */
+.instance-page:has(.mods-layout.conflict-open) {
+  padding-bottom: 14px;
+}
+
 .instance-head {
   display: flex;
   align-items: flex-start;

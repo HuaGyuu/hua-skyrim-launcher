@@ -3008,7 +3008,8 @@
     flex-direction: column;
     gap: 9px;
     min-width: 0;
-    max-height: calc(100vh - 40px);
+    /* 40px 标题栏 + 上下各 14px 留白：粘性侧栏的底边始终留在窗口内。 */
+    max-height: calc(100vh - 68px);
     padding: 14px 13px 12px;
   }
 
