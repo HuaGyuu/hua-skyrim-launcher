@@ -24,15 +24,13 @@ The default look is a white base with a Skyrim blue accent. In Settings you can 
 
 ![Light home screen](docs/screenshots/home-light.png)
 
-![Light instance page](docs/screenshots/instance-light.png)
+![Instance Mods page: Mod panel and file conflicts](docs/screenshots/instance-mods-light.png)
 
-![Choosing a save source when creating an instance](docs/screenshots/create-instance.png)
+![Mod browser (Nexus Mods)](docs/screenshots/mod-browser-light.png)
 
-![Importing saves from another instance](docs/screenshots/saves-import.png)
+![Mod details: tags, gallery and languages](docs/screenshots/mod-detail-light.png)
 
-![Light settings page](docs/screenshots/settings-light.png)
-
-![Dark settings page](docs/screenshots/settings-dark.png)
+![Playtime statistics: daily playtime chart](docs/screenshots/play-stats-light.png)
 
 ## Features
 

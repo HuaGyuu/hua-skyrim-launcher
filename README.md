@@ -23,15 +23,13 @@
 
 ![浅色首页](docs/screenshots/home-light.png)
 
-![浅色实例页](docs/screenshots/instance-light.png)
+![实例 Mod 页：Mod 面板与文件冲突](docs/screenshots/instance-mods-light.png)
 
-![新建实例时选择存档来源](docs/screenshots/create-instance.png)
+![Mod 浏览（Nexus Mods）](docs/screenshots/mod-browser-light.png)
 
-![从其他实例导入存档](docs/screenshots/saves-import.png)
+![Mod 详情：标签、图集与语言](docs/screenshots/mod-detail-light.png)
 
-![浅色设置页](docs/screenshots/settings-light.png)
-
-![深色设置页](docs/screenshots/settings-dark.png)
+![游玩统计：每日游玩时长折线图](docs/screenshots/play-stats-light.png)
 
 ## 功能
 
