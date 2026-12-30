@@ -169,7 +169,14 @@
   let pluginDuplicateOnly = $state(false);
   let pluginLimit = $state(500);
   let pluginListEl = $state<HTMLElement | null>(null);
+  let pluginDisabledListEl = $state<HTMLElement | null>(null);
   let modPluginListEl = $state<HTMLElement | null>(null);
+  let modPluginDisabledListEl = $state<HTMLElement | null>(null);
+  let flashPluginName = $state<string | null>(null);
+  let flashPluginTimer = 0;
+  let modPluginQuery = $state("");
+  let flashDetailPluginName = $state<string | null>(null);
+  let flashDetailPluginTimer = 0;
   let pluginSaving = $state(false);
 
   type PluginDragState = {
@@ -324,6 +331,13 @@
   const selectedModDisabledPlugins = $derived(
     selectedModPlugins.filter((plugin) => plugin.status === "disabled")
   );
+  const modPluginSearchTerm = $derived(modPluginQuery.trim().toLowerCase());
+  const modPluginSearchActive = $derived(modPluginSearchTerm.length > 0);
+  const modPluginSearchMatches = $derived.by(() => {
+    const query = modPluginSearchTerm;
+    if (!query) return [];
+    return selectedModPlugins.filter((plugin) => plugin.name.toLowerCase().includes(query));
+  });
   const conflictFiltered = $derived.by(() => {
     const all = conflictReport?.conflicts ?? [];
     const query = conflictQuery.trim().toLowerCase();
@@ -344,21 +358,27 @@
   );
   const pluginFiltered = $derived.by(() => {
     const all = pluginReport?.entries ?? [];
-    const query = pluginQuery.trim().toLowerCase();
-    return all.filter((entry) => {
-      if (pluginDuplicateOnly && !entry.duplicate) return false;
-      if (!query) return true;
-      return (
+    return all.filter((entry) => !pluginDuplicateOnly || entry.duplicate);
+  });
+  const pluginVisible = $derived(pluginFiltered.slice(0, pluginLimit));
+  const pluginSearchTerm = $derived(pluginQuery.trim().toLowerCase());
+  const pluginSearchActive = $derived(pluginSearchTerm.length > 0);
+  const pluginSearchMatches = $derived.by(() => {
+    const query = pluginSearchTerm;
+    if (!query) return [];
+    const active = (pluginReport?.entries ?? []).map((entry) => ({ entry, disabled: false }));
+    const disabled = (pluginReport?.disabled ?? []).map((entry) => ({ entry, disabled: true }));
+    return [...active, ...disabled].filter(
+      ({ entry }) =>
         entry.name.toLowerCase().includes(query) ||
         (entry.sourceModName ?? "").toLowerCase().includes(query) ||
         entry.providerModNames.some((name) => name.toLowerCase().includes(query))
-      );
-    });
+    );
   });
-  const pluginVisible = $derived(pluginFiltered.slice(0, pluginLimit));
-  const pluginCanDrag = $derived(
-    pluginQuery.trim() === "" && !pluginDuplicateOnly && !pluginSaving
+  const pluginSearchTotal = $derived(
+    (pluginReport?.entries.length ?? 0) + (pluginReport?.disabled.length ?? 0)
   );
+  const pluginCanDrag = $derived(!pluginDuplicateOnly && !pluginSaving);
   const presetSignature = $derived(
     [conflictSignature, pluginSignature, detail.mods.map((mod) => mod.id).join(",")].join("|")
   );
@@ -544,6 +564,7 @@
     }
     if (Date.now() - lastDragEndAt < 250) return;
     selectedModId = selectedModId === mod.id ? null : mod.id;
+    modPluginQuery = "";
     if (selectedModId) setSidebarOpen(true);
   }
 
@@ -571,8 +592,60 @@
     }, 1500);
   }
 
+  async function jumpToPluginSearchResult(name: string, disabled: boolean) {
+    pluginQuery = "";
+    const key = name.toLowerCase();
+    if (disabled) {
+      await tick();
+      const row =
+        pluginDisabledListEl?.querySelector<HTMLElement>(
+          `[data-plugin-name="${CSS.escape(name)}"]`
+        ) ?? null;
+      row?.scrollIntoView({ block: "center", behavior: "smooth" });
+    } else {
+      const entry = pluginReport?.entries.find((item) => item.name.toLowerCase() === key);
+      if (entry) {
+        if (entry.index > pluginLimit) pluginLimit = entry.index;
+        if (pluginDuplicateOnly && !entry.duplicate) pluginDuplicateOnly = false;
+      }
+      await tick();
+      const row =
+        pluginListEl?.querySelector<HTMLElement>(
+          `[data-plugin-name="${CSS.escape(name)}"]`
+        ) ?? null;
+      row?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+    flashPluginName = key;
+    if (flashPluginTimer) clearTimeout(flashPluginTimer);
+    flashPluginTimer = window.setTimeout(() => {
+      flashPluginName = null;
+      flashPluginTimer = 0;
+    }, 1500);
+  }
+
+  async function jumpToDetailPluginResult(name: string) {
+    modPluginQuery = "";
+    await tick();
+    const key = name.toLowerCase();
+    const plugin = selectedModPlugins.find((item) => item.name.toLowerCase() === key);
+    const disabled = plugin?.status === "disabled";
+    const container = disabled ? modPluginDisabledListEl : modPluginListEl;
+    const row =
+      container?.querySelector<HTMLElement>(
+        `[data-mod-plugin-name="${CSS.escape(name)}"]`
+      ) ?? null;
+    row?.scrollIntoView({ block: "center", behavior: "smooth" });
+    flashDetailPluginName = key;
+    if (flashDetailPluginTimer) clearTimeout(flashDetailPluginTimer);
+    flashDetailPluginTimer = window.setTimeout(() => {
+      flashDetailPluginName = null;
+      flashDetailPluginTimer = 0;
+    }, 1500);
+  }
+
   function showModConflicts(mod: ModEntry) {
     selectedModId = null;
+    modPluginQuery = "";
     conflictScope = mod.id;
     conflictTab = "files";
     setSidebarOpen(true);
@@ -704,17 +777,16 @@
   const PLUGIN_DRAG_SCROLL_MAX_STEP = 18;
 
   function findPluginDragScrollContainer(): HTMLElement | null {
-    let node: HTMLElement | null = pluginListEl;
-    while (node) {
-      const overflowY = getComputedStyle(node).overflowY;
-      if (
-        (overflowY === "auto" || overflowY === "scroll") &&
-        node.scrollHeight > node.clientHeight + 1
-      ) {
-        return node;
-      }
-      node = node.parentElement;
+    const node = pluginListEl;
+    if (!node) return null;
+    const overflowY = getComputedStyle(node).overflowY;
+    if (
+      (overflowY === "auto" || overflowY === "scroll") &&
+      node.scrollHeight > node.clientHeight + 1
+    ) {
+      return node;
     }
+    // 列表自身不可滚动时不要向祖先查找，否则会把整个 Mod 页面滚走。
     return null;
   }
 
@@ -960,17 +1032,16 @@
   const DETAIL_PLUGIN_DRAG_SCROLL_MAX_STEP = 18;
 
   function findDetailPluginDragScrollContainer(): HTMLElement | null {
-    let node: HTMLElement | null = modPluginListEl;
-    while (node) {
-      const overflowY = getComputedStyle(node).overflowY;
-      if (
-        (overflowY === "auto" || overflowY === "scroll") &&
-        node.scrollHeight > node.clientHeight + 1
-      ) {
-        return node;
-      }
-      node = node.parentElement;
+    const node = modPluginListEl;
+    if (!node) return null;
+    const overflowY = getComputedStyle(node).overflowY;
+    if (
+      (overflowY === "auto" || overflowY === "scroll") &&
+      node.scrollHeight > node.clientHeight + 1
+    ) {
+      return node;
     }
+    // 详情插件列表不可滚动时同样只停止自动滚动，不把祖先页面卷进来。
     return null;
   }
 
@@ -1959,7 +2030,7 @@
       </div>
 
       <div class="mod-detail-actions">
-        <button class="btn btn-sm" onclick={() => (selectedModId = null)}>
+        <button class="btn btn-sm" onclick={() => { selectedModId = null; modPluginQuery = ""; }}>
           <Icon name="back" size={13} />{t("返回 Mod 面板")}
         </button>
         {#if selectedModConflict && selectedModConflict.conflictCount > 0}
@@ -1987,13 +2058,56 @@
       {#if selectedMod.plugins.length === 0}
         <p class="conflict-empty">{t("这个 Mod 没有包含插件")}</p>
       {:else}
+        <div class="plugin-search-wrap">
+          <div class="mod-search-row">
+            <span class="mod-search-icon"><Icon name="search" size={14} /></span>
+            <input
+              class="conflict-search plugin-search-input"
+              type="search"
+              placeholder={t("搜索插件名称…")}
+              aria-label={t("搜索插件")}
+              bind:value={modPluginQuery}
+            />
+          </div>
+          {#if modPluginSearchActive}
+            <div
+              class="mod-search-results plugin-search-results"
+              role="listbox"
+              aria-label={t("插件搜索结果")}
+            >
+              <div class="mod-search-results-head">
+                {t("找到 {0} / {1} 个插件", [modPluginSearchMatches.length, selectedMod.plugins.length])}
+              </div>
+              {#if modPluginSearchMatches.length === 0}
+                <p class="mod-search-empty">{t("没有匹配的插件")}</p>
+              {:else}
+                {#each modPluginSearchMatches as plugin (plugin.name)}
+                  <button
+                    type="button"
+                    class="mod-search-result"
+                    onclick={() => void jumpToDetailPluginResult(plugin.name)}
+                  >
+                    <span class="mod-search-result-index">
+                      {plugin.order !== null ? String(plugin.order).padStart(2, "0") : "—"}
+                    </span>
+                    <span class="mod-search-result-name">{plugin.name}</span>
+                    <span class="tag">{plugin.kind}</span>
+                    {#if plugin.status === "disabled"}
+                      <span class="tag">{t("已禁用")}</span>
+                    {/if}
+                  </button>
+                {/each}
+              {/if}
+            </div>
+          {/if}
+        </div>
         <div
           class={`mod-plugin-list${modPluginCompact ? " mod-plugin-compact" : ""}${detailPluginDrag ? " mod-plugin-dragging" : ""}`}
           bind:this={modPluginListEl}
         >
           {#each selectedModActivePlugins as plugin (plugin.name)}
             <div
-              class={`mod-plugin-row${detailPluginDrag?.active === true && detailPluginDrag.name === plugin.name ? " dragging" : ""}`}
+              class={`mod-plugin-row${detailPluginDrag?.active === true && detailPluginDrag.name === plugin.name ? " dragging" : ""}${flashDetailPluginName === plugin.name.toLowerCase() ? " flash" : ""}`}
               role="listitem"
               data-mod-plugin-name={plugin.name}
               onpointerdown={(event) => beginDetailPluginDrag(event, plugin.name, plugin.order)}
@@ -2040,9 +2154,15 @@
           <div class="mod-plugin-disabled-head">
             {t("已禁用的插件（{0}）", [selectedModDisabledPlugins.length])}
           </div>
-          <div class={`mod-plugin-disabled-list${modPluginCompact ? " mod-plugin-compact" : ""}`}>
+          <div
+            class={`mod-plugin-disabled-list${modPluginCompact ? " mod-plugin-compact" : ""}`}
+            bind:this={modPluginDisabledListEl}
+          >
             {#each selectedModDisabledPlugins as plugin (plugin.name)}
-              <div class="mod-plugin-row disabled-plugin">
+              <div
+                class={`mod-plugin-row disabled-plugin${flashDetailPluginName === plugin.name.toLowerCase() ? " flash" : ""}`}
+                data-mod-plugin-name={plugin.name}
+              >
                 <div class="mod-plugin-main">
                   <span class="mod-plugin-name" title={plugin.name}>{plugin.name}</span>
                 </div>
@@ -2215,7 +2335,7 @@
           </p>
           <div class="plugin-actions">
             <span class="muted">
-              {pluginCanDrag ? t("拖动排序，松手即保存") : t("清空搜索并取消「只看同名重复」后可拖动排序")}
+              {pluginCanDrag ? t("拖动排序，松手即保存") : t("取消「只看同名重复」后可拖动排序")}
             </span>
             <div class="plugin-action-buttons">
               <button
@@ -2233,13 +2353,48 @@
               {/if}
             </div>
           </div>
-          <input
-            class="conflict-search"
-            type="search"
-            placeholder={t("搜索插件或 Mod 名…")}
-            aria-label={t("搜索插件或 Mod 名")}
-            bind:value={pluginQuery}
-          />
+          <div class="plugin-search-wrap">
+            <div class="mod-search-row">
+              <span class="mod-search-icon"><Icon name="search" size={14} /></span>
+              <input
+                class="conflict-search plugin-search-input"
+                type="search"
+                placeholder={t("搜索插件或 Mod 名…")}
+                aria-label={t("搜索插件或 Mod 名")}
+                bind:value={pluginQuery}
+              />
+            </div>
+            {#if pluginSearchActive}
+              <div
+                class="mod-search-results plugin-search-results"
+                role="listbox"
+                aria-label={t("插件搜索结果")}
+              >
+                <div class="mod-search-results-head">
+                  {t("找到 {0} / {1} 个插件", [pluginSearchMatches.length, pluginSearchTotal])}
+                </div>
+                {#if pluginSearchMatches.length === 0}
+                  <p class="mod-search-empty">{t("没有匹配的插件")}</p>
+                {:else}
+                  {#each pluginSearchMatches as match (`${match.disabled ? "d" : "a"}:${match.entry.name}`)}
+                    <button
+                      type="button"
+                      class="mod-search-result"
+                      onclick={() => void jumpToPluginSearchResult(match.entry.name, match.disabled)}
+                    >
+                      <span class="mod-search-result-index">
+                        {match.disabled ? "—" : String(match.entry.index).padStart(2, "0")}
+                      </span>
+                      <span class="mod-search-result-name">{match.entry.name}</span>
+                      {#if match.disabled}
+                        <span class="tag">{t("已禁用")}</span>
+                      {/if}
+                    </button>
+                  {/each}
+                {/if}
+              </div>
+            {/if}
+          </div>
           <label class="conflict-check">
             <input type="checkbox" bind:checked={pluginDuplicateOnly} />
             {t("只看同名重复")}
@@ -2253,10 +2408,11 @@
             >
               {#each pluginVisible as entry (entry.index)}
                 <div
-                  class={`plugin-row${entry.duplicate ? " duplicate" : ""}${pluginDrag?.active === true && pluginDrag.id === entry.index - 1 ? " dragging" : ""}`}
+                  class={`plugin-row${entry.duplicate ? " duplicate" : ""}${pluginDrag?.active === true && pluginDrag.id === entry.index - 1 ? " dragging" : ""}${flashPluginName === entry.name.toLowerCase() ? " flash" : ""}`}
                   role="listitem"
                   data-plugin-key={entry.index - 1}
                   data-plugin-order={entry.index}
+                  data-plugin-name={entry.name}
                   onpointerdown={(event) => beginPluginDrag(event, entry.index - 1)}
                   onpointermove={movePluginDrag}
                   onpointerup={(event) => endPluginDrag(event)}
@@ -2304,9 +2460,15 @@
           {/if}
           {#if pluginReport.disabled.length > 0}
             <div class="plugin-disabled-head">{t("已禁用的插件（{0}）", [pluginReport.disabled.length])}</div>
-            <div class={`plugin-disabled-list${pluginCompact ? " plugin-compact" : ""}`}>
+            <div
+              class={`plugin-disabled-list${pluginCompact ? " plugin-compact" : ""}`}
+              bind:this={pluginDisabledListEl}
+            >
               {#each pluginReport.disabled as entry (entry.name)}
-                <div class="plugin-row disabled-plugin">
+                <div
+                  class={`plugin-row disabled-plugin${flashPluginName === entry.name.toLowerCase() ? " flash" : ""}`}
+                  data-plugin-name={entry.name}
+                >
                   <div class="plugin-main">
                     <div class="plugin-name-line">
                       <span class="plugin-name">{entry.name}</span>
@@ -2945,6 +3107,25 @@
     cursor: pointer;
   }
 
+  .plugin-search-wrap {
+    position: relative;
+    z-index: 40;
+    flex: 0 0 auto;
+    width: 100%;
+  }
+
+  .plugin-search-input {
+    padding-left: 32px;
+  }
+
+  .plugin-search-results .mod-search-result-name {
+    flex: 1;
+  }
+
+  .plugin-search-results .tag {
+    flex: 0 0 auto;
+  }
+
   .conflict-scope {
     display: flex;
     align-items: center;
@@ -2999,6 +3180,7 @@
     min-height: 0;
     max-height: 55vh;
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding-right: 2px;
   }
 
@@ -3241,6 +3423,10 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
+    max-height: 220px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 2px;
   }
 
   .disabled-plugin {
@@ -3626,6 +3812,7 @@
     gap: 5px;
     min-height: 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding-right: 2px;
   }
 
@@ -3691,7 +3878,9 @@
     flex-direction: column;
     gap: 5px;
     min-height: 0;
+    max-height: 220px;
     overflow-y: auto;
+    overscroll-behavior: contain;
     padding-right: 2px;
   }
 
@@ -3729,5 +3918,10 @@
 
   .mod-plugin-row .tag {
     flex: 0 0 auto;
+  }
+
+  .plugin-row.flash,
+  .mod-plugin-row.flash {
+    animation: mod-flash 1.3s ease-out;
   }
 </style>

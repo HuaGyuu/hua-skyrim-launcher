@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use crate::error::{AppError, AppResult, ResultExt};
 
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-pub const USER_AGENT: &str = "Hua-Skyrim-Launcher/0.2.19";
+pub const USER_AGENT: &str = "Hua-Skyrim-Launcher/0.2.20";
 
 #[derive(Debug, Clone)]
 pub struct HttpResponse {

@@ -1126,5 +1126,10 @@
   "紧凑模式": "Compact mode",
   "紧凑模式：只显示序号与 Mod 名称": "Compact mode: show only the index and mod name",
   "紧凑模式：只显示序号与插件名称": "Compact mode: show only the index and plugin name",
-  "紧凑模式：只显示插件名称与类型": "Compact mode: show only plugin name and type"
+  "紧凑模式：只显示插件名称与类型": "Compact mode: show only plugin name and type",
+  "取消「只看同名重复」后可拖动排序": "Turn off \"Only show duplicate names\" to drag-sort",
+  "找到 {0} / {1} 个插件": "Found {0} / {1} plugins",
+  "插件搜索结果": "Plugin search results",
+  "搜索插件": "Search plugins",
+  "搜索插件名称…": "Search plugin name…"
 }
