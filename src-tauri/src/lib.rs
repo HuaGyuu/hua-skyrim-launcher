@@ -5,6 +5,7 @@ mod conflicts;
 mod datadir;
 mod diagnostics;
 mod error;
+mod favorites;
 mod fomod;
 mod http;
 mod i18n;
@@ -139,6 +140,13 @@ pub fn run() {
             commands::clear_mod_browser_secret,
             commands::nexus_search_mods,
             commands::nexus_list_categories,
+            commands::nexus_list_tags,
+            commands::nexus_list_languages,
+            commands::nexus_random_mods,
+            commands::list_mod_favorites,
+            commands::create_mod_favorite_collection,
+            commands::delete_mod_favorite_collection,
+            commands::set_mod_favorite_collections,
             commands::nexus_get_mod,
             commands::nexus_list_mod_files,
             commands::nexus_get_dependencies,

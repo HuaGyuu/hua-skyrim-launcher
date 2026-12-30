@@ -4,8 +4,9 @@
     size?: number;
     stroke?: number;
     className?: string;
+    filled?: boolean;
   };
-  let { name = "circle", size = 20, stroke = 1.8, className = "" }: Props = $props();
+  let { name = "circle", size = 20, stroke = 1.8, className = "", filled = false }: Props = $props();
 
   const paths: Record<string, string> = {
     circle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z",
@@ -37,6 +38,10 @@
     database:
       "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6",
     search: "M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM17 17l4 4",
+    heart:
+      "M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8z",
+    shuffle: "M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5",
+    tag: "M20.59 13.41 13.42 20.58a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82zM7 7h.01",
     spark: "M12 3l2.2 6.8L21 12l-6.8 2.2L12 21l-2.2-6.8L3 12l6.8-2.2z",
     save: "M5 3h11l3 3v15H5zM8 3v6h8V3M8 21v-7h8v7",
     copy: "M8 8h11v11H8zM5 16V5h11",
@@ -57,7 +62,7 @@
   width={size}
   height={size}
   viewBox="0 0 24 24"
-  fill={name === "play" || name === "stop" ? "currentColor" : "none"}
+  fill={filled || name === "play" || name === "stop" ? "currentColor" : "none"}
   stroke={name === "play" || name === "stop" ? "none" : "currentColor"}
   stroke-width={stroke}
   stroke-linecap="round"

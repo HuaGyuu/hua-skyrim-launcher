@@ -9,6 +9,7 @@ import type {
   Dashboard,
   DownloadedUpdate,
   ErrorCenterReport,
+  FavoriteCollection,
   ImportSavesResult,
   InstanceDetail,
   LaunchResult,
@@ -19,6 +20,7 @@ import type {
   NexusDependencyGroup,
   NexusFileVersion,
   NexusModDetail,
+  NexusModSummary,
   NexusSearchResult,
   OrderSnapshot,
   PlayStats,
@@ -177,10 +179,31 @@ export const api = {
     pageSize?: number;
     includeAdult?: boolean;
     onlyModManagers?: boolean;
-    category?: string;
+    categories?: string[];
+    tags?: string[];
+    languages?: string[];
   }) => call<NexusSearchResult>("nexus_search_mods", params),
   nexusListCategories: (includeAdult = false) =>
     call<NexusCategory[]>("nexus_list_categories", { includeAdult }),
+  nexusListTags: (includeAdult = false) =>
+    call<NexusCategory[]>("nexus_list_tags", { includeAdult }),
+  nexusListLanguages: (includeAdult = false) =>
+    call<NexusCategory[]>("nexus_list_languages", { includeAdult }),
+  nexusRandomMods: (includeAdult = false) =>
+    call<NexusSearchResult>("nexus_random_mods", { includeAdult }),
+  listModFavorites: () => call<FavoriteCollection[]>("list_mod_favorites"),
+  createModFavoriteCollection: (name: string) =>
+    call<FavoriteCollection[]>("create_mod_favorite_collection", { name }),
+  deleteModFavoriteCollection: (collectionId: string) =>
+    call<FavoriteCollection[]>("delete_mod_favorite_collection", { collectionId }),
+  setModFavoriteCollections: (
+    modSummary: NexusModSummary,
+    collectionIds: string[]
+  ) =>
+    call<FavoriteCollection[]>("set_mod_favorite_collections", {
+      modSummary,
+      collectionIds
+    }),
   nexusGetMod: (modId: string) => call<NexusModDetail>("nexus_get_mod", { modId }),
   nexusListModFiles: (params: {
     modUid: string;

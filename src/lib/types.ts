@@ -527,6 +527,7 @@ export type NexusModDetail = {
   description: string;
   category: string;
   tags: string[];
+  languages: string[];
   downloads: number;
   endorsements: number;
   thumbnailUrl: string;
@@ -536,6 +537,17 @@ export type NexusModDetail = {
   status: string;
   mainFileVersion: NexusMainFile | null;
   url: string;
+};
+
+export type FavoriteMod = NexusModSummary & {
+  addedAt: number;
+};
+
+export type FavoriteCollection = {
+  id: string;
+  name: string;
+  createdAt: number;
+  mods: FavoriteMod[];
 };
 
 export type NexusFileVersion = {

@@ -13,7 +13,7 @@
 每个实例拥有独立的 Mod、存档、INI、插件列表和根目录层。启动时通过 SKSE 进入对应的实例，
 不会把当前实例的 Mod 文件写回共享本体，也不会与其他实例共用存档。
 
-> 当前版本：`0.2.9` · 许可证：GPL-3.0-or-later · 平台：Windows 10/11 x64
+> 当前版本：`0.2.10` · 许可证：GPL-3.0-or-later · 平台：Windows 10/11 x64
 >
 > 发布页与安装包：[github.com/HuaGyuu/hua-skyrim-launcher/releases](https://github.com/HuaGyuu/hua-skyrim-launcher/releases)
 
@@ -58,7 +58,7 @@
 - **ENB / Community Shaders 预设一键切换**：在 Mod 页右侧「Mod 面板 → 预设」页签里，把当前的 Mod 启用状态、顺序和插件顺序保存成「预设」（可标为 ENB / Community Shaders / 自定义并写备注）；页签内可搜索、切换、重命名、用当前状态覆盖或删除预设（「使用中」标出当前预设）。点「切换」即可一键切换整套开关与排序；切换前会自动把原状态存成一份排序快照。
 - **复制实例**：实例设置页的「复制这个实例」会把当前实例的 Mod、存档、配置与排序快照复制成一个新实例，名称在原名称后加「（复制）」。点击后会先弹出确认框。
 - **外部工具与行为引擎（Pandora）**：实例页的「工具」页签可以登记外部程序（名称、可执行文件、参数、工作目录），点「运行」会用当前实例的 USVFS 环境启动它（看到的 Mod 与插件列表和启动游戏时一致），并显示运行状态、退出码与日志。点「一键下载并安装 Pandora」会从 GitHub 下载 Pandora Behaviour Engine 最新版到实例的 `tools\pandora` 目录，自动登记为工具并预填 `-o {overwrite} --tesv {base}`：在 Pandora 里勾选 SkyParkour 等补丁并点 Launch，生成的行为文件写入实例 `overwrite`，下次启动游戏生效。工具与游戏不能同时运行。
-- **Mod 浏览（Nexus Mods）**：左侧导航新增「Mod 浏览」页，内含「浏览 Mod」与独立的「设置」子页。可在启动器内搜索、排序、按分类筛选 Nexus Mods，查看详情（含 Mod 图集与 Nexus 声明的前置 Mod 列表）、文件列表与前置依赖。搜索与详情无需 API Key；读取文件列表和解析前置依赖需要在「Mod 浏览 → 设置」填写 Nexus 个人 API Key（设置里有「前往申请 API Key」按钮，点击在浏览器打开 Nexus 的 API Keys 设置页（https://www.nexusmods.com/settings/api-keys））。Nexus 服务端偶尔会返回 HTTP 5xx（如 500），启动器会自动重试两次，仍失败时提示「Nexus 服务器暂时出错」并提供重试按钮。
+- **Mod 浏览（Nexus Mods）**：左侧导航「Mods」进入；顶部有「浏览 Mod / 随机 Mod / 已收藏 / 设置」四个标签页，当前页标题与高亮会随标签和详情变化。浏览支持关键词、排序、多选分类、多选标签、多选支持语言与成人内容过滤；详情显示支持语言、图集、前置列表、文件列表与依赖。随机 Mod 页每次抽取 12 个并可「换一批」；详情页翻译按钮左侧可收藏到多个收藏夹（支持新建），已收藏页按收藏夹筛选查看。收藏夹保存在数据目录的 `mod-favorites.json`。搜索与详情无需 API Key；读取文件列表和解析前置依赖需要在「Mod 浏览 → 设置」填写 Nexus 个人 API Key（设置里有「前往申请 API Key」按钮，点击在浏览器打开 Nexus 的 API Keys 设置页（https://www.nexusmods.com/settings/api-keys））。Nexus 服务端偶尔会返回 HTTP 5xx（如 500），启动器会自动重试两次，仍失败时提示「Nexus 服务器暂时出错」并提供重试按钮。
 - **下载与检测**：详情页「下载与检测」可选择实例，自动检测当前 Mod 与 Nexus 声明的前置 Mod 是否已导入（显示「已导入」/「未导入」）；点「前往下载」会在浏览器打开所选文件的 Nexus 下载页面（带 `file_id`），下载后在实例的 Mod 页导入。启动器不提供下载，也不再注册 `nxm://` 协议。
 - **Mod 分类**：卡片和详情显示 Nexus 分类标签；浏览页的分类下拉包含 Nexus 全部 48 个分类及数量（中文界面显示中文分类名），选择后由 Nexus 返回该分类的真实分页结果，可与名称关键词、排序、成人内容筛选组合。
 - **Mod 翻译**：Mod 名称保留原文并显示译文，简介和介绍可在原文与译文间切换。默认使用 Microsoft 翻译的免登录免费模式（Microsoft Edge 网页翻译端点，无需注册）；也可填写 Azure Translator 的 Key + Region 使用官方 F0 免费档（200 万字符/月），或改用 DeepL API Free（50 万字符/月）；目标语言默认跟随界面语言，也可手动选简体中文 / English / 日本語 / 한국어；自动翻译列表名称与简介、自动翻译详情介绍默认关闭；文件说明可在文件列表逐项点「翻译文件介绍」。译文按引擎与目标语言缓存到本地，可查看本月用量并清除缓存；Key 用 Windows 凭据保护（DPAPI）加密保存。DeepL 未配置 Key 时翻译按钮会提示去「Mod 浏览 → 设置」。
@@ -150,7 +150,7 @@ pnpm tauri build
 ```
 
 NSIS 安装包输出在 `src-tauri\target\release\bundle\nsis\`，文件名形如
-`Hua Skyrim Launcher_0.2.9_x64-setup.exe`。
+`Hua Skyrim Launcher_0.2.10_x64-setup.exe`。
 
 > 应用内更新检查依赖 Windows 自带的 `curl.exe` 访问 GitHub API 与 Release 资源；`/UPDATE` 安装模式会保留数据目录、快捷方式与已记住的安装位置。
 

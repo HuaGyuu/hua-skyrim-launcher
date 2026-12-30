@@ -2,6 +2,8 @@
   import { onMount } from "svelte";
   import type {
     Dashboard,
+    FavoriteCollection,
+    FavoriteMod,
     InstanceDetail,
     ModBrowserSettings,
     ModEntry,
@@ -19,6 +21,8 @@
   import { toast } from "../toast.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
+  import FavoritePickerModal from "./FavoritePickerModal.svelte";
+  import MultiSelectFilter from "./MultiSelectFilter.svelte";
   import ModBrowserSettingsPanel from "./ModBrowserSettings.svelte";
   import Select from "./Select.svelte";
 
@@ -34,7 +38,7 @@
     imported: boolean;
   };
 
-  let tab = $state<"browse" | "settings">("browse");
+  let tab = $state<"browse" | "random" | "favorites" | "settings">("browse");
   let settings = $state<ModBrowserSettings | null>(null);
   let settingsLoading = $state(true);
   let settingsError = $state("");
@@ -43,8 +47,12 @@
   let query = $state("");
   let sort = $state("endorsements");
   let includeAdult = $state(false);
-  let categoryFilter = $state("");
+  let categoryFilters = $state<string[]>([]);
+  let tagFilters = $state<string[]>([]);
+  let languageFilters = $state<string[]>([]);
   let categories = $state<NexusCategory[]>([]);
+  let tags = $state<NexusCategory[]>([]);
+  let languages = $state<NexusCategory[]>([]);
   let searching = $state(false);
   let searchError = $state("");
   let searchTicket = 0;
@@ -54,6 +62,20 @@
   let showOriginalList = $state<Record<string, boolean>>({});
   let translatingList = $state(false);
   let translatingIds = $state<Record<string, boolean>>({});
+
+  // ---------- 随机 ----------
+  let randomResults = $state<NexusSearchResult | null>(null);
+  let randomLoading = $state(false);
+  let randomError = $state("");
+  let randomTicket = 0;
+
+  // ---------- 收藏 ----------
+  let favoriteCollections = $state<FavoriteCollection[]>([]);
+  let favoritesLoading = $state(false);
+  let favoritesError = $state("");
+  let favoriteCollectionId = $state("");
+  let favoriteDialogOpen = $state(false);
+  let favoriteDialogMod = $state<NexusModSummary | null>(null);
 
   // ---------- 详情 ----------
   let detailModId = $state<string | null>(null);
@@ -141,13 +163,76 @@
     { value: "updated", label: t("最近更新") },
     { value: "new", label: t("最新发布") }
   ]);
-  const categorySelectOptions = $derived([
-    { value: "", label: t("全部分类") },
-    ...categories.map((category) => ({
+  const categoryOptions = $derived(
+    categories.map((category) => ({
       value: category.name,
-      label: `${nexusCategoryLabel(category.name)} (${formatCount(category.count)})`
+      label: nexusCategoryLabel(category.name),
+      count: category.count
     }))
-  ]);
+  );
+  const tagOptions = $derived(
+    tags.map((tag) => ({ value: tag.name, label: tag.name, count: tag.count }))
+  );
+  const languageOptions = $derived(
+    languages.map((language) => ({
+      value: language.name,
+      label: language.name,
+      count: language.count
+    }))
+  );
+  const favoriteIds = $derived(
+    new Set(
+      favoriteCollections.flatMap((collection) =>
+        collection.mods.map((mod) => mod.gameScopedId)
+      )
+    )
+  );
+  const allFavoriteMods = $derived.by(() => {
+    const seen = new Map<string, FavoriteMod>();
+    for (const collection of favoriteCollections) {
+      for (const mod of collection.mods) {
+        if (!seen.has(mod.gameScopedId)) seen.set(mod.gameScopedId, mod);
+      }
+    }
+    return [...seen.values()].sort((a, b) => b.addedAt - a.addedAt);
+  });
+  const visibleFavoriteMods = $derived(
+    favoriteCollectionId
+      ? [...(favoriteCollections.find((collection) => collection.id === favoriteCollectionId)?.mods ?? [])].sort(
+          (a, b) => b.addedAt - a.addedAt
+        )
+      : allFavoriteMods
+  );
+  const detailFavorite = $derived(detail ? favoriteIds.has(detail.gameScopedId) : false);
+  const detailLanguages = $derived(
+    detail
+      ? detail.languages?.length
+        ? detail.languages
+        : detail.tags.filter((tag) => languageOptions.some((option) => option.value === tag))
+      : []
+  );
+  const pageTitle = $derived(
+    tab === "settings"
+      ? t("Mod 浏览设置")
+      : tab === "random"
+        ? t("随机 Mod")
+        : tab === "favorites"
+          ? t("已收藏")
+          : detailModId
+            ? t("Mod 详情")
+            : t("Mod 浏览")
+  );
+  const pageSubtitle = $derived(
+    tab === "settings"
+      ? t("配置 Nexus API Key、下载目录与翻译选项。")
+      : tab === "random"
+        ? t("每次随机挑选 12 个 Mod，换一批看看有没有新发现。")
+        : tab === "favorites"
+          ? t("查看收藏到各个收藏夹的 Mod，点击卡片查看详情。")
+          : detailModId
+            ? t("查看 Mod 的介绍、支持语言、前置与文件版本。")
+            : t("在启动器内浏览 Nexus Mods，查看前置、翻译名称与介绍，并前往浏览器下载。")
+  );
   const instanceOptions = $derived([
     { value: "", label: t("不选择实例（仅前往下载）") },
     ...dashboard.instances.map((item) => ({ value: item.id, label: item.name }))
@@ -338,12 +423,21 @@
     }
   }
 
-  async function loadCategories() {
+  async function loadFilters() {
     try {
-      categories = await api.nexusListCategories(includeAdult);
+      const [nextCategories, nextTags, nextLanguages] = await Promise.all([
+        api.nexusListCategories(includeAdult),
+        api.nexusListTags(includeAdult),
+        api.nexusListLanguages(includeAdult)
+      ]);
+      categories = nextCategories;
+      tags = nextTags;
+      languages = nextLanguages;
     } catch {
-      // 分类列表读取失败时仍可浏览，下拉只保留「全部分类」。
+      // 筛选项读取失败时仍可浏览；下拉里只保留已选条件。
       categories = [];
+      tags = [];
+      languages = [];
     }
   }
 
@@ -358,6 +452,12 @@
     }
     if (tab === "browse" && results && next.translationEnabled && next.autoTranslateList) {
       void translateMods(results.mods, false);
+    }
+    if (tab === "random" && randomResults && next.translationEnabled && next.autoTranslateList) {
+      void translateMods(randomResults.mods, false);
+    }
+    if (tab === "favorites" && next.translationEnabled && next.autoTranslateList) {
+      void translateMods(visibleFavoriteMods, false);
     }
     if (
       detail &&
@@ -382,7 +482,9 @@
         pageSize: 12,
         includeAdult,
         onlyModManagers: false,
-        category: categoryFilter || undefined
+        categories: categoryFilters.length ? categoryFilters : undefined,
+        tags: tagFilters.length ? tagFilters : undefined,
+        languages: languageFilters.length ? languageFilters : undefined
       });
       if (ticket !== searchTicket) return;
       results = result;
@@ -398,9 +500,99 @@
   }
 
   function applyCategory(next: string) {
-    if (categoryFilter === next) return;
-    categoryFilter = next;
+    tab = "browse";
+    categoryFilters = [next];
     void search(1);
+  }
+
+  function setCategoryFilters(next: string[]) {
+    categoryFilters = next;
+    void search(1);
+  }
+
+  function setTagFilters(next: string[]) {
+    tagFilters = next;
+    void search(1);
+  }
+
+  function setLanguageFilters(next: string[]) {
+    languageFilters = next;
+    void search(1);
+  }
+
+  async function loadRandom() {
+    const ticket = ++randomTicket;
+    randomLoading = true;
+    randomError = "";
+    try {
+      const result = await api.nexusRandomMods(includeAdult);
+      if (ticket !== randomTicket) return;
+      randomResults = result;
+      if (settings?.translationEnabled && settings.autoTranslateList) {
+        void translateMods(result.mods, false);
+      }
+    } catch (error) {
+      if (ticket === randomTicket) randomError = errorText(error);
+    } finally {
+      if (ticket === randomTicket) randomLoading = false;
+    }
+  }
+
+  async function loadFavorites() {
+    favoritesLoading = true;
+    favoritesError = "";
+    try {
+      favoriteCollections = await api.listModFavorites();
+    } catch (error) {
+      favoritesError = errorText(error);
+    } finally {
+      favoritesLoading = false;
+    }
+  }
+
+  function switchTab(next: "browse" | "random" | "favorites" | "settings") {
+    if (next === tab) {
+      if (detailModId) backToList();
+      return;
+    }
+    if (detailModId) backToList();
+    tab = next;
+    if (next === "browse" && !results && !searching) void search(1);
+    if (next === "random" && !randomResults) void loadRandom();
+    if (next === "favorites") void loadFavorites();
+  }
+
+  function openFavoriteDialog() {
+    if (!detail) return;
+    favoriteDialogMod = {
+      id: detail.id,
+      gameScopedId: detail.gameScopedId,
+      name: detail.name,
+      summary: detailSummary,
+      version: detail.version,
+      author: detail.author,
+      category: detail.category,
+      thumbnailUrl: detail.thumbnailUrl,
+      endorsements: detail.endorsements,
+      downloads: detail.downloads,
+      uniqueDownloads: 0,
+      fileSizeKb: 0,
+      createdAt: "",
+      updatedAt: "",
+      adult: detail.adult,
+      supportsModManagers: true
+    };
+    favoriteDialogOpen = true;
+  }
+
+  function handleFavoriteCollections(next: FavoriteCollection[]) {
+    favoriteCollections = next;
+  }
+
+  function handleFavoritesSaved(next: FavoriteCollection[]) {
+    favoriteCollections = next;
+    favoriteDialogOpen = false;
+    toast.success(t("收藏已更新"));
   }
 
   async function translateMods(mods: NexusModSummary[], manual: boolean) {
@@ -762,34 +954,140 @@
   // ---------- 生命周期 ----------
   onMount(() => {
     void loadSettings();
-    void loadCategories();
+    void loadFilters();
+    void loadFavorites();
     void search(1);
   });
 </script>
 
 <div class="page browser-page">
-  <div class="page-head">
+
+  {#snippet modCards(mods: NexusModSummary[])}
+        <div class="mod-grid">
+          {#each mods as mod (mod.id)}
+            {@const translated = listTranslations[mod.id] ?? {}}
+            <div
+              class="mod-card"
+              role="button"
+              tabindex="0"
+              onclick={(event) => openCard(mod, event)}
+              onkeydown={(event) => modCardKeydown(mod, event)}
+            >
+              <div class="mod-card-top">
+                {#if mod.thumbnailUrl}
+                  <img class="mod-thumb" src={mod.thumbnailUrl} alt="" loading="lazy" />
+                {:else}
+                  <div class="mod-thumb placeholder"><Icon name="package" size={22} /></div>
+                {/if}
+                <div class="mod-card-copy">
+                  <div class="mod-title" title={mod.name}>{mod.name}</div>
+                  {#if translated.name && translated.name !== mod.name}
+                    <div class="mod-title-translated">{translated.name}</div>
+                  {/if}
+                  <div class="mod-card-meta">
+                    <span>{mod.author || t("未知作者")}</span>
+                    {#if mod.version}<span>v{mod.version}</span>{/if}
+                    {#if mod.category}
+                      <button
+                        type="button"
+                        class="tag category-tag"
+                        title={t("只看分类「{0}」", [nexusCategoryLabel(mod.category)])}
+                        onclick={(event) => {
+                          event.stopPropagation();
+                          applyCategory(mod.category);
+                        }}
+                      >
+                        {nexusCategoryLabel(mod.category)}
+                      </button>
+                    {/if}
+                  </div>
+                </div>
+              </div>
+              <p class="mod-summary">
+                {translated.summary && !showOriginalList[mod.id]
+                  ? translated.summary
+                  : (mod.summary || t("暂无简介"))}
+              </p>
+              <div class="mod-card-foot">
+                <div class="mod-stats">
+                  <span><Icon name="download" size={12} />{formatCount(mod.downloads)}</span>
+                  <span><Icon name="spark" size={12} />{formatCount(mod.endorsements)}</span>
+                  {#if mod.adult}<span class="tag gold">{t("成人内容")}</span>{/if}
+                </div>
+                <div class="mod-card-actions">
+                  {#if translated.name || translated.summary}
+                    <button class="btn btn-sm" onclick={() => toggleListOriginal(mod.id)}>
+                      {showOriginalList[mod.id] ? t("查看译文") : t("查看原文")}
+                    </button>
+                  {:else}
+                    <button
+                      class="btn btn-sm"
+                      onclick={() => void translateMods([mod], true)}
+                      disabled={translatingIds[mod.id] || translatingList}
+                    >
+                      {#if translatingIds[mod.id]}
+                        <span class="spinner" style="width:12px;height:12px;"></span>{t("翻译中…")}
+                      {:else}
+                        <Icon name="spark" size={13} />{t("翻译")}
+                      {/if}
+                    </button>
+                  {/if}
+                  <button class="btn btn-sm btn-primary" onclick={() => void openMod(mod)}>
+                    {t("查看详情")}
+                  </button>
+                </div>
+              </div>
+            </div>
+          {/each}
+        </div>
+  {/snippet}
+  <div class="page-head browser-head">
     <div>
-      <div class="eyebrow">NEXUS MODS</div>
-      <h1 class="page-title">{t("Mod 浏览")}</h1>
-      <p class="page-subtitle">
-        {t("在启动器内浏览 Nexus Mods，查看前置、翻译名称与介绍，并前往浏览器下载。")}
-      </p>
+      <div class="eyebrow">
+        {tab === "settings"
+          ? "NEXUS MODS · SETTINGS"
+          : tab === "random"
+            ? "NEXUS MODS · RANDOM"
+            : tab === "favorites"
+              ? "NEXUS MODS · FAVORITES"
+              : detailModId
+                ? "NEXUS MODS · MOD DETAIL"
+                : "NEXUS MODS · BROWSE"}
+      </div>
+      <h1 class="page-title">{pageTitle}</h1>
+      <p class="page-subtitle">{pageSubtitle}</p>
     </div>
     <div class="browser-tabs" role="tablist" aria-label={t("Mod 浏览页面")}>
       <button
         class={`browser-tab${tab === "browse" ? " active" : ""}`}
         role="tab"
         aria-selected={tab === "browse"}
-        onclick={() => (tab = "browse")}
+        onclick={() => switchTab("browse")}
       >
         <Icon name="search" size={15} />{t("浏览 Mod")}
+      </button>
+      <button
+        class={`browser-tab${tab === "random" ? " active" : ""}`}
+        role="tab"
+        aria-selected={tab === "random"}
+        onclick={() => switchTab("random")}
+      >
+        <Icon name="shuffle" size={15} />{t("随机 Mod")}
+      </button>
+      <button
+        class={`browser-tab${tab === "favorites" ? " active" : ""}`}
+        role="tab"
+        aria-selected={tab === "favorites"}
+        onclick={() => switchTab("favorites")}
+      >
+        <Icon name="heart" size={15} />{t("已收藏")}
+        {#if allFavoriteMods.length > 0}<span class="tab-count">{allFavoriteMods.length}</span>{/if}
       </button>
       <button
         class={`browser-tab${tab === "settings" ? " active" : ""}`}
         role="tab"
         aria-selected={tab === "settings"}
-        onclick={() => (tab = "settings")}
+        onclick={() => switchTab("settings")}
       >
         <Icon name="settings" size={15} />{t("设置")}
       </button>
@@ -807,8 +1105,7 @@
         <button class="btn btn-sm" onclick={() => void loadSettings()}>{t("重试")}</button>
       </div>
     {/if}
-  {:else}
-    {#if detailModId}
+  {:else if detailModId}
       {#if detailLoading && !detail}
         <div class="browser-status"><span class="spinner" style="width:16px;height:16px;"></span>{t("正在读取 Mod 详情…")}</div>
       {:else if detailError && !detail}
@@ -850,6 +1147,16 @@
                 <span>{t("{0} 个推荐", [formatCount(detail.endorsements)])}</span>
                 {#if detail.adult}<span class="tag gold">{t("成人内容")}</span>{/if}
               </div>
+              <div class="detail-languages">
+                <span class="detail-languages-label">{t("支持语言")}</span>
+                {#if detailLanguages.length > 0}
+                  {#each detailLanguages as language (language)}
+                    <span class="tag language-tag">{language}</span>
+                  {/each}
+                {:else}
+                  <span class="muted">{t("未标注")}</span>
+                {/if}
+              </div>
               {#if detailSummary}
                 <p class="detail-summary">
                   {detailShowOriginal || !detailTranslation.summary
@@ -860,6 +1167,15 @@
             </div>
           </div>
           <div class="detail-hero-actions">
+            <button
+              type="button"
+              class={`btn btn-sm favorite-btn${detailFavorite ? " active" : ""}`}
+              onclick={openFavoriteDialog}
+              title={detailFavorite ? t("管理收藏夹") : t("收藏这个 Mod")}
+            >
+              <Icon name="heart" size={14} filled={detailFavorite} />
+              {detailFavorite ? t("已收藏") : t("收藏")}
+            </button>
             {#if detailTranslation.description}
               <button class="btn btn-sm" onclick={toggleDetailOriginal}>
                 <Icon name="refresh" size={14} />{detailShowOriginal ? t("查看译文") : t("查看原文")}
@@ -1130,7 +1446,98 @@
           </div>
         </div>
       {/if}
+  {:else if tab === "random"}
+    <section class="panel panel-pad random-panel">
+      <div class="random-copy">
+        <div class="section-title">
+          <h3>{t("随机探索")}</h3>
+          <span class="tag">{t("每批 12 个")}</span>
+        </div>
+        <p class="random-hint">{t("从全部 Skyrim SE Mod 中随机抽取 12 个。点开卡片查看详情，或者点「换一批」再抽 12 个。")}</p>
+      </div>
+      <button class="btn btn-primary" type="button" onclick={() => void loadRandom()} disabled={randomLoading}>
+        {#if randomLoading}
+          <span class="spinner" style="width:13px;height:13px;"></span>
+        {:else}
+          <Icon name="shuffle" size={15} />
+        {/if}
+        {t("换一批")}
+      </button>
+    </section>
+
+    {#if randomError}
+      <div class="notice-strip danger" style="margin-top:12px;">
+        <Icon name="alert" size={16} /><span>{randomError}</span>
+        <button class="btn btn-sm" onclick={() => void loadRandom()}>{t("重试")}</button>
+      </div>
+    {:else if randomLoading && !randomResults}
+      <div class="browser-status"><span class="spinner" style="width:16px;height:16px;"></span>{t("正在随机挑选 Mod…")}</div>
+    {:else if randomResults && randomResults.mods.length === 0}
+      <div class="empty-browser">
+        <div class="empty-icon"><Icon name="shuffle" size={24} /></div>
+        <h3>{t("没有随机到 Mod")}</h3>
+        <p>{t("再点一次「换一批」试试。")}</p>
+      </div>
+    {:else if randomResults}
+      <div class="results-head">
+        <span class="muted">{t("本批随机 {0} 个 Mod", [randomResults.mods.length])}</span>
+      </div>
+      {@render modCards(randomResults.mods)}
+    {/if}
+  {:else if tab === "favorites"}
+    <section class="panel panel-pad favorites-panel">
+      <div class="section-title">
+        <h3>{t("我的收藏夹")}</h3>
+        <span class="tag">{t("{0} 个收藏夹 · {1} 个 Mod", [favoriteCollections.length, allFavoriteMods.length])}</span>
+      </div>
+      {#if favoriteCollections.length > 0}
+        <div class="favorite-chips">
+          <button
+            type="button"
+            class={`favorite-chip${favoriteCollectionId === "" ? " active" : ""}`}
+            onclick={() => (favoriteCollectionId = "")}
+          >
+            <Icon name="heart" size={13} />{t("全部收藏")}<span>{allFavoriteMods.length}</span>
+          </button>
+          {#each favoriteCollections as collection (collection.id)}
+            <button
+              type="button"
+              class={`favorite-chip${favoriteCollectionId === collection.id ? " active" : ""}`}
+              onclick={() => (favoriteCollectionId = collection.id)}
+            >
+              <Icon name="folder" size={13} />{collection.name}<span>{collection.mods.length}</span>
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </section>
+
+    {#if favoritesError}
+      <div class="notice-strip danger" style="margin-top:12px;">
+        <Icon name="alert" size={16} /><span>{favoritesError}</span>
+        <button class="btn btn-sm" onclick={() => void loadFavorites()}>{t("重试")}</button>
+      </div>
+    {:else if favoritesLoading && favoriteCollections.length === 0}
+      <div class="browser-status"><span class="spinner" style="width:16px;height:16px;"></span>{t("正在读取收藏夹…")}</div>
+    {:else if favoriteCollections.length === 0}
+      <div class="empty-browser">
+        <div class="empty-icon"><Icon name="heart" size={24} /></div>
+        <h3>{t("还没有收藏夹")}</h3>
+        <p>{t("打开任意 Mod 详情页，点击翻译按钮左边的「收藏」，即可选择或新建收藏夹。")}</p>
+      </div>
+    {:else if visibleFavoriteMods.length === 0}
+      <div class="empty-browser">
+        <div class="empty-icon"><Icon name="folder" size={24} /></div>
+        <h3>{t("这个收藏夹还是空的")}</h3>
+        <p>{t("在 Mod 详情页点击「收藏」把这个 Mod 放进来。")}</p>
+      </div>
     {:else}
+      <div class="results-head">
+        <span class="muted">{t("共 {0} 个收藏 Mod", [visibleFavoriteMods.length])}</span>
+      </div>
+      {@render modCards(visibleFavoriteMods)}
+    {/if}
+  {:else}
       <section class="panel panel-pad search-panel">
         <form class="search-form" onsubmit={(event) => { event.preventDefault(); void search(1); }}>
           <div class="search-input-wrap">
@@ -1161,12 +1568,29 @@
           </div>
           <div class="inline-field">
             <span>{t("分类")}</span>
-            <Select
-              variant="mini"
-              ariaLabel={t("分类")}
-              value={categoryFilter}
-              onValueChange={applyCategory}
-              options={categorySelectOptions}
+            <MultiSelectFilter
+              label={t("分类")}
+              options={categoryOptions}
+              selected={categoryFilters}
+              onChange={setCategoryFilters}
+            />
+          </div>
+          <div class="inline-field">
+            <span>{t("标签")}</span>
+            <MultiSelectFilter
+              label={t("标签")}
+              options={tagOptions}
+              selected={tagFilters}
+              onChange={setTagFilters}
+            />
+          </div>
+          <div class="inline-field">
+            <span>{t("语言")}</span>
+            <MultiSelectFilter
+              label={t("语言")}
+              options={languageOptions}
+              selected={languageFilters}
+              onChange={setLanguageFilters}
             />
           </div>
           <label class="inline-check">
@@ -1174,7 +1598,7 @@
               type="checkbox"
               bind:checked={includeAdult}
               onchange={() => {
-                void loadCategories();
+                void loadFilters();
                 void search(1);
               }}
             />
@@ -1204,8 +1628,14 @@
             {:else}
               {t("第 {0} 页", [results.page])}
             {/if}
-            {#if categoryFilter}
-              {" · "}{t("分类：{0}", [nexusCategoryLabel(categoryFilter)])}
+            {#if categoryFilters.length}
+              {" · "}{t("分类：{0}", [categoryFilters.map(nexusCategoryLabel).join(", ")])}
+            {/if}
+            {#if tagFilters.length}
+              {" · "}{t("标签：{0}", [tagFilters.join(", ")])}
+            {/if}
+            {#if languageFilters.length}
+              {" · "}{t("语言：{0}", [languageFilters.join(", ")])}
             {/if}
           {:else if searching}
             {t("正在搜索…")}
@@ -1223,86 +1653,10 @@
         <div class="empty-browser">
           <div class="empty-icon"><Icon name="search" size={24} /></div>
           <h3>{t("没有找到匹配的 Mod")}</h3>
-          <p>{categoryFilter ? t("试试其他分类，或换一个名称关键词。") : t("换一个名称关键词，或清空搜索框浏览推荐 Mod。")}</p>
+          <p>{categoryFilters.length || tagFilters.length || languageFilters.length ? t("试试其他分类、标签或语言，或换一个名称关键词。") : t("换一个名称关键词，或清空搜索框浏览推荐 Mod。")}</p>
         </div>
       {:else if results}
-        <div class="mod-grid">
-          {#each visibleMods as mod (mod.id)}
-            {@const translated = listTranslations[mod.id] ?? {}}
-            <div
-              class="mod-card"
-              role="button"
-              tabindex="0"
-              onclick={(event) => openCard(mod, event)}
-              onkeydown={(event) => modCardKeydown(mod, event)}
-            >
-              <div class="mod-card-top">
-                {#if mod.thumbnailUrl}
-                  <img class="mod-thumb" src={mod.thumbnailUrl} alt="" loading="lazy" />
-                {:else}
-                  <div class="mod-thumb placeholder"><Icon name="package" size={22} /></div>
-                {/if}
-                <div class="mod-card-copy">
-                  <div class="mod-title" title={mod.name}>{mod.name}</div>
-                  {#if translated.name && translated.name !== mod.name}
-                    <div class="mod-title-translated">{translated.name}</div>
-                  {/if}
-                  <div class="mod-card-meta">
-                    <span>{mod.author || t("未知作者")}</span>
-                    {#if mod.version}<span>v{mod.version}</span>{/if}
-                    {#if mod.category}
-                      <button
-                        type="button"
-                        class="tag category-tag"
-                        title={t("只看分类「{0}」", [nexusCategoryLabel(mod.category)])}
-                        onclick={(event) => {
-                          event.stopPropagation();
-                          applyCategory(mod.category);
-                        }}
-                      >
-                        {nexusCategoryLabel(mod.category)}
-                      </button>
-                    {/if}
-                  </div>
-                </div>
-              </div>
-              <p class="mod-summary">
-                {translated.summary && !showOriginalList[mod.id]
-                  ? translated.summary
-                  : (mod.summary || t("暂无简介"))}
-              </p>
-              <div class="mod-card-foot">
-                <div class="mod-stats">
-                  <span><Icon name="download" size={12} />{formatCount(mod.downloads)}</span>
-                  <span><Icon name="spark" size={12} />{formatCount(mod.endorsements)}</span>
-                  {#if mod.adult}<span class="tag gold">{t("成人内容")}</span>{/if}
-                </div>
-                <div class="mod-card-actions">
-                  {#if translated.name || translated.summary}
-                    <button class="btn btn-sm" onclick={() => toggleListOriginal(mod.id)}>
-                      {showOriginalList[mod.id] ? t("查看译文") : t("查看原文")}
-                    </button>
-                  {:else}
-                    <button
-                      class="btn btn-sm"
-                      onclick={() => void translateMods([mod], true)}
-                      disabled={translatingIds[mod.id] || translatingList}
-                    >
-                      {#if translatingIds[mod.id]}
-                        <span class="spinner" style="width:12px;height:12px;"></span>{t("翻译中…")}
-                      {:else}
-                        <Icon name="spark" size={13} />{t("翻译")}
-                      {/if}
-                    </button>
-                  {/if}
-                  <button class="btn btn-sm btn-primary" onclick={() => void openMod(mod)}>
-                    {t("查看详情")}
-                  </button>
-                </div>
-              </div>
-            </div>
-          {/each}
-        </div>
+        {@render modCards(visibleMods)}
         <div class="pager bottom-pager">
           <button class="btn btn-sm" disabled={(results.page ?? 1) <= 1 || searching} onclick={() => goToPage(results!.page - 1)}>{t("上一页")}</button>
           <span class="page-buttons">
@@ -1339,7 +1693,6 @@
           </span>
         </div>
       {/if}
-    {/if}
   {/if}
 </div>
 
@@ -1354,13 +1707,28 @@
   {/if}
 </Modal>
 
+<FavoritePickerModal
+  open={favoriteDialogOpen}
+  mod={favoriteDialogMod}
+  collections={favoriteCollections}
+  onClose={() => (favoriteDialogOpen = false)}
+  onCollections={handleFavoriteCollections}
+  onSaved={handleFavoritesSaved}
+/>
+
 <style>
   .browser-page {
     padding-bottom: 40px;
   }
 
+  .browser-head {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
   .browser-tabs {
     display: inline-flex;
+    flex-wrap: wrap;
     gap: 4px;
     padding: 4px;
     border: 1px solid var(--border);
@@ -1378,11 +1746,35 @@
     color: var(--muted);
     font-size: 12.5px;
     font-weight: 550;
+    cursor: pointer;
+    transition:
+      background 0.16s ease,
+      color 0.16s ease;
+  }
+
+  .browser-tab:hover {
+    background: var(--surface-soft);
+    color: var(--text);
   }
 
   .browser-tab.active {
-    background: rgba(var(--accent-rgb), 0.14);
-    color: var(--accent-strong);
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-weight: 650;
+    box-shadow: 0 2px 9px rgba(var(--accent-rgb), 0.3);
+  }
+
+  .tab-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 99px;
+    background: rgba(0, 0, 0, 0.12);
+    font-size: 9.5px;
+    font-weight: 650;
   }
 
   .browser-status {
@@ -1396,6 +1788,70 @@
 
   .search-panel {
     margin-bottom: 12px;
+  }
+
+  .random-panel {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 18px;
+    margin-bottom: 12px;
+  }
+
+  .random-copy {
+    min-width: 0;
+  }
+
+  .random-copy .section-title {
+    justify-content: flex-start;
+    margin-bottom: 5px;
+  }
+
+  .random-hint {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  .favorites-panel {
+    margin-bottom: 12px;
+  }
+
+  .favorite-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+
+  .favorite-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 10px;
+    border: 1px solid var(--border);
+    border-radius: 99px;
+    background: var(--surface-soft);
+    color: var(--muted);
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+
+  .favorite-chip:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+
+  .favorite-chip span {
+    color: var(--muted-2);
+    font-size: 10px;
+  }
+
+  .favorite-chip.active {
+    border-color: rgba(var(--accent-rgb), 0.48);
+    background: rgba(var(--accent-rgb), 0.14);
+    color: var(--text);
+    font-weight: 600;
   }
 
   .search-form {
@@ -1744,6 +2200,31 @@
     margin-top: 7px;
     color: var(--muted-2);
     font-size: 11px;
+  }
+
+  .detail-languages {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px 6px;
+    margin-top: 8px;
+    font-size: 11px;
+  }
+
+  .detail-languages-label {
+    margin-right: 2px;
+    color: var(--muted-2);
+  }
+
+  .language-tag {
+    border-color: rgba(var(--accent-rgb), 0.28);
+    background: rgba(var(--accent-rgb), 0.08);
+  }
+
+  .favorite-btn.active {
+    border-color: rgba(var(--accent-rgb), 0.46);
+    background: rgba(var(--accent-rgb), 0.12);
+    color: var(--accent-strong);
   }
 
   .detail-summary {

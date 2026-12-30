@@ -1,4 +1,6 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -10,11 +12,13 @@ use crate::secrets;
 use crate::translate::TranslationUsage;
 
 pub const GAME_DOMAIN: &str = "skyrimspecialedition";
+/// Nexus numeric game id for Skyrim Special Edition (required by modId filters).
+const GAME_ID: &str = "1704";
 const API_BASE: &str = "https://api.nexusmods.com/v3";
 const GRAPHQL_URL: &str = "https://api.nexusmods.com/v2/graphql";
 const SITE_BASE: &str = "https://www.nexusmods.com";
 const APP_NAME: &str = "Hua-Skyrim-Launcher";
-const APP_VERSION: &str = "0.2.9";
+const APP_VERSION: &str = "0.2.10";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -75,6 +79,9 @@ pub struct NexusModDetail {
     pub description: String,
     pub category: String,
     pub tags: Vec<String>,
+    /// Languages supported by the mod, from the Nexus "Language" tag category.
+    #[serde(default)]
+    pub languages: Vec<String>,
     pub downloads: u64,
     pub endorsements: u64,
     pub thumbnail_url: String,
@@ -302,18 +309,23 @@ pub fn search_mods(
     page_size: u32,
     include_adult: bool,
     only_mod_managers: bool,
-    category: &str,
+    categories: &[String],
+    tags: &[String],
+    languages: &[String],
 ) -> AppResult<NexusSearchResult> {
     let page = page.max(1);
     let page_size = page_size.clamp(1, 50);
-    if !category.trim().is_empty() {
+    if !categories.is_empty() || !tags.is_empty() || !languages.is_empty() {
         return search_mods_graphql(
             query,
             sort,
             page,
             page_size,
             include_adult,
-            category.trim(),
+            only_mod_managers,
+            categories,
+            tags,
+            languages,
         );
     }
     let sort_field = match sort {
@@ -451,24 +463,56 @@ fn graphql_mod_summary(node: &Value) -> NexusModSummary {
     }
 }
 
-/// The v3 REST search cannot filter by category. This GraphQL query can, and
-/// returns real per-category pages (totalCount is the category's total).
-fn search_mods_graphql(
+/// Builds one OR-group for a multi-value facet filter.
+fn facet_filter_group(field: &str, values: &[String]) -> Option<Value> {
+    let values: Vec<&str> = values
+        .iter()
+        .map(|value| value.trim())
+        .filter(|value| !value.is_empty())
+        .collect();
+    if values.is_empty() {
+        return None;
+    }
+    if values.len() == 1 {
+        let mut leaf = serde_json::Map::new();
+        leaf.insert(
+            field.to_string(),
+            json!({ "value": values[0], "op": "EQUALS" }),
+        );
+        return Some(Value::Object(leaf));
+    }
+    let parts: Vec<Value> = values
+        .iter()
+        .map(|value| {
+            let mut leaf = serde_json::Map::new();
+            leaf.insert(
+                field.to_string(),
+                json!({ "value": value, "op": "EQUALS" }),
+            );
+            Value::Object(leaf)
+        })
+        .collect();
+    let mut group = serde_json::Map::new();
+    group.insert("op".into(), json!("OR"));
+    group.insert("filter".into(), Value::Array(parts));
+    Some(Value::Object(group))
+}
+
+/// GraphQL filter shared by search and random browsing. Different dimensions
+/// (category / tag / language) are ANDed, while multiple values inside one
+/// dimension are ORed.
+fn build_mods_filter(
     query: &str,
-    sort: &str,
-    page: u32,
-    page_size: u32,
     include_adult: bool,
-    category: &str,
-) -> AppResult<NexusSearchResult> {
+    only_mod_managers: bool,
+    categories: &[String],
+    tags: &[String],
+    languages: &[String],
+) -> Value {
     let mut filter = serde_json::Map::new();
     filter.insert(
         "gameDomainName".into(),
         json!({ "value": GAME_DOMAIN, "op": "EQUALS" }),
-    );
-    filter.insert(
-        "categoryName".into(),
-        json!({ "value": category, "op": "EQUALS" }),
     );
     let trimmed = query.trim();
     if !trimmed.is_empty() {
@@ -480,6 +524,55 @@ fn search_mods_graphql(
             json!({ "value": false, "op": "EQUALS" }),
         );
     }
+    if only_mod_managers {
+        filter.insert(
+            "supportsVortex".into(),
+            json!({ "value": true, "op": "EQUALS" }),
+        );
+    }
+    let mut groups: Vec<Value> = Vec::new();
+    for (field, values) in [
+        ("categoryName", categories),
+        ("tag", tags),
+        ("languageName", languages),
+    ] {
+        if let Some(group) = facet_filter_group(field, values) {
+            groups.push(group);
+        }
+    }
+    match groups.len() {
+        0 => {}
+        1 => {
+            filter.insert("filter".into(), groups.remove(0));
+        }
+        _ => {
+            filter.insert("filter".into(), Value::Array(groups));
+        }
+    }
+    Value::Object(filter)
+}
+
+/// The v3 REST search cannot filter by category/tag/language. This GraphQL
+/// query can, and returns real per-filter pages (totalCount is the total).
+fn search_mods_graphql(
+    query: &str,
+    sort: &str,
+    page: u32,
+    page_size: u32,
+    include_adult: bool,
+    only_mod_managers: bool,
+    categories: &[String],
+    tags: &[String],
+    languages: &[String],
+) -> AppResult<NexusSearchResult> {
+    let filter = build_mods_filter(
+        query,
+        include_adult,
+        only_mod_managers,
+        categories,
+        tags,
+        languages,
+    );
     let sort_field = match sort {
         "downloads" => "downloads",
         "updated" => "updatedAt",
@@ -489,7 +582,7 @@ fn search_mods_graphql(
     let mut sort_entry = serde_json::Map::new();
     sort_entry.insert(sort_field.to_string(), json!({ "direction": "DESC" }));
     let variables = json!({
-        "filter": Value::Object(filter),
+        "filter": filter,
         "sort": [Value::Object(sort_entry)],
         "count": page_size,
         "offset": (page - 1) * page_size,
@@ -542,9 +635,64 @@ query SearchMods($filter: ModsFilter, $sort: [ModsSort!], $count: Int, $offset: 
     })
 }
 
-/// Full Skyrim Special Edition category list, from the GraphQL categoryName
-/// facet (count is the number of mods in that category).
-pub fn list_categories(root: &Path, include_adult: bool) -> AppResult<Vec<NexusCategory>> {
+static RANDOM_CURSOR: AtomicU64 = AtomicU64::new(0);
+
+/// Returns one random page of 12 mods for the "random mod" screen.
+pub fn random_mods(root: &Path, include_adult: bool) -> AppResult<NexusSearchResult> {
+    const PAGE_SIZE: u32 = 12;
+    let _ = root;
+    let probe = search_mods_graphql(
+        "",
+        "endorsements",
+        1,
+        1,
+        include_adult,
+        false,
+        &[],
+        &[],
+        &[],
+    )?;
+    let total = probe.total.unwrap_or(0);
+    if total == 0 {
+        return Ok(probe);
+    }
+    let max_page = ((total + PAGE_SIZE as u64 - 1) / PAGE_SIZE as u64).max(1) as u32;
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0);
+    let counter = RANDOM_CURSOR.fetch_add(1, Ordering::Relaxed);
+    let mixed = nanos ^ counter.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let page = (mixed % max_page as u64 + 1) as u32;
+    let mut result = search_mods_graphql(
+        "",
+        "endorsements",
+        page,
+        PAGE_SIZE,
+        include_adult,
+        false,
+        &[],
+        &[],
+        &[],
+    )?;
+    if result.mods.is_empty() {
+        result = search_mods_graphql(
+            "",
+            "endorsements",
+            1,
+            PAGE_SIZE,
+            include_adult,
+            false,
+            &[],
+            &[],
+            &[],
+        )?;
+    }
+    Ok(result)
+}
+
+/// One facet list (category / tag / language) with the number of mods using it.
+fn list_facet(root: &Path, include_adult: bool, facet: &str) -> AppResult<Vec<NexusCategory>> {
     let _ = root;
     let mut filter = serde_json::Map::new();
     filter.insert(
@@ -557,6 +705,8 @@ pub fn list_categories(root: &Path, include_adult: bool) -> AppResult<Vec<NexusC
             json!({ "value": false, "op": "EQUALS" }),
         );
     }
+    let mut facets = serde_json::Map::new();
+    facets.insert(facet.to_string(), json!([]));
     let data = graphql_request(
         r#"
 query SkyrimCategories($filter: ModsFilter, $facets: ModsFacet) {
@@ -567,7 +717,7 @@ query SkyrimCategories($filter: ModsFilter, $facets: ModsFacet) {
 "#,
         json!({
             "filter": Value::Object(filter),
-            "facets": { "categoryName": [] }
+            "facets": Value::Object(facets),
         }),
         40,
     )?;
@@ -579,7 +729,7 @@ query SkyrimCategories($filter: ModsFilter, $facets: ModsFacet) {
         .unwrap_or_default();
     let mut categories: Vec<NexusCategory> = facets
         .iter()
-        .filter(|facet| text(facet, "facet") == "categoryName")
+        .filter(|entry| text(entry, "facet") == facet)
         .map(|facet| NexusCategory {
             name: text(facet, "value"),
             count: num(facet, "count"),
@@ -588,6 +738,67 @@ query SkyrimCategories($filter: ModsFilter, $facets: ModsFacet) {
         .collect();
     categories.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
     Ok(categories)
+}
+
+/// Full Skyrim Special Edition category list (count is the number of mods).
+pub fn list_categories(root: &Path, include_adult: bool) -> AppResult<Vec<NexusCategory>> {
+    list_facet(root, include_adult, "categoryName")
+}
+
+/// Tag list, e.g. Gameplay, Textures, Translation, Chinese...
+pub fn list_tags(root: &Path, include_adult: bool) -> AppResult<Vec<NexusCategory>> {
+    list_facet(root, include_adult, "tag")
+}
+
+/// Language list, e.g. English, Simplified Chinese, Russian...
+pub fn list_languages(root: &Path, include_adult: bool) -> AppResult<Vec<NexusCategory>> {
+    list_facet(root, include_adult, "languageName")
+}
+
+/// Reads the language tags (Tag parent id 1015 = "Language") of one mod.
+fn fetch_mod_languages(mod_id: &str) -> AppResult<Vec<String>> {
+    let variables = json!({
+        "filter": {
+            "gameId": { "value": GAME_ID, "op": "EQUALS" },
+            "modId": { "value": mod_id, "op": "EQUALS" }
+        }
+    });
+    let data = graphql_request(
+        r#"
+query ModLanguages($filter: ModsFilter) {
+  mods(filter: $filter, count: 1) {
+    nodes {
+      tags { name parentId }
+    }
+  }
+}
+"#,
+        variables,
+        30,
+    )?;
+    let nodes = data
+        .get("mods")
+        .and_then(|mods| mods.get("nodes"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut languages = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for node in &nodes {
+        let Some(tags) = node.get("tags").and_then(Value::as_array) else {
+            continue;
+        };
+        for tag in tags {
+            if text(tag, "parentId") != "1015" {
+                continue;
+            }
+            let name = text(tag, "name");
+            if !name.is_empty() && seen.insert(name.clone()) {
+                languages.push(name);
+            }
+        }
+    }
+    Ok(languages)
 }
 
 pub fn get_mod(root: &Path, mod_id: &str) -> AppResult<NexusModDetail> {
@@ -654,6 +865,7 @@ pub fn get_mod(root: &Path, mod_id: &str) -> AppResult<NexusModDetail> {
             .and_then(Value::as_array)
             .map(|tags| tags.iter().map(|tag| text(tag, "name")).collect())
             .unwrap_or_default(),
+        languages: fetch_mod_languages(mod_id).unwrap_or_default(),
         downloads: num(&stats, "downloads"),
         endorsements: num(&stats, "endorsements"),
         thumbnail_url: text(&primary_image, "thumbnail_url"),
@@ -1043,5 +1255,43 @@ mod tests {
         assert_eq!(summary.downloads, 27128669);
         assert_eq!(summary.file_size_kb, 2624);
         assert!(summary.supports_mod_managers);
+    }
+
+    #[test]
+    fn builds_multi_value_facet_filters() {
+        let categories = vec!["Textures".to_string(), "Armour".to_string()];
+        let tags = vec!["Chinese".to_string()];
+        let languages = vec!["English".to_string(), "Simplified Chinese".to_string()];
+        let filter = build_mods_filter("", false, false, &categories, &tags, &languages);
+        assert_eq!(
+            filter
+                .get("gameDomainName")
+                .and_then(|value| value.get("value"))
+                .and_then(Value::as_str),
+            Some(GAME_DOMAIN)
+        );
+        let groups = filter
+            .get("filter")
+            .and_then(Value::as_array)
+            .expect("three facet groups");
+        assert_eq!(groups.len(), 3);
+        assert_eq!(groups[0].get("op").and_then(Value::as_str), Some("OR"));
+        assert_eq!(
+            groups[0]
+                .get("filter")
+                .and_then(Value::as_array)
+                .map(Vec::len),
+            Some(2)
+        );
+        assert_eq!(
+            groups[2]
+                .get("filter")
+                .and_then(Value::as_array)
+                .map(Vec::len),
+            Some(2)
+        );
+        let plain = build_mods_filter("", true, false, &[], &[], &[]);
+        assert!(plain.get("filter").is_none());
+        assert!(plain.get("adultContent").is_none());
     }
 }

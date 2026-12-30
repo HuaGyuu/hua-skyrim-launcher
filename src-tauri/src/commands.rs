@@ -827,7 +827,9 @@ pub fn nexus_search_mods(
     page_size: Option<u32>,
     include_adult: Option<bool>,
     only_mod_managers: Option<bool>,
-    category: Option<String>,
+    categories: Option<Vec<String>>,
+    tags: Option<Vec<String>>,
+    languages: Option<Vec<String>>,
 ) -> Result<crate::nexus::NexusSearchResult, String> {
     cmd(crate::nexus::search_mods(
         &state.root(),
@@ -837,7 +839,9 @@ pub fn nexus_search_mods(
         page_size.unwrap_or(12),
         include_adult.unwrap_or(false),
         only_mod_managers.unwrap_or(false),
-        category.as_deref().unwrap_or(""),
+        categories.as_deref().unwrap_or(&[]),
+        tags.as_deref().unwrap_or(&[]),
+        languages.as_deref().unwrap_or(&[]),
     ))
 }
 
@@ -849,6 +853,78 @@ pub fn nexus_list_categories(
     cmd(crate::nexus::list_categories(
         &state.root(),
         include_adult.unwrap_or(false),
+    ))
+}
+
+#[tauri::command(async)]
+pub fn nexus_list_tags(
+    state: State<'_, AppState>,
+    include_adult: Option<bool>,
+) -> Result<Vec<crate::nexus::NexusCategory>, String> {
+    cmd(crate::nexus::list_tags(
+        &state.root(),
+        include_adult.unwrap_or(false),
+    ))
+}
+
+#[tauri::command(async)]
+pub fn nexus_list_languages(
+    state: State<'_, AppState>,
+    include_adult: Option<bool>,
+) -> Result<Vec<crate::nexus::NexusCategory>, String> {
+    cmd(crate::nexus::list_languages(
+        &state.root(),
+        include_adult.unwrap_or(false),
+    ))
+}
+
+#[tauri::command(async)]
+pub fn nexus_random_mods(
+    state: State<'_, AppState>,
+    include_adult: Option<bool>,
+) -> Result<crate::nexus::NexusSearchResult, String> {
+    cmd(crate::nexus::random_mods(
+        &state.root(),
+        include_adult.unwrap_or(false),
+    ))
+}
+
+#[tauri::command(async)]
+pub fn list_mod_favorites(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::favorites::FavoriteCollection>, String> {
+    cmd(crate::favorites::list(&state.root()))
+}
+
+#[tauri::command(async)]
+pub fn create_mod_favorite_collection(
+    state: State<'_, AppState>,
+    name: String,
+) -> Result<Vec<crate::favorites::FavoriteCollection>, String> {
+    cmd(crate::favorites::create_collection(&state.root(), &name))
+}
+
+#[tauri::command(async)]
+pub fn delete_mod_favorite_collection(
+    state: State<'_, AppState>,
+    collection_id: String,
+) -> Result<Vec<crate::favorites::FavoriteCollection>, String> {
+    cmd(crate::favorites::delete_collection(
+        &state.root(),
+        &collection_id,
+    ))
+}
+
+#[tauri::command(async)]
+pub fn set_mod_favorite_collections(
+    state: State<'_, AppState>,
+    mod_summary: crate::nexus::NexusModSummary,
+    collection_ids: Vec<String>,
+) -> Result<Vec<crate::favorites::FavoriteCollection>, String> {
+    cmd(crate::favorites::set_mod_collections(
+        &state.root(),
+        &mod_summary,
+        &collection_ids,
     ))
 }
 
