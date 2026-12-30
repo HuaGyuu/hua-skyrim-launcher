@@ -1017,6 +1017,22 @@ pub fn nexus_open_mod_translations(
     cmd(crate::nexus::open_mod_translations(&state.root(), &mod_id))
 }
 
+/// Nexus has no direct "original mod -> translation mod" relation, so this
+/// searches the original name plus the Translation and language tags and
+/// returns the candidates for the user to pick from.
+#[tauri::command(async)]
+pub fn nexus_search_translations(
+    state: State<'_, AppState>,
+    name: String,
+    language: String,
+) -> Result<crate::nexus::NexusSearchResult, String> {
+    cmd(crate::nexus::search_translation_mods(
+        &state.root(),
+        &name,
+        &language,
+    ))
+}
+
 #[tauri::command(async)]
 pub fn nexus_open_api_key_page(state: State<'_, AppState>) -> Result<(), String> {
     cmd(crate::nexus::open_api_key_page(&state.root()))

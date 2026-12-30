@@ -43,6 +43,15 @@ pub fn run() {
     }
 
     tauri::Builder::default()
+        // Ensure only one launcher instance runs. A second launch focuses the
+        // existing window instead of opening another one.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
         .setup(|app| {
             let state = app.state::<AppState>();
             crate::runtime::recover_sessions(&state.root());
@@ -155,6 +164,7 @@ pub fn run() {
             commands::nexus_open_mod_page,
             commands::nexus_open_mod_website,
             commands::nexus_open_mod_translations,
+            commands::nexus_search_translations,
             commands::nexus_open_api_key_page,
             commands::translate_texts,
             commands::translate_test,

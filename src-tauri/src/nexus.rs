@@ -18,7 +18,7 @@ const API_BASE: &str = "https://api.nexusmods.com/v3";
 const GRAPHQL_URL: &str = "https://api.nexusmods.com/v2/graphql";
 const SITE_BASE: &str = "https://www.nexusmods.com";
 const APP_NAME: &str = "Hua-Skyrim-Launcher";
-const APP_VERSION: &str = "0.2.11";
+const APP_VERSION: &str = "0.2.12";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -639,6 +639,83 @@ query SearchMods($filter: ModsFilter, $sort: [ModsSort!], $count: Int, $offset: 
         page,
         page_size,
         has_more,
+    })
+}
+
+/// Translation mods have no structured link to the original mod in the Nexus
+/// GraphQL schema. Search by the original name plus the "Translation" and
+/// language tags, and return the candidates most-endorsed first.
+pub fn search_translation_mods(
+    _root: &Path,
+    name: &str,
+    language: &str,
+) -> AppResult<NexusSearchResult> {
+    let name = name.trim();
+    let language = language.trim();
+    let mut filter = serde_json::Map::new();
+    filter.insert(
+        "gameDomainName".into(),
+        json!({ "value": GAME_DOMAIN, "op": "EQUALS" }),
+    );
+    filter.insert(
+        "adultContent".into(),
+        json!({ "value": false, "op": "EQUALS" }),
+    );
+    if !name.is_empty() {
+        filter.insert("name".into(), json!({ "value": name, "op": "WILDCARD" }));
+    }
+    let mut groups = vec![json!({ "tag": { "value": "Translation", "op": "EQUALS" } })];
+    if !language.is_empty() {
+        groups.push(json!({ "tag": { "value": language, "op": "EQUALS" } }));
+    }
+    filter.insert("filter".into(), Value::Array(groups));
+    let variables = json!({
+        "filter": Value::Object(filter),
+        "sort": [ { "endorsements": { "direction": "DESC" } } ],
+        "count": 24u32,
+    });
+    let data = graphql_request(
+        r#"
+query TranslationMods($filter: ModsFilter, $sort: [ModsSort!], $count: Int) {
+  mods(filter: $filter, sort: $sort, count: $count) {
+    totalCount
+    nodes {
+      id
+      modId
+      name
+      summary
+      version
+      author
+      category
+      thumbnailUrl
+      endorsements
+      downloads
+      fileSize
+      createdAt
+      updatedAt
+      adultContent
+      supportsVortex
+    }
+  }
+}
+"#,
+        variables,
+        40,
+    )?;
+    let mods_value = data.get("mods").cloned().unwrap_or(Value::Null);
+    let nodes = mods_value
+        .get("nodes")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mods: Vec<NexusModSummary> = nodes.iter().map(graphql_mod_summary).collect();
+    let total = mods_value.get("totalCount").and_then(Value::as_u64);
+    Ok(NexusSearchResult {
+        mods,
+        total,
+        page: 1,
+        page_size: 24,
+        has_more: false,
     })
 }
 

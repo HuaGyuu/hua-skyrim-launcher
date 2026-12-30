@@ -187,6 +187,38 @@ fn first_line(text: &str) -> String {
         .collect()
 }
 
+/// The anonymous Edge translator (and sometimes the paid endpoints) drop
+/// connections with `curl: (35) Recv failure: Connection was reset`. Retry a
+/// few times before surfacing the network error to the user.
+fn request_retry(
+    method: &str,
+    url: &str,
+    headers: &[(String, String)],
+    body: Option<&[u8]>,
+    timeout_secs: u64,
+) -> AppResult<http::HttpResponse> {
+    let mut last: Option<AppError> = None;
+    for attempt in 0..5u32 {
+        match http::request(method, url, headers, body, timeout_secs) {
+            Ok(response) => return Ok(response),
+            Err(error) => {
+                let transient = {
+                    let message = error.to_string();
+                    message.contains("网络请求失败") || message.contains("curl")
+                };
+                last = Some(error);
+                if !transient || attempt == 4 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(
+                    300 * u64::from(attempt + 1),
+                ));
+            }
+        }
+    }
+    Err(last.expect("at least one attempt"))
+}
+
 fn call_microsoft(
     key: &str,
     region: &str,
@@ -217,7 +249,7 @@ fn call_microsoft(
         "https://api.cognitive.microsofttranslator.com/translate?api-version=3.0&to={}",
         microsoft_target(target)
     );
-    let response = http::request("POST", &url, &headers, Some(&bytes), 45)?;
+    let response = request_retry("POST", &url, &headers, Some(&bytes), 45)?;
     let value: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
     if !(200..300).contains(&response.status) {
         let message = match response.status {
@@ -264,7 +296,7 @@ fn call_microsoft_edge(target: &str, texts: &[String]) -> AppResult<Vec<String>>
         "https://edge.microsoft.com/translate/translatetext?to={}&isEnterpriseClient=false",
         microsoft_target(target)
     );
-    let response = http::request("POST", &url, &headers, Some(&bytes), 45)?;
+    let response = request_retry("POST", &url, &headers, Some(&bytes), 45)?;
     let value: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
     if !(200..300).contains(&response.status) {
         let message = match response.status {
@@ -314,7 +346,7 @@ fn call_deepl(key: &str, target: &str, texts: &[String]) -> AppResult<Vec<String
             format!("DeepL-Auth-Key {}", key.trim()),
         ),
     ];
-    let response = http::request("POST", endpoint, &headers, Some(&bytes), 45)?;
+    let response = request_retry("POST", endpoint, &headers, Some(&bytes), 45)?;
     let value: Value = serde_json::from_slice(&response.body).unwrap_or(Value::Null);
     if !(200..300).contains(&response.status) {
         let message = match response.status {

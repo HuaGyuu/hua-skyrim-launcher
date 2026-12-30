@@ -100,6 +100,11 @@
   let detailShowOriginal = $state(false);
   let translatingDetail = $state(false);
   let galleryOpen = $state<string | null>(null);
+  let translationPickerOpen = $state(false);
+  let translationPickerLanguage = $state("");
+  let translationPickerLoading = $state(false);
+  let translationPickerError = $state("");
+  let translationPickerResult = $state<NexusSearchResult | null>(null);
   let fileTranslations = $state<Record<string, string>>({});
   let fileShowOriginal = $state<Record<string, boolean>>({});
   let translatingFiles = $state<Record<string, boolean>>({});
@@ -226,6 +231,13 @@
       visibleFavoriteMods.every((mod) => selectedFavoriteIds.includes(mod.gameScopedId))
   );
   const detailFavorite = $derived(detail ? favoriteIds.has(detail.gameScopedId) : false);
+  $effect(() => {
+    // Favorites change (tab switch, collection filter, newly added mods) —
+    // keep the auto-translated names applied to whatever is visible.
+    if (tab === "favorites" && settings?.translationEnabled && settings.autoTranslateList) {
+      void translateMods(visibleFavoriteMods, false);
+    }
+  });
   const detailLanguages = $derived(
     detail
       ? detail.languages?.length
@@ -430,14 +442,19 @@
   }
 
   // ---------- 设置 ----------
+  function translateLoadedLists() {
+    if (!settings?.translationEnabled || !settings.autoTranslateList) return;
+    if (results) void translateMods(results.mods, false);
+    if (randomResults) void translateMods(randomResults.mods, false);
+    if (favoriteCollections.length > 0) void translateMods(visibleFavoriteMods, false);
+  }
+
   async function loadSettings() {
     settingsLoading = true;
     settingsError = "";
     try {
       settings = await api.getModBrowserSettings();
-      if (results && settings.translationEnabled && settings.autoTranslateList) {
-        void translateMods(results.mods, false);
-      }
+      translateLoadedLists();
     } catch (error) {
       settingsError = errorText(error);
     } finally {
@@ -467,19 +484,19 @@
     const engineChanged =
       settings?.translationEngine !== next.translationEngine ||
       settings?.translationTarget !== next.translationTarget;
+    const wasAutoList = Boolean(settings?.translationEnabled && settings.autoTranslateList);
     settings = next;
     if (engineChanged) {
       listTranslations = {};
       detailTranslation = {};
     }
-    if (tab === "browse" && results && next.translationEnabled && next.autoTranslateList) {
-      void translateMods(results.mods, false);
-    }
-    if (tab === "random" && randomResults && next.translationEnabled && next.autoTranslateList) {
-      void translateMods(randomResults.mods, false);
-    }
-    if (tab === "favorites" && next.translationEnabled && next.autoTranslateList) {
-      void translateMods(visibleFavoriteMods, false);
+    if (next.translationEnabled && next.autoTranslateList) {
+      // Apply the auto-translate switch right away to every list already
+      // loaded, regardless of which tab is currently visible.
+      translateLoadedLists();
+    } else if (wasAutoList) {
+      // Turning the switch off restores the original names and summaries.
+      listTranslations = {};
     }
     if (
       detail &&
@@ -1102,13 +1119,37 @@
     }
   }
 
-  async function openModTranslations() {
+  async function openTranslationPicker(language: string) {
     if (!detail) return;
+    translationPickerOpen = true;
+    translationPickerLanguage = language;
+    translationPickerLoading = true;
+    translationPickerError = "";
+    translationPickerResult = null;
     try {
-      await api.nexusOpenModTranslations(detail.gameScopedId);
+      translationPickerResult = await api.nexusSearchTranslations(detail.name, language);
     } catch (error) {
-      toast.error(errorText(error), t("无法打开浏览器"));
+      translationPickerError = errorText(error);
+    } finally {
+      translationPickerLoading = false;
     }
+  }
+
+  function closeTranslationPicker() {
+    translationPickerOpen = false;
+    translationPickerResult = null;
+    translationPickerError = "";
+  }
+
+  async function openTranslationResult(mod: NexusModSummary) {
+    closeTranslationPicker();
+    if (detailModId) {
+      detailHistory = [
+        ...detailHistory,
+        { gameScopedId: detailModId, summary: detailSummary, selectedVersionUid }
+      ];
+    }
+    await openModDetail(mod.gameScopedId, mod.summary ?? "");
   }
 
   function modCardKeydown(mod: NexusModSummary, event: KeyboardEvent, selectable = false) {
@@ -1327,10 +1368,45 @@
               <div class="detail-thumb placeholder"><Icon name="package" size={26} /></div>
             {/if}
             <div class="detail-copy">
-              <h2>{detail.name}</h2>
-              {#if detailTranslation.name && detailTranslation.name !== detail.name}
-                <div class="translated-name">{detailTranslation.name}</div>
-              {/if}
+              <div class="detail-title-row">
+                <div class="detail-title-text">
+                  <h2>{detail.name}</h2>
+                  {#if detailTranslation.name && detailTranslation.name !== detail.name}
+                    <div class="translated-name">{detailTranslation.name}</div>
+                  {/if}
+                </div>
+                <div class="detail-hero-actions">
+                  <button
+                    type="button"
+                    class={`btn btn-sm favorite-btn${detailFavorite ? " active" : ""}`}
+                    onclick={openFavoriteDialog}
+                    title={detailFavorite ? t("管理收藏夹") : t("收藏这个 Mod")}
+                  >
+                    <Icon name="heart" size={14} filled={detailFavorite} />
+                    {detailFavorite ? t("已收藏") : t("收藏")}
+                  </button>
+                  {#if detailTranslation.description}
+                    <button class="btn btn-sm" onclick={toggleDetailOriginal}>
+                      <Icon name="refresh" size={14} />{detailShowOriginal ? t("查看译文") : t("查看原文")}
+                    </button>
+                  {:else}
+                    <button
+                      class="btn btn-sm"
+                      onclick={() => void translateDetail(true)}
+                      disabled={translatingDetail}
+                    >
+                      {#if translatingDetail}
+                        <span class="spinner" style="width:12px;height:12px;"></span>{t("正在翻译…")}
+                      {:else}
+                        <Icon name="spark" size={14} />{t("翻译")}
+                      {/if}
+                    </button>
+                  {/if}
+                  <button class="btn btn-sm" onclick={() => void openModWebsite()}>
+                    <Icon name="globe" size={14} />{t("打开网址")}
+                  </button>
+                </div>
+              </div>
               <div class="detail-meta">
                 <span>{detail.author || t("未知作者")}</span>
                 {#if detail.version}<span>v{detail.version}</span>{/if}
@@ -1357,37 +1433,6 @@
                 </p>
               {/if}
             </div>
-          </div>
-          <div class="detail-hero-actions">
-            <button
-              type="button"
-              class={`btn btn-sm favorite-btn${detailFavorite ? " active" : ""}`}
-              onclick={openFavoriteDialog}
-              title={detailFavorite ? t("管理收藏夹") : t("收藏这个 Mod")}
-            >
-              <Icon name="heart" size={14} filled={detailFavorite} />
-              {detailFavorite ? t("已收藏") : t("收藏")}
-            </button>
-            {#if detailTranslation.description}
-              <button class="btn btn-sm" onclick={toggleDetailOriginal}>
-                <Icon name="refresh" size={14} />{detailShowOriginal ? t("查看译文") : t("查看原文")}
-              </button>
-            {:else}
-              <button
-                class="btn btn-sm"
-                onclick={() => void translateDetail(true)}
-                disabled={translatingDetail}
-              >
-                {#if translatingDetail}
-                  <span class="spinner" style="width:12px;height:12px;"></span>{t("正在翻译…")}
-                {:else}
-                  <Icon name="spark" size={14} />{t("翻译")}
-                {/if}
-              </button>
-            {/if}
-            <button class="btn btn-sm" onclick={() => void openModWebsite()}>
-              <Icon name="globe" size={14} />{t("打开网址")}
-            </button>
           </div>
         </section>
 
@@ -1420,9 +1465,6 @@
                 <span class="tag">{t("{0} 种语言", [detailLanguages.length])}</span>
               {/if}
             </div>
-            <button class="btn btn-sm" type="button" onclick={() => void openModTranslations()}>
-              <Icon name="globe" size={14} />{t("在 Nexus 查看翻译")}
-            </button>
           </div>
           {#if detailLanguages.length > 0}
             <div class="language-list">
@@ -1430,8 +1472,8 @@
                 <button
                   class="language-link"
                   type="button"
-                  title={t("在 Nexus 查看 {0} 翻译", [language])}
-                  onclick={() => void openModTranslations()}
+                  title={t("在启动器内搜索 {0} 翻译", [language])}
+                  onclick={() => void openTranslationPicker(language)}
                 >
                   <span>{language}</span>
                   <Icon name="arrowRight" size={13} />
@@ -1442,7 +1484,7 @@
             <p class="muted">{t("这个 Mod 没有标注支持语言。")}</p>
           {/if}
           <p class="hint" style="margin:9px 0 0;">
-            {t("点击语言会在浏览器打开这个 Mod 的 Nexus 翻译页面，可查看该语言的翻译 Mod。")}
+            {t("点击语言会在启动器内搜索该语言的翻译 Mod，选择结果即可查看详情。")}
           </p>
         </section>
 
@@ -2015,6 +2057,36 @@
 >
   {#if galleryOpen}
     <img class="gallery-full" src={galleryOpen} alt="" />
+  {/if}
+</Modal>
+
+<Modal
+  open={translationPickerOpen}
+  title={t("翻译 Mod")}
+  subtitle={`${detail?.name ?? ""} · ${translationPickerLanguage}`}
+  width="760px"
+  onClose={closeTranslationPicker}
+>
+  {#if translationPickerLoading}
+    <div class="browser-status"><span class="spinner" style="width:14px;height:14px;"></span>{t("正在搜索翻译 Mod…")}</div>
+  {:else if translationPickerError}
+    <div class="notice-strip danger"><Icon name="alert" size={15} /><span>{translationPickerError}</span></div>
+  {:else if translationPickerResult && translationPickerResult.mods.length > 0}
+    <p class="hint" style="margin:0 0 10px;">{t("Nexus 没有原 Mod 与翻译 Mod 的直接关联，下列是相近的翻译 Mod，请确认后点击查看详情。")}</p>
+    <div class="translation-results">
+      {#each translationPickerResult.mods as mod (mod.id)}
+        <button type="button" class="translation-result" onclick={() => void openTranslationResult(mod)}>
+          {#if mod.thumbnailUrl}<img src={mod.thumbnailUrl} alt="" loading="lazy" />{/if}
+          <span class="translation-result-copy">
+            <strong>{mod.name}</strong>
+            <span class="muted">{mod.author}{#if mod.version} · v{mod.version}{/if} · {t("{0} 次下载", [formatCount(mod.downloads)])}</span>
+          </span>
+          <Icon name="chevronRight" size={16} />
+        </button>
+      {/each}
+    </div>
+  {:else}
+    <p class="muted">{t("没有找到该语言的翻译 Mod。")}</p>
   {/if}
 </Modal>
 
@@ -2602,6 +2674,7 @@
     align-items: flex-start;
     gap: 14px;
     min-width: 0;
+    flex: 1 1 auto;
   }
 
   .detail-thumb {
@@ -2614,6 +2687,20 @@
   }
 
   .detail-copy {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .detail-title-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+
+  .detail-title-text {
+    flex: 1 1 auto;
     min-width: 0;
   }
 
@@ -2718,6 +2805,51 @@
     border-color: var(--gold);
     background: var(--gold);
     color: var(--on-accent);
+  }
+
+  .translation-results {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 480px;
+    overflow-y: auto;
+  }
+
+  .translation-result {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 10px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface-soft);
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .translation-result:hover {
+    border-color: var(--accent);
+  }
+
+  .translation-result img {
+    width: 44px;
+    height: 44px;
+    flex: 0 0 auto;
+    border-radius: 8px;
+    object-fit: cover;
+  }
+
+  .translation-result-copy {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .translation-result-copy strong {
+    font-size: 12.5px;
   }
 
   .detail-gallery {
