@@ -1121,5 +1121,6 @@
   "在启动器内搜索 {0} 翻译": "Search {0} translations in the launcher",
   "点击语言会在启动器内搜索该语言的翻译 Mod，选择结果即可查看详情。": "Click a language to search for its translation mods in the launcher, then pick a result to view details.",
   "Nexus 没有原 Mod 与翻译 Mod 的直接关联，下列是相近的翻译 Mod，请确认后点击查看详情。": "Nexus does not link the original mod to its translation mods directly; the matches below are close candidates, please confirm before opening the details.",
-  "更新内容": "What's new"
+  "更新内容": "What's new",
+  "搜索结果": "Search results"
 }

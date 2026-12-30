@@ -18,7 +18,7 @@ const API_BASE: &str = "https://api.nexusmods.com/v3";
 const GRAPHQL_URL: &str = "https://api.nexusmods.com/v2/graphql";
 const SITE_BASE: &str = "https://www.nexusmods.com";
 const APP_NAME: &str = "Hua-Skyrim-Launcher";
-const APP_VERSION: &str = "0.2.13";
+const APP_VERSION: &str = "0.2.14";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

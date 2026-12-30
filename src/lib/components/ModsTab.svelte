@@ -123,6 +123,8 @@
   let conflictError = $state("");
   let conflictQuery = $state("");
   let modSearchQuery = $state("");
+  let flashModId = $state<string | null>(null);
+  let flashTimer = 0;
   let selectedModId = $state<string | null>(null);
   let lastDragEndAt = 0;
   let conflictScope = $state<string | null>(null);
@@ -201,11 +203,12 @@
     return ordered;
   });
   const modSearchActive = $derived(modSearchQuery.trim().length > 0);
-  const modSearchResults = $derived.by(() => {
+  const modSearchMatches = $derived.by(() => {
     const query = modSearchQuery.trim().toLowerCase();
-    const rows = orderedMods.map((mod, index) => ({ mod, index }));
-    if (!query) return rows;
-    return rows.filter(({ mod }) => mod.name.toLowerCase().includes(query));
+    if (!query) return [];
+    return orderedMods
+      .map((mod, index) => ({ mod, index }))
+      .filter(({ mod }) => mod.name.toLowerCase().includes(query));
   });
   const selectedMod = $derived(detail.mods.find((mod) => mod.id === selectedModId) ?? null);
   const selectedModIndex = $derived(
@@ -455,6 +458,22 @@
       event.preventDefault();
       selectMod(mod, event);
     }
+  }
+
+  async function jumpToSearchResult(modId: string) {
+    modSearchQuery = "";
+    await tick();
+    const element = modListEl?.querySelector<HTMLElement>(
+      `.mod-row[data-mod-id="${CSS.escape(modId)}"]`
+    );
+    if (!element) return;
+    element.scrollIntoView({ block: "center", behavior: "smooth" });
+    flashModId = modId;
+    if (flashTimer) clearTimeout(flashTimer);
+    flashTimer = window.setTimeout(() => {
+      flashModId = null;
+      flashTimer = 0;
+    }, 1500);
   }
 
   function showModConflicts(mod: ModEntry) {
@@ -1099,29 +1118,43 @@
     </button>
   </div>
 {:else}
-  <div class="mod-search-row">
-    <Icon name="search" size={15} />
-    <input
-      class="input mod-search-input"
-      type="search"
-      placeholder={t("搜索 Mod 名称…")}
-      aria-label={t("搜索 Mod")}
-      bind:value={modSearchQuery}
-    />
+  <div class="mod-search-wrap">
+    <div class="mod-search-row">
+      <span class="mod-search-icon"><Icon name="search" size={15} /></span>
+      <input
+        class="input mod-search-input"
+        type="search"
+        placeholder={t("搜索 Mod 名称…")}
+        aria-label={t("搜索 Mod")}
+        bind:value={modSearchQuery}
+      />
+    </div>
     {#if modSearchActive}
-      <span class="mod-search-count">{t("找到 {0} / {1} 个 Mod", [modSearchResults.length, detail.mods.length])}</span>
+      <div class="mod-search-results" role="listbox" aria-label={t("搜索结果")}>
+        <div class="mod-search-results-head">
+          {t("找到 {0} / {1} 个 Mod", [modSearchMatches.length, detail.mods.length])}
+        </div>
+        {#if modSearchMatches.length === 0}
+          <p class="mod-search-empty">{t("没有匹配的 Mod")}</p>
+        {:else}
+          {#each modSearchMatches as { mod, index } (mod.id)}
+            <button
+              type="button"
+              class="mod-search-result"
+              onclick={() => jumpToSearchResult(mod.id)}
+            >
+              <span class="mod-search-result-index">{String(index + 1).padStart(2, "0")}</span>
+              <span class="mod-search-result-name">{mod.name}</span>
+            </button>
+          {/each}
+        {/if}
+      </div>
     {/if}
   </div>
-  {#if modSearchActive && modSearchResults.length === 0}
-    <p class="mod-search-empty">{t("没有匹配的 Mod")}</p>
-  {:else}
   <div class={`mod-list${modDrag?.active === true ? " mod-dragging" : ""}`} bind:this={modListEl}>
-    {#each modSearchResults as { mod, index } (mod.id)}
+    {#each orderedMods as mod, index (mod.id)}
       <div
-        class="mod-row"
-        class:disabled={!mod.enabled}
-        class:selected={selectedModId === mod.id}
-        class:dragging={modDrag?.active === true && modDrag.id === mod.id}
+        class={`mod-row${!mod.enabled ? " disabled" : ""}${selectedModId === mod.id ? " selected" : ""}${modDrag?.active === true && modDrag.id === mod.id ? " dragging" : ""}${flashModId === mod.id ? " flash" : ""}`}
         role="button"
         tabindex="0"
         data-mod-id={mod.id}
@@ -1195,7 +1228,6 @@
       </div>
     {/each}
   </div>
-  {/if}
 {/if}
   </div>
 
@@ -2573,27 +2605,98 @@
     }
   }
 
-  .mod-search-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+  .mod-search-wrap {
+    position: relative;
+    width: 100%;
     margin-bottom: 10px;
+    z-index: 30;
+  }
+
+  .mod-search-row {
+    position: relative;
+    display: block;
+    width: 100%;
+  }
+
+  .mod-search-icon {
+    position: absolute;
+    left: 13px;
+    top: 50%;
+    display: inline-flex;
+    color: var(--muted-2);
+    transform: translateY(-50%);
+    pointer-events: none;
   }
 
   .mod-search-input {
-    flex: 1;
     min-width: 0;
-    max-width: 420px;
+    width: 100%;
+    max-width: none;
+    padding-left: 35px;
   }
 
-  .mod-search-count {
+  .mod-search-results {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    z-index: 60;
+    width: 100%;
+    max-height: min(360px, calc(100vh - 150px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    margin: 0;
+    padding: 5px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface-solid);
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.22);
+  }
+
+  .mod-search-results-head {
+    padding: 5px 8px 6px;
     color: var(--muted);
-    font-size: 11.5px;
+    font-size: 10.5px;
+  }
+
+  .mod-search-result {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 9px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .mod-search-result:hover,
+  .mod-search-result:focus-visible {
+    background: rgba(var(--accent-rgb), 0.12);
+    outline: none;
+  }
+
+  .mod-search-result-index {
+    flex: 0 0 auto;
+    width: 22px;
+    color: var(--muted-2);
+    font-size: 10px;
+    text-align: right;
+  }
+
+  .mod-search-result-name {
+    min-width: 0;
+    overflow: hidden;
+    font-size: 12.5px;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
   .mod-search-empty {
-    margin: 18px 0;
+    margin: 10px 8px;
     color: var(--muted);
     font-size: 12.5px;
     text-align: center;
@@ -2618,11 +2721,31 @@
   .mod-row.selected {
     border-color: rgba(var(--accent-rgb), 0.5);
     background: rgba(var(--accent-rgb), 0.08);
+    box-shadow: inset 0 0 0 1px rgba(var(--accent-rgb), 0.5);
   }
 
   .mod-row:focus-visible {
     outline: 2px solid var(--gold);
     outline-offset: 2px;
+  }
+
+  @keyframes mod-flash {
+    0% {
+      background: rgba(var(--accent-rgb), 0.26);
+      box-shadow: inset 0 0 0 2px rgba(var(--accent-rgb), 0.75);
+    }
+    55% {
+      background: rgba(var(--accent-rgb), 0.18);
+      box-shadow: inset 0 0 0 2px rgba(var(--accent-rgb), 0.55);
+    }
+    100% {
+      background: rgba(var(--accent-rgb), 0);
+      box-shadow: inset 0 0 0 2px rgba(var(--accent-rgb), 0);
+    }
+  }
+
+  .mod-row.flash {
+    animation: mod-flash 1.3s ease-out;
   }
 
   .mod-detail-panel {
