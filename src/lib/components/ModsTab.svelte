@@ -170,6 +170,7 @@
   let pluginLimit = $state(500);
   let pluginListEl = $state<HTMLElement | null>(null);
   let pluginDisabledListEl = $state<HTMLElement | null>(null);
+  let pluginDisabledExpanded = $state(false);
   let modPluginListEl = $state<HTMLElement | null>(null);
   let modPluginDisabledListEl = $state<HTMLElement | null>(null);
   let flashPluginName = $state<string | null>(null);
@@ -246,6 +247,10 @@
     if (id === sidebarPrefInstance) return;
     sidebarPrefInstance = id;
     conflictPanelOpen = storedSidebarOpen(id);
+  });
+
+  $effect(() => {
+    if ((pluginReport?.disabled.length ?? 0) === 0) pluginDisabledExpanded = false;
   });
 
   const busyProgress = $derived(installing ?? scanning);
@@ -596,6 +601,7 @@
     pluginQuery = "";
     const key = name.toLowerCase();
     if (disabled) {
+      pluginDisabledExpanded = true;
       await tick();
       const row =
         pluginDisabledListEl?.querySelector<HTMLElement>(
@@ -2403,7 +2409,7 @@
             <p class="conflict-empty">{t("没有匹配的插件")}</p>
           {:else}
             <div
-              class={`conflict-list${pluginDrag ? " plugin-dragging" : ""}${pluginCompact ? " plugin-compact" : ""}`}
+              class={`conflict-list${pluginDrag ? " plugin-dragging" : ""}${pluginCompact ? " plugin-compact" : ""}${pluginDisabledExpanded && pluginReport.disabled.length > 0 ? " plugin-disabled-open" : ""}`}
               bind:this={pluginListEl}
             >
               {#each pluginVisible as entry (entry.index)}
@@ -2459,31 +2465,47 @@
             {/if}
           {/if}
           {#if pluginReport.disabled.length > 0}
-            <div class="plugin-disabled-head">{t("已禁用的插件（{0}）", [pluginReport.disabled.length])}</div>
-            <div
-              class={`plugin-disabled-list${pluginCompact ? " plugin-compact" : ""}`}
-              bind:this={pluginDisabledListEl}
-            >
-              {#each pluginReport.disabled as entry (entry.name)}
-                <div
-                  class={`plugin-row disabled-plugin${flashPluginName === entry.name.toLowerCase() ? " flash" : ""}`}
-                  data-plugin-name={entry.name}
-                >
-                  <div class="plugin-main">
-                    <div class="plugin-name-line">
-                      <span class="plugin-name">{entry.name}</span>
-                      <span class="tag">{entry.isLight ? "ESL" : entry.name.toLowerCase().endsWith(".esm") ? "ESM" : "ESP"}</span>
-                    </div>
-                    <div class="plugin-meta">
-                      <span>{entry.sourceModName ?? t("游戏本体")}</span>
-                    </div>
-                  </div>
-                  <button class="btn btn-sm" onclick={() => void togglePlugin(entry, true)} disabled={pluginSaving}>
-                    {t("启用")}
-                  </button>
-                </div>
-              {/each}
+            <div class="plugin-disabled-head">
+              <span>{t("已禁用的插件（{0}）", [pluginReport.disabled.length])}</span>
+              <button
+                type="button"
+                class="plugin-disabled-toggle"
+                onclick={() => (pluginDisabledExpanded = !pluginDisabledExpanded)}
+                aria-expanded={pluginDisabledExpanded}
+                aria-controls="plugin-disabled-list"
+                aria-label={pluginDisabledExpanded ? t("收起已禁用的插件") : t("展开已禁用的插件")}
+              >
+                <Icon name={pluginDisabledExpanded ? "chevronUp" : "chevronDown"} size={11} />
+                {pluginDisabledExpanded ? t("收起") : t("展开")}
+              </button>
             </div>
+            {#if pluginDisabledExpanded}
+              <div
+                id="plugin-disabled-list"
+                class={`plugin-disabled-list${pluginCompact ? " plugin-compact" : ""}`}
+                bind:this={pluginDisabledListEl}
+              >
+                {#each pluginReport.disabled as entry (entry.name)}
+                  <div
+                    class={`plugin-row disabled-plugin${flashPluginName === entry.name.toLowerCase() ? " flash" : ""}`}
+                    data-plugin-name={entry.name}
+                  >
+                    <div class="plugin-main">
+                      <div class="plugin-name-line">
+                        <span class="plugin-name">{entry.name}</span>
+                        <span class="tag">{entry.isLight ? "ESL" : entry.name.toLowerCase().endsWith(".esm") ? "ESM" : "ESP"}</span>
+                      </div>
+                      <div class="plugin-meta">
+                        <span>{entry.sourceModName ?? t("游戏本体")}</span>
+                      </div>
+                    </div>
+                    <button class="btn btn-sm" onclick={() => void togglePlugin(entry, true)} disabled={pluginSaving}>
+                      {t("启用")}
+                    </button>
+                  </div>
+                {/each}
+              </div>
+            {/if}
           {/if}
         {:else}
           <p class="conflict-empty">{t("暂无插件数据")}</p>
@@ -3414,17 +3436,51 @@
   }
 
   .plugin-disabled-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
     margin-top: 4px;
     color: var(--muted);
     font-size: 10.5px;
     font-weight: 600;
   }
 
+  .plugin-disabled-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    min-height: 24px;
+    padding: 2px 8px;
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    background: var(--surface-soft);
+    color: var(--muted);
+    font-family: inherit;
+    font-size: 10px;
+    font-weight: 550;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .plugin-disabled-toggle:hover,
+  .plugin-disabled-toggle:focus-visible {
+    color: var(--text);
+    border-color: rgba(var(--accent-rgb), 0.45);
+    background: rgba(var(--accent-rgb), 0.08);
+    outline: none;
+  }
+
+  .conflict-list.plugin-disabled-open {
+    max-height: 18vh;
+  }
+
   .plugin-disabled-list {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    max-height: 220px;
+    height: 46vh;
+    max-height: 46vh;
+    min-height: 0;
     overflow-y: auto;
     overscroll-behavior: contain;
     padding-right: 2px;

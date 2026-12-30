@@ -1131,5 +1131,8 @@
   "找到 {0} / {1} 个插件": "Found {0} / {1} plugins",
   "插件搜索结果": "Plugin search results",
   "搜索插件": "Search plugins",
-  "搜索插件名称…": "Search plugin name…"
+  "搜索插件名称…": "Search plugin name…",
+  "展开": "Expand",
+  "展开已禁用的插件": "Show disabled plugins",
+  "收起已禁用的插件": "Hide disabled plugins"
 }
