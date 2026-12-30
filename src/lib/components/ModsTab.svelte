@@ -93,6 +93,7 @@
   let modDragRowMap: Map<string, HTMLElement> | null = null;
   let modDragPointerY = 0;
   let modDragFrame = 0;
+  let modDragScrollEl: HTMLElement | null = null;
 
   // 右侧「冲突检查」面板：文件冲突与插件顺序都按当前 Mod 列表实时重算。
   // 开合状态按实例记在本地存储里，离开再进入该实例的 Mod 页时沿用上次的选择。
@@ -914,6 +915,7 @@
     stopModDragFrame();
     modDragMetrics = null;
     modDragPointerY = 0;
+    modDragScrollEl = null;
     modDrag = null;
     window.removeEventListener("keydown", onModDragKeydown, true);
     if (drag.active) lastDragEndAt = Date.now();
@@ -1006,6 +1008,65 @@
     modDragRowMap = null;
   }
 
+  const MOD_DRAG_SCROLL_EDGE = 90;
+  const MOD_DRAG_SCROLL_MAX_STEP = 18;
+
+  function findModDragScrollContainer(): HTMLElement | null {
+    let node: HTMLElement | null = modListEl?.parentElement ?? null;
+    while (node) {
+      const overflowY = getComputedStyle(node).overflowY;
+      if (
+        (overflowY === "auto" || overflowY === "scroll") &&
+        node.scrollHeight > node.clientHeight + 1
+      ) {
+        return node;
+      }
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  /** 指针贴近滚动容器上/下边缘时，返回这一帧要滚动的像素（负数向上）。 */
+  function modDragScrollStep(container: HTMLElement): number {
+    const rect = container.getBoundingClientRect();
+    const fromTop = modDragPointerY - rect.top;
+    const fromBottom = rect.bottom - modDragPointerY;
+    if (fromTop < MOD_DRAG_SCROLL_EDGE && container.scrollTop > 0) {
+      const intensity = Math.min(
+        1,
+        Math.max(0, MOD_DRAG_SCROLL_EDGE - Math.max(fromTop, 0)) / MOD_DRAG_SCROLL_EDGE
+      );
+      return -Math.max(4, Math.round(MOD_DRAG_SCROLL_MAX_STEP * intensity));
+    }
+    if (
+      fromBottom < MOD_DRAG_SCROLL_EDGE &&
+      container.scrollTop + container.clientHeight < container.scrollHeight - 1
+    ) {
+      const intensity = Math.min(
+        1,
+        Math.max(0, MOD_DRAG_SCROLL_EDGE - Math.max(fromBottom, 0)) / MOD_DRAG_SCROLL_EDGE
+      );
+      return Math.max(4, Math.round(MOD_DRAG_SCROLL_MAX_STEP * intensity));
+    }
+    return 0;
+  }
+
+  function autoScrollModDrag(): boolean {
+    const drag = modDrag;
+    const container = modDragScrollEl;
+    if (!drag || !drag.active || !container || !modDragMetrics) return false;
+    const step = modDragScrollStep(container);
+    if (step === 0) return false;
+    const before = container.scrollTop;
+    container.scrollTop = before + step;
+    const delta = container.scrollTop - before;
+    if (delta === 0) return false;
+    // 行位置缓存是按视口坐标记录的，滚动后整体平移，落点判定才仍然准确。
+    for (const metric of modDragMetrics) metric.top -= delta;
+    applyModDragFrame();
+    return true;
+  }
+
   function stopModDragFrame() {
     if (!modDragFrame) return;
     cancelAnimationFrame(modDragFrame);
@@ -1017,6 +1078,7 @@
     modDragFrame = requestAnimationFrame(() => {
       modDragFrame = 0;
       applyModDragFrame();
+      if (autoScrollModDrag()) scheduleModDragFrame();
     });
   }
 
@@ -1048,6 +1110,7 @@
       drag.active = true;
       modDragPointerY = event.clientY;
       measureModDrag();
+      modDragScrollEl = findModDragScrollContainer();
     } else {
       modDragPointerY = event.clientY;
     }
@@ -1066,6 +1129,7 @@
     stopModDragFrame();
     modDragMetrics = null;
     modDragPointerY = 0;
+    modDragScrollEl = null;
     modDrag = null;
     window.removeEventListener("keydown", onModDragKeydown, true);
     try {
