@@ -97,6 +97,7 @@
   // 右侧「冲突检查」面板：文件冲突与插件顺序都按当前 Mod 列表实时重算。
   // 开合状态按实例记在本地存储里，离开再进入该实例的 Mod 页时沿用上次的选择。
   const MOD_SIDEBAR_STORAGE_PREFIX = "hsl:mod-sidebar-open:";
+  const MOD_COMPACT_STORAGE_KEY = "hsl:mod-compact";
 
   function storedSidebarOpen(instanceId: string): boolean {
     try {
@@ -114,8 +115,17 @@
     }
   }
 
+  function storedModCompact(): boolean {
+    try {
+      return localStorage.getItem(MOD_COMPACT_STORAGE_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
+
   const initialInstanceId = untrack(() => detail.summary.id);
   let conflictPanelOpen = $state(storedSidebarOpen(initialInstanceId));
+  let modCompact = $state(storedModCompact());
   let sidebarPrefInstance = initialInstanceId;
   let conflictTab = $state<"files" | "plugins" | "snapshots" | "presets">("files");
   let conflictReport = $state<ModConflictReport | null>(null);
@@ -202,6 +212,7 @@
     }
     return ordered;
   });
+  const modRows = $derived(orderedMods.map((mod, index) => ({ mod, index })));
   const modSearchActive = $derived(modSearchQuery.trim().length > 0);
   const modSearchMatches = $derived.by(() => {
     const query = modSearchQuery.trim().toLowerCase();
@@ -431,6 +442,15 @@
   function toggleSidebar() {
     if (conflictPanelOpen) closeSidebar();
     else setSidebarOpen(true);
+  }
+
+  function toggleModCompact() {
+    modCompact = !modCompact;
+    try {
+      localStorage.setItem(MOD_COMPACT_STORAGE_KEY, modCompact ? "1" : "0");
+    } catch {
+      // 无法写入本地存储时只保留当前会话内的紧凑模式状态。
+    }
   }
 
   function closeSidebar() {
@@ -948,6 +968,14 @@
    * 拖动期间不重排 Svelte 的列表数组，只用 CSS transform 让其他行“让位”，
    * 这样跨行时不会触发整页重渲染，也不会产生布局抖动。
    */
+  function setModPriorityText(priority: HTMLElement | null, index: number) {
+    if (!priority) return;
+    const text = String(index + 1).padStart(2, "0");
+    const node = priority.firstChild;
+    if (node && node.nodeType === Node.TEXT_NODE) node.nodeValue = text;
+    else priority.textContent = text;
+  }
+
   function applyModDragPreview(drag: ModDragState, targetIndex: number) {
     const metrics = modDragMetrics;
     if (!metrics) return;
@@ -959,7 +987,7 @@
       const row = modDragRowMap?.get(id);
       if (!row) continue;
       const priority = row.querySelector<HTMLElement>(".mod-priority");
-      if (priority) priority.textContent = String(index + 1).padStart(2, "0");
+      setModPriorityText(priority, index);
       if (id === drag.id) continue;
       const oldIndex = originalIds.indexOf(id);
       const delta = metrics[index].top - metrics[oldIndex].top;
@@ -973,7 +1001,7 @@
       const row = rows[index];
       row.style.transform = "";
       const priority = row.querySelector<HTMLElement>(".mod-priority");
-      if (priority) priority.textContent = String(index + 1).padStart(2, "0");
+      setModPriorityText(priority, index);
     }
     modDragRowMap = null;
   }
@@ -1076,6 +1104,15 @@
   </div>
   <div class="toolbar-actions">
     <button
+      class={`btn mod-compact-btn${modCompact ? " active" : ""}`}
+      onclick={toggleModCompact}
+      aria-pressed={modCompact}
+      title={t("紧凑模式：只显示序号与 Mod 名称")}
+    >
+      <Icon name="minimize" size={15} />
+      {t("紧凑模式")}
+    </button>
+    <button
       class="btn"
       onclick={toggleSidebar}
       aria-pressed={conflictPanelOpen}
@@ -1151,8 +1188,8 @@
       </div>
     {/if}
   </div>
-  <div class={`mod-list${modDrag?.active === true ? " mod-dragging" : ""}`} bind:this={modListEl}>
-    {#each orderedMods as mod, index (mod.id)}
+  <div class={`mod-list${modDrag?.active === true ? " mod-dragging" : ""}${modCompact ? " mod-compact" : ""}`} bind:this={modListEl}>
+    {#each modRows as { mod, index } (mod.id)}
       <div
         class={`mod-row${!mod.enabled ? " disabled" : ""}${selectedModId === mod.id ? " selected" : ""}${modDrag?.active === true && modDrag.id === mod.id ? " dragging" : ""}${flashModId === mod.id ? " flash" : ""}`}
         role="button"

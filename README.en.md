@@ -14,7 +14,7 @@ multiple instances that are isolated from one another. Each instance has its own
 At launch, SKSE enters the selected instance. The current instance's Mod files are never written back to the shared base, and saves
 are never shared with other instances.
 
-> Current version: `0.2.14` · License: GPL-3.0-or-later · Platform: Windows 10/11 x64
+> Current version: `0.2.15` · License: GPL-3.0-or-later · Platform: Windows 10/11 x64
 >
 > Releases and installers: [github.com/HuaGyuu/hua-skyrim-launcher/releases](https://github.com/HuaGyuu/hua-skyrim-launcher/releases)
 
@@ -149,7 +149,7 @@ pnpm tauri build
 ```
 
 The NSIS installer is written to `src-tauri\target\release\bundle\nsis\` with a filename like
-`Hua Skyrim Launcher_0.2.14_x64-setup.exe`.
+`Hua Skyrim Launcher_0.2.15_x64-setup.exe`.
 
 > In-app update checks rely on the `curl.exe` bundled with Windows to access the GitHub API and Release assets; `/UPDATE` install mode preserves the Data Directory, shortcuts, and the remembered installation location.
 

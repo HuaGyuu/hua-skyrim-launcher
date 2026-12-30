@@ -1564,6 +1564,20 @@ p {
   user-select: none;
 }
 
+.mod-list.mod-compact .mod-row {
+  min-height: 0;
+  padding: 4px 11px 4px 13px;
+}
+
+.mod-list.mod-compact .mod-badges {
+  display: none;
+}
+
+.mod-compact-btn.active {
+  border-color: rgba(var(--accent-rgb), 0.5);
+  background: rgba(var(--accent-rgb), 0.12);
+}
+
 .mod-row {
   display: flex;
   align-items: center;
