@@ -22,6 +22,7 @@
   let saving = $state(false);
   let error = $state("");
   let lastKey = "";
+  const canSave = $derived(Boolean(mod) && selected.length > 0 && !saving);
 
   $effect(() => {
     const key = open && mod ? mod.gameScopedId : "";
@@ -63,7 +64,7 @@
   }
 
   async function save() {
-    if (!mod || saving) return;
+    if (!mod || saving || selected.length === 0) return;
     saving = true;
     error = "";
     try {
@@ -124,11 +125,16 @@
     {#if error}
       <div class="favorite-error">{error}</div>
     {/if}
+    {#if selected.length === 0}
+      <div class="favorite-hint">
+        {list.length === 0 ? t("请先新建收藏夹") : t("请至少选择一个收藏夹")}
+      </div>
+    {/if}
   </div>
 
   {#snippet footer()}
     <button class="btn" type="button" onclick={onClose} disabled={saving}>{t("取消")}</button>
-    <button class="btn btn-primary" type="button" onclick={() => void save()} disabled={saving || !mod}>
+    <button class="btn btn-primary" type="button" onclick={() => void save()} disabled={!canSave}>
       {#if saving}<span class="spinner" style="width:12px;height:12px;"></span>{/if}
       {t("保存收藏")}
     </button>
@@ -209,5 +215,15 @@
   .favorite-error {
     color: var(--danger, #e37c7c);
     font-size: 11.5px;
+  }
+
+  .favorite-hint {
+    color: var(--muted-2);
+    font-size: 11px;
+  }
+
+  .btn-primary:disabled {
+    opacity: 0.5;
+    box-shadow: none;
   }
 </style>

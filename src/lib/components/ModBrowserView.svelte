@@ -76,6 +76,14 @@
   let favoriteCollectionId = $state("");
   let favoriteDialogOpen = $state(false);
   let favoriteDialogMod = $state<NexusModSummary | null>(null);
+  let favoriteEditorMode = $state<"create" | "rename" | null>(null);
+  let favoriteEditorName = $state("");
+  let favoriteEditorError = $state("");
+  let favoriteActionBusy = $state(false);
+  let favoriteDeleteId = $state<string | null>(null);
+  let favoriteSelectionMode = $state(false);
+  let selectedFavoriteIds = $state<string[]>([]);
+  let bulkRemoving = $state(false);
 
   // ---------- 详情 ----------
   let detailModId = $state<string | null>(null);
@@ -203,6 +211,20 @@
         )
       : allFavoriteMods
   );
+  const activeFavoriteCollection = $derived(
+    favoriteCollectionId
+      ? (favoriteCollections.find((collection) => collection.id === favoriteCollectionId) ?? null)
+      : null
+  );
+  const favoriteDeleteTarget = $derived(
+    favoriteDeleteId
+      ? (favoriteCollections.find((collection) => collection.id === favoriteDeleteId) ?? null)
+      : null
+  );
+  const allVisibleFavoritesSelected = $derived(
+    visibleFavoriteMods.length > 0 &&
+      visibleFavoriteMods.every((mod) => selectedFavoriteIds.includes(mod.gameScopedId))
+  );
   const detailFavorite = $derived(detail ? favoriteIds.has(detail.gameScopedId) : false);
   const detailLanguages = $derived(
     detail
@@ -234,7 +256,7 @@
             : t("在启动器内浏览 Nexus Mods，查看前置、翻译名称与介绍，并前往浏览器下载。")
   );
   const instanceOptions = $derived([
-    { value: "", label: t("不选择实例（仅前往下载）") },
+    { value: "", label: t("选择实例以检测") },
     ...dashboard.instances.map((item) => ({ value: item.id, label: item.name }))
   ]);
   const totalPages = $derived.by(() => {
@@ -543,6 +565,12 @@
     favoritesError = "";
     try {
       favoriteCollections = await api.listModFavorites();
+      if (
+        favoriteCollectionId &&
+        !favoriteCollections.some((collection) => collection.id === favoriteCollectionId)
+      ) {
+        favoriteCollectionId = "";
+      }
     } catch (error) {
       favoritesError = errorText(error);
     } finally {
@@ -556,6 +584,12 @@
       return;
     }
     if (detailModId) backToList();
+    if (next !== "favorites") {
+      favoriteSelectionMode = false;
+      selectedFavoriteIds = [];
+      favoriteEditorMode = null;
+      favoriteDeleteId = null;
+    }
     tab = next;
     if (next === "browse" && !results && !searching) void search(1);
     if (next === "random" && !randomResults) void loadRandom();
@@ -593,6 +627,113 @@
     favoriteCollections = next;
     favoriteDialogOpen = false;
     toast.success(t("收藏已更新"));
+  }
+
+  function selectFavoriteCollection(id: string) {
+    if (favoriteCollectionId === id) return;
+    favoriteCollectionId = id;
+    selectedFavoriteIds = [];
+    favoriteSelectionMode = false;
+    favoriteEditorMode = null;
+    favoriteDeleteId = null;
+  }
+
+  function toggleFavoriteSelectionMode() {
+    favoriteSelectionMode = !favoriteSelectionMode;
+    selectedFavoriteIds = [];
+    favoriteEditorMode = null;
+    favoriteDeleteId = null;
+  }
+
+  function toggleFavoriteSelected(modId: string) {
+    selectedFavoriteIds = selectedFavoriteIds.includes(modId)
+      ? selectedFavoriteIds.filter((id) => id !== modId)
+      : [...selectedFavoriteIds, modId];
+  }
+
+  function toggleSelectAllFavorites() {
+    selectedFavoriteIds = allVisibleFavoritesSelected
+      ? []
+      : visibleFavoriteMods.map((mod) => mod.gameScopedId);
+  }
+
+  function openFavoriteEditor(mode: "create" | "rename") {
+    favoriteDeleteId = null;
+    favoriteEditorMode = mode;
+    favoriteEditorName = mode === "rename" ? (activeFavoriteCollection?.name ?? "") : "";
+    favoriteEditorError = "";
+  }
+
+  async function submitFavoriteEditor() {
+    if (favoriteActionBusy) return;
+    const name = favoriteEditorName.trim();
+    if (!name) {
+      favoriteEditorError = t("收藏夹名称不能为空");
+      return;
+    }
+    favoriteActionBusy = true;
+    favoriteEditorError = "";
+    try {
+      const next =
+        favoriteEditorMode === "rename" && activeFavoriteCollection
+          ? await api.renameModFavoriteCollection(activeFavoriteCollection.id, name)
+          : await api.createModFavoriteCollection(name);
+      favoriteCollections = next;
+      if (favoriteEditorMode === "create") {
+        const created = next.find(
+          (collection) => collection.name.toLocaleLowerCase() === name.toLocaleLowerCase()
+        );
+        if (created) selectFavoriteCollection(created.id);
+      }
+      favoriteEditorMode = null;
+      toast.success(t("收藏夹已更新"));
+    } catch (error) {
+      favoriteEditorError = errorText(error);
+    } finally {
+      favoriteActionBusy = false;
+    }
+  }
+
+  function askDeleteFavorite(collectionId: string) {
+    favoriteEditorMode = null;
+    favoriteDeleteId = collectionId;
+  }
+
+  async function confirmDeleteFavorite() {
+    if (!favoriteDeleteId || favoriteActionBusy) return;
+    const collectionId = favoriteDeleteId;
+    favoriteActionBusy = true;
+    try {
+      const next = await api.deleteModFavoriteCollection(collectionId);
+      favoriteCollections = next;
+      if (favoriteCollectionId === collectionId) favoriteCollectionId = "";
+      favoriteDeleteId = null;
+      favoriteSelectionMode = false;
+      selectedFavoriteIds = [];
+      toast.success(t("收藏夹已删除"));
+    } catch (error) {
+      favoritesError = errorText(error);
+    } finally {
+      favoriteActionBusy = false;
+    }
+  }
+
+  async function bulkRemoveFavorites() {
+    if (selectedFavoriteIds.length === 0 || bulkRemoving) return;
+    bulkRemoving = true;
+    favoritesError = "";
+    try {
+      const ids = [...selectedFavoriteIds];
+      const next = await api.removeModsFromFavorites(favoriteCollectionId || null, ids);
+      favoriteCollections = next;
+      selectedFavoriteIds = [];
+      favoriteSelectionMode = false;
+      toast.success(t("已移出 {0} 个 Mod", [ids.length]));
+    } catch (error) {
+      favoritesError = errorText(error);
+    } finally {
+      bulkRemoving = false;
+    }
   }
 
   async function translateMods(mods: NexusModSummary[], manual: boolean) {
@@ -863,6 +1004,23 @@
       : fileTranslations[file.versionUid];
   }
 
+  function fileCategoryLabel(category: string): string {
+    switch (category.toLowerCase()) {
+      case "main":
+        return t("主文件");
+      case "old_version":
+        return t("旧版本");
+      case "archived":
+        return t("已归档");
+      case "optional":
+        return t("可选文件");
+      case "miscellaneous":
+        return t("其他文件");
+      default:
+        return category;
+    }
+  }
+
   async function loadInstanceDetail() {
     if (!instanceId) {
       instanceDetail = null;
@@ -944,10 +1102,20 @@
     }
   }
 
-  function modCardKeydown(mod: NexusModSummary, event: KeyboardEvent) {
+  async function openModTranslations() {
+    if (!detail) return;
+    try {
+      await api.nexusOpenModTranslations(detail.gameScopedId);
+    } catch (error) {
+      toast.error(errorText(error), t("无法打开浏览器"));
+    }
+  }
+
+  function modCardKeydown(mod: NexusModSummary, event: KeyboardEvent, selectable = false) {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      void openMod(mod);
+      if (selectable) toggleFavoriteSelected(mod.gameScopedId);
+      else void openMod(mod);
     }
   }
 
@@ -962,17 +1130,35 @@
 
 <div class="page browser-page">
 
-  {#snippet modCards(mods: NexusModSummary[])}
+  {#snippet modCards(mods: NexusModSummary[], selectable = false)}
         <div class="mod-grid">
           {#each mods as mod (mod.id)}
             {@const translated = listTranslations[mod.id] ?? {}}
             <div
-              class="mod-card"
+              class={`mod-card${selectable && selectedFavoriteIds.includes(mod.gameScopedId) ? " bulk-selected" : ""}`}
               role="button"
               tabindex="0"
-              onclick={(event) => openCard(mod, event)}
-              onkeydown={(event) => modCardKeydown(mod, event)}
+              aria-pressed={selectable ? selectedFavoriteIds.includes(mod.gameScopedId) : undefined}
+              onclick={(event) =>
+                selectable ? toggleFavoriteSelected(mod.gameScopedId) : openCard(mod, event)}
+              onkeydown={(event) => modCardKeydown(mod, event, selectable)}
             >
+              {#if selectable}
+                <div class="card-select-row">
+                  <button
+                    type="button"
+                    class={`card-select${selectedFavoriteIds.includes(mod.gameScopedId) ? " active" : ""}`}
+                    aria-pressed={selectedFavoriteIds.includes(mod.gameScopedId)}
+                    onclick={(event) => {
+                      event.stopPropagation();
+                      toggleFavoriteSelected(mod.gameScopedId);
+                    }}
+                  >
+                    <Icon name={selectedFavoriteIds.includes(mod.gameScopedId) ? "check" : "circle"} size={13} />
+                    {selectedFavoriteIds.includes(mod.gameScopedId) ? t("已选择") : t("选择")}
+                  </button>
+                </div>
+              {/if}
               <div class="mod-card-top">
                 {#if mod.thumbnailUrl}
                   <img class="mod-thumb" src={mod.thumbnailUrl} alt="" loading="lazy" />
@@ -988,17 +1174,21 @@
                     <span>{mod.author || t("未知作者")}</span>
                     {#if mod.version}<span>v{mod.version}</span>{/if}
                     {#if mod.category}
-                      <button
-                        type="button"
-                        class="tag category-tag"
-                        title={t("只看分类「{0}」", [nexusCategoryLabel(mod.category)])}
-                        onclick={(event) => {
-                          event.stopPropagation();
-                          applyCategory(mod.category);
-                        }}
-                      >
-                        {nexusCategoryLabel(mod.category)}
-                      </button>
+                      {#if selectable}
+                        <span class="tag category-tag">{nexusCategoryLabel(mod.category)}</span>
+                      {:else}
+                        <button
+                          type="button"
+                          class="tag category-tag"
+                          title={t("只看分类「{0}」", [nexusCategoryLabel(mod.category)])}
+                          onclick={(event) => {
+                            event.stopPropagation();
+                            applyCategory(mod.category);
+                          }}
+                        >
+                          {nexusCategoryLabel(mod.category)}
+                        </button>
+                      {/if}
                     {/if}
                   </div>
                 </div>
@@ -1014,6 +1204,7 @@
                   <span><Icon name="spark" size={12} />{formatCount(mod.endorsements)}</span>
                   {#if mod.adult}<span class="tag gold">{t("成人内容")}</span>{/if}
                 </div>
+                {#if !selectable}
                 <div class="mod-card-actions">
                   {#if translated.name || translated.summary}
                     <button class="btn btn-sm" onclick={() => toggleListOriginal(mod.id)}>
@@ -1036,6 +1227,7 @@
                     {t("查看详情")}
                   </button>
                 </div>
+                {/if}
               </div>
             </div>
           {/each}
@@ -1147,11 +1339,11 @@
                 <span>{t("{0} 个推荐", [formatCount(detail.endorsements)])}</span>
                 {#if detail.adult}<span class="tag gold">{t("成人内容")}</span>{/if}
               </div>
-              <div class="detail-languages">
-                <span class="detail-languages-label">{t("支持语言")}</span>
-                {#if detailLanguages.length > 0}
-                  {#each detailLanguages as language (language)}
-                    <span class="tag language-tag">{language}</span>
+              <div class="detail-tags">
+                <span class="detail-tags-label">{t("标签")}</span>
+                {#if detail.tags.length > 0}
+                  {#each detail.tags as tag (tag)}
+                    <span class="tag">{tag}</span>
                   {/each}
                 {:else}
                   <span class="muted">{t("未标注")}</span>
@@ -1220,18 +1412,45 @@
           </section>
         {/if}
 
+        <section class="panel panel-pad language-panel">
+          <div class="section-title">
+            <div class="language-panel-title">
+              <h3>{t("语言")}</h3>
+              {#if detailLanguages.length > 0}
+                <span class="tag">{t("{0} 种语言", [detailLanguages.length])}</span>
+              {/if}
+            </div>
+            <button class="btn btn-sm" type="button" onclick={() => void openModTranslations()}>
+              <Icon name="globe" size={14} />{t("在 Nexus 查看翻译")}
+            </button>
+          </div>
+          {#if detailLanguages.length > 0}
+            <div class="language-list">
+              {#each detailLanguages as language (language)}
+                <button
+                  class="language-link"
+                  type="button"
+                  title={t("在 Nexus 查看 {0} 翻译", [language])}
+                  onclick={() => void openModTranslations()}
+                >
+                  <span>{language}</span>
+                  <Icon name="arrowRight" size={13} />
+                </button>
+              {/each}
+            </div>
+          {:else}
+            <p class="muted">{t("这个 Mod 没有标注支持语言。")}</p>
+          {/if}
+          <p class="hint" style="margin:9px 0 0;">
+            {t("点击语言会在浏览器打开这个 Mod 的 Nexus 翻译页面，可查看该语言的翻译 Mod。")}
+          </p>
+        </section>
+
         <div class="detail-grid">
           <div class="detail-col">
             <section class="panel panel-pad">
               <div class="section-title">
                 <h3>{t("Mod 介绍")}</h3>
-                {#if detail.tags.length > 0}
-                  <div class="tag-row">
-                    {#each detail.tags.slice(0, 6) as tag (tag)}
-                      <span class="tag">{tag}</span>
-                    {/each}
-                  </div>
-                {/if}
               </div>
               {#if plainDescription}
                 <pre class="description-text">{detailShowOriginal || !detailTranslation.description
@@ -1312,13 +1531,15 @@
                       />
                       <span class="file-copy">
                         <span class="file-name-line">
-                          <strong title={file.fileName || file.versionName}>{file.fileName || file.versionName}</strong>
+                          <strong title={file.versionName || file.fileName}>{file.versionName || file.fileName}</strong>
                           {#if file.isPrimary}<span class="tag gold">{t("主文件")}</span>{/if}
+                          {#if !file.fileActive}<span class="tag">{t("旧版文件")}</span>{/if}
                         </span>
                         <span class="file-meta">
                           {#if file.version}<span>v{file.version}</span>{/if}
                           <span>{formatBytes(file.sizeBytes)}</span>
-                          {#if file.category}<span>{file.category}</span>{/if}
+                          {#if file.fileName && file.fileName !== (file.versionName || file.fileName)}<span>{file.fileName}</span>{/if}
+                          {#if file.category}<span>{fileCategoryLabel(file.category)}</span>{/if}
                           {#if file.uploadedAt}<span>{dateLabel(file.uploadedAt)}</span>{/if}
                         </span>
                         {#if file.description}
@@ -1486,16 +1707,39 @@
     {/if}
   {:else if tab === "favorites"}
     <section class="panel panel-pad favorites-panel">
-      <div class="section-title">
-        <h3>{t("我的收藏夹")}</h3>
-        <span class="tag">{t("{0} 个收藏夹 · {1} 个 Mod", [favoriteCollections.length, allFavoriteMods.length])}</span>
+      <div class="section-title favorites-title">
+        <div class="favorites-heading">
+          <h3>{t("我的收藏夹")}</h3>
+          <span class="tag">{t("{0} 个收藏夹 · {1} 个 Mod", [favoriteCollections.length, allFavoriteMods.length])}</span>
+        </div>
+        <div class="favorite-tools">
+          <button class="btn btn-sm" type="button" onclick={() => openFavoriteEditor("create")} disabled={favoriteActionBusy}>
+            <Icon name="plus" size={14} />{t("新建收藏夹")}
+          </button>
+          {#if activeFavoriteCollection}
+            <button class="btn btn-sm" type="button" onclick={() => openFavoriteEditor("rename")} disabled={favoriteActionBusy}>
+              <Icon name="edit" size={14} />{t("重命名")}
+            </button>
+            <button class="btn btn-sm btn-danger" type="button" onclick={() => askDeleteFavorite(activeFavoriteCollection.id)} disabled={favoriteActionBusy}>
+              <Icon name="trash" size={14} />{t("删除收藏夹")}
+            </button>
+          {/if}
+          <button
+            class={`btn btn-sm${favoriteSelectionMode ? " btn-primary" : ""}`}
+            type="button"
+            onclick={toggleFavoriteSelectionMode}
+            disabled={visibleFavoriteMods.length === 0 || bulkRemoving}
+          >
+            <Icon name="check" size={14} />{favoriteSelectionMode ? t("退出批量管理") : t("批量管理")}
+          </button>
+        </div>
       </div>
       {#if favoriteCollections.length > 0}
         <div class="favorite-chips">
           <button
             type="button"
             class={`favorite-chip${favoriteCollectionId === "" ? " active" : ""}`}
-            onclick={() => (favoriteCollectionId = "")}
+            onclick={() => selectFavoriteCollection("")}
           >
             <Icon name="heart" size={13} />{t("全部收藏")}<span>{allFavoriteMods.length}</span>
           </button>
@@ -1503,14 +1747,81 @@
             <button
               type="button"
               class={`favorite-chip${favoriteCollectionId === collection.id ? " active" : ""}`}
-              onclick={() => (favoriteCollectionId = collection.id)}
+              onclick={() => selectFavoriteCollection(collection.id)}
             >
               <Icon name="folder" size={13} />{collection.name}<span>{collection.mods.length}</span>
             </button>
           {/each}
         </div>
       {/if}
+      {#if favoriteEditorMode}
+        <form
+          class="favorite-editor"
+          onsubmit={(event) => {
+            event.preventDefault();
+            void submitFavoriteEditor();
+          }}
+        >
+          <input
+            class="input"
+            type="text"
+            maxlength="40"
+            aria-label={favoriteEditorMode === "create" ? t("新建收藏夹") : t("重命名")}
+            placeholder={favoriteEditorMode === "create" ? t("新收藏夹名称…") : t("收藏夹名称…")}
+            bind:value={favoriteEditorName}
+          />
+          <button class="btn btn-sm btn-primary" type="submit" disabled={favoriteActionBusy || !favoriteEditorName.trim()}>
+            {#if favoriteActionBusy}<span class="spinner" style="width:12px;height:12px;"></span>{/if}
+            {favoriteEditorMode === "create" ? t("新建收藏夹") : t("保存名称")}
+          </button>
+          <button class="btn btn-sm" type="button" onclick={() => (favoriteEditorMode = null)} disabled={favoriteActionBusy}>
+            {t("取消")}
+          </button>
+          {#if favoriteEditorError}<span class="favorite-editor-error">{favoriteEditorError}</span>{/if}
+        </form>
+      {/if}
+      {#if favoriteDeleteTarget}
+        <div class="favorite-delete-confirm">
+          <span>{t("确定删除收藏夹「{0}」？只会移除收藏记录，不会删除 Mod 文件。", [favoriteDeleteTarget.name])}</span>
+          <div class="favorite-delete-actions">
+            <button class="btn btn-sm btn-danger" type="button" onclick={() => void confirmDeleteFavorite()} disabled={favoriteActionBusy}>
+              {#if favoriteActionBusy}<span class="spinner" style="width:12px;height:12px;"></span>{/if}
+              {t("确认删除")}
+            </button>
+            <button class="btn btn-sm" type="button" onclick={() => (favoriteDeleteId = null)} disabled={favoriteActionBusy}>
+              {t("取消")}
+            </button>
+          </div>
+        </div>
+      {/if}
     </section>
+
+    {#if favoriteSelectionMode && visibleFavoriteMods.length > 0}
+      <div class="panel bulk-bar">
+        <div class="bulk-copy">
+          <strong>{t("已选 {0} 个 Mod", [selectedFavoriteIds.length])}</strong>
+          <span class="muted">{favoriteCollectionId ? t("从当前收藏夹移出") : t("从全部收藏夹移出")}</span>
+        </div>
+        <div class="bulk-actions">
+          <button class="btn btn-sm" type="button" onclick={toggleSelectAllFavorites}>
+            {allVisibleFavoritesSelected ? t("取消全选") : t("全选")}
+          </button>
+          <button
+            class="btn btn-sm btn-danger"
+            type="button"
+            onclick={() => void bulkRemoveFavorites()}
+            disabled={selectedFavoriteIds.length === 0 || bulkRemoving}
+          >
+            {#if bulkRemoving}
+              <span class="spinner" style="width:12px;height:12px;"></span>
+            {:else}
+              <Icon name="trash" size={14} />
+            {/if}
+            {t("移出收藏夹")}
+          </button>
+        </div>
+      </div>
+    {/if}
 
     {#if favoritesError}
       <div class="notice-strip danger" style="margin-top:12px;">
@@ -1535,7 +1846,7 @@
       <div class="results-head">
         <span class="muted">{t("共 {0} 个收藏 Mod", [visibleFavoriteMods.length])}</span>
       </div>
-      {@render modCards(visibleFavoriteMods)}
+      {@render modCards(visibleFavoriteMods, favoriteSelectionMode)}
     {/if}
   {:else}
       <section class="panel panel-pad search-panel">
@@ -1758,10 +2069,10 @@
   }
 
   .browser-tab.active {
-    background: var(--accent);
-    color: var(--accent-ink);
+    background: var(--gold);
+    color: var(--on-accent);
     font-weight: 650;
-    box-shadow: 0 2px 9px rgba(var(--accent-rgb), 0.3);
+    box-shadow: 0 2px 9px rgba(var(--gold-rgb), 0.3);
   }
 
   .tab-count {
@@ -1818,6 +2129,65 @@
     margin-bottom: 12px;
   }
 
+  .favorites-title {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .favorites-heading {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .favorite-tools {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .favorite-editor {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+
+  .favorite-editor .input {
+    flex: 0 1 260px;
+    min-width: 180px;
+  }
+
+  .favorite-editor-error {
+    color: var(--danger);
+    font-size: 11.5px;
+  }
+
+  .favorite-delete-confirm {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--danger);
+    border-radius: 10px;
+    background: var(--danger-soft);
+    color: var(--text);
+    font-size: 12px;
+  }
+
+  .favorite-delete-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
   .favorite-chips {
     display: flex;
     flex-wrap: wrap;
@@ -1848,10 +2218,44 @@
   }
 
   .favorite-chip.active {
-    border-color: rgba(var(--accent-rgb), 0.48);
-    background: rgba(var(--accent-rgb), 0.14);
+    border-color: var(--gold);
+    background: var(--gold);
+    color: var(--on-accent);
+    font-weight: 600;
+  }
+
+  .favorite-chip.active span {
+    color: inherit;
+    opacity: 0.78;
+  }
+
+  .bulk-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 12px;
+    padding: 10px 14px;
+  }
+
+  .bulk-copy {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 12px;
+  }
+
+  .bulk-copy strong {
     color: var(--text);
     font-weight: 600;
+  }
+
+  .bulk-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
 
   .search-form {
@@ -2012,6 +2416,42 @@
   .mod-card:focus-visible {
     outline: 2px solid var(--gold);
     outline-offset: 2px;
+  }
+
+  .mod-card.bulk-selected {
+    border-color: var(--gold);
+    background: rgba(var(--accent-rgb), 0.09);
+    box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.25);
+  }
+
+  .card-select-row {
+    display: flex;
+    justify-content: flex-end;
+    margin: -2px -2px -3px;
+  }
+
+  .card-select {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border: 1px solid var(--border);
+    border-radius: 99px;
+    background: var(--surface-soft);
+    color: var(--muted);
+    font-size: 10.5px;
+    cursor: pointer;
+  }
+
+  .card-select:hover {
+    border-color: var(--border-strong);
+    color: var(--text);
+  }
+
+  .card-select.active {
+    border-color: var(--gold);
+    background: var(--gold);
+    color: var(--on-accent);
   }
 
   .mod-card-top {
@@ -2202,7 +2642,7 @@
     font-size: 11px;
   }
 
-  .detail-languages {
+  .detail-tags {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -2211,14 +2651,9 @@
     font-size: 11px;
   }
 
-  .detail-languages-label {
+  .detail-tags-label {
     margin-right: 2px;
     color: var(--muted-2);
-  }
-
-  .language-tag {
-    border-color: rgba(var(--accent-rgb), 0.28);
-    background: rgba(var(--accent-rgb), 0.08);
   }
 
   .favorite-btn.active {
@@ -2243,6 +2678,46 @@
 
   .detail-gallery-panel {
     margin-bottom: 12px;
+  }
+
+  .language-panel {
+    margin-bottom: 12px;
+  }
+
+  .language-panel-title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .language-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .language-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border: 1px solid rgba(var(--accent-rgb), 0.28);
+    border-radius: 99px;
+    background: rgba(var(--accent-rgb), 0.08);
+    color: var(--accent-strong);
+    font-size: 11.5px;
+    cursor: pointer;
+    transition:
+      border-color 0.16s ease,
+      background 0.16s ease,
+      color 0.16s ease;
+  }
+
+  .language-link:hover {
+    border-color: var(--gold);
+    background: var(--gold);
+    color: var(--on-accent);
   }
 
   .detail-gallery {

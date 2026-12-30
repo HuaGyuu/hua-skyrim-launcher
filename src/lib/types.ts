@@ -565,6 +565,7 @@ export type NexusFileVersion = {
   category: string;
   uploadedAt: string;
   isPrimary: boolean;
+  fileActive: boolean;
   supportsModManagers: boolean;
   securityScanStatus: string;
   sizeBytes: number;

@@ -57,7 +57,11 @@ pub fn list(root: &Path) -> AppResult<Vec<FavoriteCollection>> {
     Ok(collections)
 }
 
-pub fn create_collection(root: &Path, name: &str) -> AppResult<Vec<FavoriteCollection>> {
+fn validate_name(
+    file: &FavoritesFile,
+    name: &str,
+    ignore_id: Option<&str>,
+) -> AppResult<String> {
     let name = name.trim();
     if name.is_empty() {
         return Err(AppError::msg(crate::tr!("收藏夹名称不能为空")));
@@ -65,21 +69,51 @@ pub fn create_collection(root: &Path, name: &str) -> AppResult<Vec<FavoriteColle
     if name.chars().count() > 40 {
         return Err(AppError::msg(crate::tr!("收藏夹名称不能超过 40 个字符")));
     }
-    let mut file = load(root);
-    if file
-        .collections
-        .iter()
-        .any(|collection| collection.name.eq_ignore_ascii_case(name))
-    {
+    if file.collections.iter().any(|collection| {
+        ignore_id != Some(collection.id.as_str())
+            && collection.name.eq_ignore_ascii_case(name)
+    }) {
         return Err(AppError::msg(crate::tr!("已经有同名收藏夹")));
     }
+    Ok(name.to_string())
+}
+
+pub fn create_collection(root: &Path, name: &str) -> AppResult<Vec<FavoriteCollection>> {
+    let mut file = load(root);
+    let name = validate_name(&file, name, None)?;
     file.collections.push(FavoriteCollection {
         id: new_id("fc"),
-        name: name.to_string(),
+        name,
         created_at: now_ms(),
         mods: Vec::new(),
     });
     save(root, &file)?;
+    list(root)
+}
+
+pub fn rename_collection(
+    root: &Path,
+    collection_id: &str,
+    name: &str,
+) -> AppResult<Vec<FavoriteCollection>> {
+    let mut file = load(root);
+    if !file
+        .collections
+        .iter()
+        .any(|collection| collection.id == collection_id)
+    {
+        return Err(AppError::msg(crate::tr!("找不到这个收藏夹")));
+    }
+    let name = validate_name(&file, name, Some(collection_id))?;
+    let collection = file
+        .collections
+        .iter_mut()
+        .find(|collection| collection.id == collection_id)
+        .expect("collection existence checked above");
+    if collection.name != name {
+        collection.name = name;
+        save(root, &file)?;
+    }
     list(root)
 }
 
@@ -91,6 +125,41 @@ pub fn delete_collection(root: &Path, collection_id: &str) -> AppResult<Vec<Favo
         return Err(AppError::msg(crate::tr!("找不到这个收藏夹")));
     }
     save(root, &file)?;
+    list(root)
+}
+
+/// Removes mods in bulk from one collection, or from every collection when
+/// `collection_id` is `None` (the "all favorites" view).
+pub fn remove_mods(
+    root: &Path,
+    collection_id: Option<&str>,
+    mod_ids: &[String],
+) -> AppResult<Vec<FavoriteCollection>> {
+    let mut file = load(root);
+    if let Some(collection_id) = collection_id {
+        if !file
+            .collections
+            .iter()
+            .any(|collection| collection.id == collection_id)
+        {
+            return Err(AppError::msg(crate::tr!("找不到这个收藏夹")));
+        }
+    }
+    let ids: std::collections::HashSet<&str> = mod_ids.iter().map(String::as_str).collect();
+    let mut changed = false;
+    for collection in &mut file.collections {
+        if collection_id.is_some_and(|id| collection.id != id) {
+            continue;
+        }
+        let before = collection.mods.len();
+        collection
+            .mods
+            .retain(|item| !ids.contains(item.summary.game_scoped_id.as_str()));
+        changed |= collection.mods.len() != before;
+    }
+    if changed {
+        save(root, &file)?;
+    }
     list(root)
 }
 
@@ -186,5 +255,48 @@ mod tests {
         let collections = delete_collection(root, &second[1].id).unwrap();
         assert_eq!(collections.len(), 1);
         assert!(delete_collection(root, "missing").is_err());
+    }
+
+    #[test]
+    fn renames_and_validates_collections() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let first = create_collection(root, "必装").unwrap();
+        let second = create_collection(root, "画面").unwrap();
+
+        let renamed = rename_collection(root, &second[1].id, "画质").unwrap();
+        assert_eq!(renamed[1].name, "画质");
+        assert_eq!(renamed[1].mods.len(), 0);
+        assert!(rename_collection(root, &first[0].id, "画质").is_err());
+        assert!(rename_collection(root, &first[0].id, "  ").is_err());
+        assert!(rename_collection(root, "missing", "新名字").is_err());
+    }
+
+    #[test]
+    fn removes_mods_from_one_or_all_collections() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let first = create_collection(root, "必装").unwrap();
+        let second = create_collection(root, "画面").unwrap();
+        let mod_a = summary("123", "Mod A");
+        let mod_b = summary("456", "Mod B");
+        set_mod_collections(
+            root,
+            &mod_a,
+            &[first[0].id.clone(), second[1].id.clone()],
+        )
+        .unwrap();
+        set_mod_collections(root, &mod_b, &[first[0].id.clone()]).unwrap();
+
+        let after_one =
+            remove_mods(root, Some(&first[0].id), &["123".to_string()]).unwrap();
+        assert_eq!(after_one[0].mods.len(), 1);
+        assert_eq!(after_one[0].mods[0].summary.game_scoped_id, "456");
+        assert_eq!(after_one[1].mods.len(), 1);
+
+        let after_all = remove_mods(root, None, &["456".to_string()]).unwrap();
+        assert!(after_all.iter().all(|collection| collection.mods.len() <= 1));
+        assert_eq!(after_all[0].mods.len(), 0);
+        assert!(remove_mods(root, Some("missing"), &[]).is_err());
     }
 }

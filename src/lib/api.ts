@@ -194,8 +194,12 @@ export const api = {
   listModFavorites: () => call<FavoriteCollection[]>("list_mod_favorites"),
   createModFavoriteCollection: (name: string) =>
     call<FavoriteCollection[]>("create_mod_favorite_collection", { name }),
+  renameModFavoriteCollection: (collectionId: string, name: string) =>
+    call<FavoriteCollection[]>("rename_mod_favorite_collection", { collectionId, name }),
   deleteModFavoriteCollection: (collectionId: string) =>
     call<FavoriteCollection[]>("delete_mod_favorite_collection", { collectionId }),
+  removeModsFromFavorites: (collectionId: string | null, modIds: string[]) =>
+    call<FavoriteCollection[]>("remove_mods_from_favorites", { collectionId, modIds }),
   setModFavoriteCollections: (
     modSummary: NexusModSummary,
     collectionIds: string[]
@@ -219,6 +223,8 @@ export const api = {
     call<void>("nexus_open_mod_page", { modId, fileId: fileId ?? null }),
   nexusOpenModWebsite: (modId: string) =>
     call<void>("nexus_open_mod_website", { modId }),
+  nexusOpenModTranslations: (modId: string) =>
+    call<void>("nexus_open_mod_translations", { modId }),
   nexusOpenApiKeyPage: () => call<void>("nexus_open_api_key_page"),
   translateTexts: (engine: string, target: string, texts: string[]) =>
     call<TranslateResult>("translate_texts", { engine, target, texts }),

@@ -905,6 +905,19 @@ pub fn create_mod_favorite_collection(
 }
 
 #[tauri::command(async)]
+pub fn rename_mod_favorite_collection(
+    state: State<'_, AppState>,
+    collection_id: String,
+    name: String,
+) -> Result<Vec<crate::favorites::FavoriteCollection>, String> {
+    cmd(crate::favorites::rename_collection(
+        &state.root(),
+        &collection_id,
+        &name,
+    ))
+}
+
+#[tauri::command(async)]
 pub fn delete_mod_favorite_collection(
     state: State<'_, AppState>,
     collection_id: String,
@@ -912,6 +925,19 @@ pub fn delete_mod_favorite_collection(
     cmd(crate::favorites::delete_collection(
         &state.root(),
         &collection_id,
+    ))
+}
+
+#[tauri::command(async)]
+pub fn remove_mods_from_favorites(
+    state: State<'_, AppState>,
+    collection_id: Option<String>,
+    mod_ids: Vec<String>,
+) -> Result<Vec<crate::favorites::FavoriteCollection>, String> {
+    cmd(crate::favorites::remove_mods(
+        &state.root(),
+        collection_id.as_deref(),
+        &mod_ids,
     ))
 }
 
@@ -981,6 +1007,14 @@ pub fn nexus_open_mod_page(
 #[tauri::command(async)]
 pub fn nexus_open_mod_website(state: State<'_, AppState>, mod_id: String) -> Result<(), String> {
     cmd(crate::nexus::open_mod_website(&state.root(), &mod_id))
+}
+
+#[tauri::command(async)]
+pub fn nexus_open_mod_translations(
+    state: State<'_, AppState>,
+    mod_id: String,
+) -> Result<(), String> {
+    cmd(crate::nexus::open_mod_translations(&state.root(), &mod_id))
 }
 
 #[tauri::command(async)]

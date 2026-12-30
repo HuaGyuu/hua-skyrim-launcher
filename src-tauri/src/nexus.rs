@@ -18,7 +18,7 @@ const API_BASE: &str = "https://api.nexusmods.com/v3";
 const GRAPHQL_URL: &str = "https://api.nexusmods.com/v2/graphql";
 const SITE_BASE: &str = "https://www.nexusmods.com";
 const APP_NAME: &str = "Hua-Skyrim-Launcher";
-const APP_VERSION: &str = "0.2.10";
+const APP_VERSION: &str = "0.2.11";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -120,6 +120,9 @@ pub struct NexusFileVersion {
     pub category: String,
     pub uploaded_at: String,
     pub is_primary: bool,
+    /// False for file groups Nexus keeps available but no longer lists as active.
+    #[serde(default = "default_true")]
+    pub file_active: bool,
     pub supports_mod_managers: bool,
     pub security_scan_status: String,
     pub size_bytes: u64,
@@ -299,6 +302,10 @@ fn num(value: &Value, key: &str) -> u64 {
 
 fn bool_field(value: &Value, key: &str) -> bool {
     value.get(key).and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn default_true() -> bool {
+    true
 }
 
 pub fn search_mods(
@@ -907,6 +914,7 @@ fn version_from_json(
         category,
         uploaded_at: text(item, "uploaded_at"),
         is_primary: bool_field(item, "is_primary"),
+        file_active: true,
         supports_mod_managers: bool_field(item, "supports_mod_managers"),
         security_scan_status: text(item, "security_scan_status"),
         size_bytes: num(item, "size_in_bytes"),
@@ -945,7 +953,7 @@ pub fn list_file_versions(
             .and_then(Value::as_bool)
             .unwrap_or(true);
         let versions_count = num(file, "versions_count");
-        if !is_active || versions_count == 0 {
+        if versions_count == 0 {
             continue;
         }
         let file_id = text(file, "id");
@@ -969,12 +977,14 @@ pub fn list_file_versions(
             if version.version_uid == primary_version_uid {
                 version.is_primary = true;
             }
+            version.file_active = is_active;
             versions.push(version);
         }
     }
     versions.sort_by(|a, b| {
         b.is_primary
             .cmp(&a.is_primary)
+            .then_with(|| b.file_active.cmp(&a.file_active))
             .then_with(|| b.uploaded_at.cmp(&a.uploaded_at))
     });
     if versions.is_empty() {
@@ -1081,9 +1091,18 @@ fn mod_website_url(mod_id: &str) -> String {
     format!("{SITE_BASE}/{GAME_DOMAIN}/mods/{mod_id}")
 }
 
+fn mod_translations_url(mod_id: &str) -> String {
+    format!("{SITE_BASE}/{GAME_DOMAIN}/mods/{mod_id}?tab=translations")
+}
+
 pub fn open_mod_website(root: &Path, mod_id: &str) -> AppResult<()> {
     let _ = root;
     http::open_url(&mod_website_url(mod_id))
+}
+
+pub fn open_mod_translations(root: &Path, mod_id: &str) -> AppResult<()> {
+    let _ = root;
+    http::open_url(&mod_translations_url(mod_id))
 }
 
 fn api_key_page_url() -> String {
@@ -1171,6 +1190,10 @@ mod tests {
         assert_eq!(
             mod_website_url("19080"),
             "https://www.nexusmods.com/skyrimspecialedition/mods/19080"
+        );
+        assert_eq!(
+            mod_translations_url("19080"),
+            "https://www.nexusmods.com/skyrimspecialedition/mods/19080?tab=translations"
         );
     }
 

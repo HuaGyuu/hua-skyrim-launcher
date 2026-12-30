@@ -19,6 +19,11 @@
   --gold-rgb: 47, 127, 240;
   --gold-soft: rgba(var(--gold-rgb), 0.12);
   --on-accent: #ffffff;
+  /* Browser, modal and filter surfaces inherit the selected app theme. */
+  --accent: var(--gold);
+  --accent-strong: var(--gold-strong);
+  --accent-ink: var(--on-accent);
+  --accent-rgb: var(--gold-rgb);
   --ice: #8fd8ec;
   --danger: #f07b7b;
   --danger-soft: rgba(240, 123, 123, 0.12);
