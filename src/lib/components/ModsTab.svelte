@@ -76,10 +76,11 @@
   type ModDragState = {
     pointerId: number;
     id: string;
+    fromIndex: number;
+    targetIndex: number;
     startY: number;
     grabOffset: number;
     active: boolean;
-    order: string[];
   };
 
   type ModDragMetric = { id: string; top: number; height: number };
@@ -89,6 +90,7 @@
   let committingModOrder = $state<string[] | null>(null);
   let reordering = $state(false);
   let modDragMetrics: ModDragMetric[] | null = null;
+  let modDragRowMap: Map<string, HTMLElement> | null = null;
   let modDragPointerY = 0;
   let modDragFrame = 0;
 
@@ -187,7 +189,7 @@
     new Map((conflictReport?.mods ?? []).map((summary) => [summary.modId, summary] as const))
   );
   const orderedMods = $derived.by(() => {
-    const ids = modDrag?.active ? modDrag.order : committingModOrder;
+    const ids = committingModOrder;
     if (!ids || ids.length !== detail.mods.length) return detail.mods;
     const byId = new Map(detail.mods.map((mod) => [mod.id, mod] as const));
     const ordered: ModEntry[] = [];
@@ -869,8 +871,7 @@
   function cancelModDrag() {
     const drag = modDrag;
     if (!drag) return;
-    const row = modDragElement(drag.id);
-    if (row) row.style.transform = "";
+    clearModDragVisual();
     stopModDragFrame();
     modDragMetrics = null;
     modDragPointerY = 0;
@@ -879,7 +880,7 @@
     if (drag.active) lastDragEndAt = Date.now();
   }
 
-  function beginModDrag(event: PointerEvent, mod: ModEntry) {
+  function beginModDrag(event: PointerEvent, mod: ModEntry, index: number) {
     if (event.button !== 0 || isBusy || reordering || modSearchActive || modDrag) return;
     const target = event.target as Element | null;
     if (target?.closest("button, input, label, a, select, textarea")) return;
@@ -888,10 +889,11 @@
     modDrag = {
       pointerId: event.pointerId,
       id: mod.id,
+      fromIndex: index,
+      targetIndex: index,
       startY: event.clientY,
       grabOffset: event.clientY - rect.top,
-      active: false,
-      order: detail.mods.map((item) => item.id)
+      active: false
     };
     try {
       row.setPointerCapture(event.pointerId);
@@ -906,29 +908,55 @@
     return Array.from(modListEl.querySelectorAll<HTMLElement>(":scope > .mod-row"));
   }
 
-  function modDragElement(id: string): HTMLElement | null {
-    if (!modListEl) return null;
-    return modListEl.querySelector<HTMLElement>(`.mod-row[data-mod-id="${CSS.escape(id)}"]`);
-  }
-
-  /** 记录当前每一行的位置；拖动期间用缓存计算目标下标，避免每个 pointermove 都触发布局测量。 */
+  /** 记录当前每一行的位置；拖动期间用缓存计算目标下标，不再读布局。 */
   function measureModDrag() {
-    const drag = modDrag;
-    const dragged = drag ? modDragElement(drag.id) : null;
-    const previousTransform = dragged?.style.transform ?? "";
-    if (dragged) dragged.style.transform = "";
-    modDragMetrics = modDragRows().map((row) => {
+    const rows = modDragRows();
+    modDragMetrics = rows.map((row) => {
       const rect = row.getBoundingClientRect();
       return { id: row.dataset.modId ?? "", top: rect.top, height: rect.height };
     });
-    if (dragged) dragged.style.transform = previousTransform;
+    modDragRowMap = new Map(rows.map((row) => [row.dataset.modId ?? "", row]));
   }
 
   function applyModDragTransform(drag: ModDragState) {
     const metric = modDragMetrics?.find((item) => item.id === drag.id);
-    const row = modDragElement(drag.id);
+    const row = modDragRowMap?.get(drag.id);
     if (!metric || !row) return;
     row.style.transform = `translateY(${modDragPointerY - drag.grabOffset - metric.top}px)`;
+  }
+
+  /**
+   * 拖动期间不重排 Svelte 的列表数组，只用 CSS transform 让其他行“让位”，
+   * 这样跨行时不会触发整页重渲染，也不会产生布局抖动。
+   */
+  function applyModDragPreview(drag: ModDragState, targetIndex: number) {
+    const metrics = modDragMetrics;
+    if (!metrics) return;
+    const originalIds = metrics.map((item) => item.id);
+    const next = originalIds.filter((id) => id !== drag.id);
+    next.splice(targetIndex, 0, drag.id);
+    for (let index = 0; index < next.length; index += 1) {
+      const id = next[index];
+      const row = modDragRowMap?.get(id);
+      if (!row) continue;
+      const priority = row.querySelector<HTMLElement>(".mod-priority");
+      if (priority) priority.textContent = String(index + 1).padStart(2, "0");
+      if (id === drag.id) continue;
+      const oldIndex = originalIds.indexOf(id);
+      const delta = metrics[index].top - metrics[oldIndex].top;
+      row.style.transform = delta === 0 ? "" : `translateY(${delta}px)`;
+    }
+  }
+
+  function clearModDragVisual() {
+    const rows = modDragRows();
+    for (let index = 0; index < rows.length; index += 1) {
+      const row = rows[index];
+      row.style.transform = "";
+      const priority = row.querySelector<HTMLElement>(".mod-priority");
+      if (priority) priority.textContent = String(index + 1).padStart(2, "0");
+    }
+    modDragRowMap = null;
   }
 
   function stopModDragFrame() {
@@ -958,15 +986,9 @@
         break;
       }
     }
-    const next = drag.order.filter((id) => id !== drag.id);
-    next.splice(insertAt, 0, drag.id);
-    if (next.some((id, index) => id !== drag.order[index])) {
-      drag.order = next;
-      void tick().then(() => {
-        if (modDrag !== drag) return;
-        measureModDrag();
-        applyModDragTransform(drag);
-      });
+    if (insertAt !== drag.targetIndex) {
+      drag.targetIndex = insertAt;
+      applyModDragPreview(drag, insertAt);
     }
     applyModDragTransform(drag);
   }
@@ -990,9 +1012,10 @@
     const drag = modDrag;
     if (!drag || event.pointerId !== drag.pointerId) return;
     const wasActive = drag.active;
-    const order = [...drag.order];
-    const row = modDragElement(drag.id);
-    if (row) row.style.transform = "";
+    const original = detail.mods.map((mod) => mod.id);
+    const order = original.filter((id) => id !== drag.id);
+    order.splice(drag.targetIndex, 0, drag.id);
+    clearModDragVisual();
     stopModDragFrame();
     modDragMetrics = null;
     modDragPointerY = 0;
@@ -1005,8 +1028,7 @@
     }
     if (wasActive) lastDragEndAt = Date.now();
     if (cancelled || !wasActive) return;
-    const original = detail.mods.map((mod) => mod.id);
-    if (order.some((id, index) => id !== original[index])) void commitModOrder(order);
+    if (drag.targetIndex !== drag.fromIndex) void commitModOrder(order);
   }
 
   async function confirmRemove() {
@@ -1105,7 +1127,7 @@
         data-mod-id={mod.id}
         onclick={(event) => selectMod(mod, event)}
         onkeydown={(event) => selectModKeydown(mod, event)}
-        onpointerdown={(event) => beginModDrag(event, mod)}
+        onpointerdown={(event) => beginModDrag(event, mod, index)}
         onpointermove={moveModDrag}
         onpointerup={(event) => endModDrag(event)}
         onpointercancel={(event) => endModDrag(event, true)}

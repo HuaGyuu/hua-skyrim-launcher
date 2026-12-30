@@ -1617,6 +1617,11 @@ p {
   user-select: none;
 }
 
+.mod-list.mod-dragging .mod-row {
+  transition: none;
+  will-change: transform;
+}
+
 .mod-row.dragging {
   position: relative;
   z-index: 20;
