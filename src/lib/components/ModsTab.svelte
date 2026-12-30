@@ -94,6 +94,7 @@
   let modDragPointerY = 0;
   let modDragFrame = 0;
   let modDragScrollEl: HTMLElement | null = null;
+  let modDragScrollMax = 0;
 
   // 右侧「冲突检查」面板：文件冲突与插件顺序都按当前 Mod 列表实时重算。
   // 开合状态按实例记在本地存储里，离开再进入该实例的 Mod 页时沿用上次的选择。
@@ -916,6 +917,7 @@
     modDragMetrics = null;
     modDragPointerY = 0;
     modDragScrollEl = null;
+    modDragScrollMax = 0;
     modDrag = null;
     window.removeEventListener("keydown", onModDragKeydown, true);
     if (drag.active) lastDragEndAt = Date.now();
@@ -1040,7 +1042,7 @@
     }
     if (
       fromBottom < MOD_DRAG_SCROLL_EDGE &&
-      container.scrollTop + container.clientHeight < container.scrollHeight - 1
+      container.scrollTop < modDragScrollMax
     ) {
       const intensity = Math.min(
         1,
@@ -1058,8 +1060,9 @@
     const step = modDragScrollStep(container);
     if (step === 0) return false;
     const before = container.scrollTop;
-    container.scrollTop = before + step;
-    const delta = container.scrollTop - before;
+    const next = Math.min(modDragScrollMax, Math.max(0, before + step));
+    container.scrollTop = next;
+    const delta = next - before;
     if (delta === 0) return false;
     // 行位置缓存是按视口坐标记录的，滚动后整体平移，落点判定才仍然准确。
     for (const metric of modDragMetrics) metric.top -= delta;
@@ -1111,6 +1114,10 @@
       modDragPointerY = event.clientY;
       measureModDrag();
       modDragScrollEl = findModDragScrollContainer();
+      // 拖动行的 translateY 会撑大 scrollHeight，滚动上限要用拖动前的原始值。
+      modDragScrollMax = modDragScrollEl
+        ? Math.max(0, modDragScrollEl.scrollHeight - modDragScrollEl.clientHeight)
+        : 0;
     } else {
       modDragPointerY = event.clientY;
     }
@@ -1130,6 +1137,7 @@
     modDragMetrics = null;
     modDragPointerY = 0;
     modDragScrollEl = null;
+    modDragScrollMax = 0;
     modDrag = null;
     window.removeEventListener("keydown", onModDragKeydown, true);
     try {
