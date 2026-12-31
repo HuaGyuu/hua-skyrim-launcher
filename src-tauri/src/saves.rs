@@ -7,7 +7,9 @@ use chrono::Local;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult, ResultExt};
-use crate::model::{BackupEntry, SaveDetail, SaveEntry, SaveGameDate, SavePluginComparison};
+use crate::model::{
+    BackupEntry, SaveDetail, SaveEntry, SaveGameDate, SaveMiscStat, SavePluginComparison,
+};
 use crate::util::{file_modified_ms, now_ms};
 
 /// Metadata file written inside every backup folder. It carries the user
@@ -178,6 +180,10 @@ impl<'a> SaveReader<'a> {
         Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
     }
 
+    fn i32(&mut self) -> AppResult<i32> {
+        Ok(self.u32()? as i32)
+    }
+
     fn f32(&mut self) -> AppResult<f32> {
         Ok(f32::from_bits(self.u32()?))
     }
@@ -316,6 +322,7 @@ struct SaveBodyInfo {
     plugins: Vec<String>,
     light: Vec<String>,
     game_date: Option<SaveGameDate>,
+    misc_stats: Option<Vec<SaveMiscStat>>,
 }
 
 // FormIDs of the Skyrim.esm global variables that hold the in-game calendar.
@@ -371,9 +378,36 @@ fn read_global_date(data: &[u8]) -> Option<SaveGameDate> {
     })
 }
 
+fn read_misc_stats(data: &[u8]) -> Option<Vec<SaveMiscStat>> {
+    let mut reader = SaveReader::new(data);
+    let count = reader.u32().ok()? as usize;
+    // Each entry is at least a 2-byte string length, a category byte and a
+    // 4-byte int value. Reject impossible counts before allocating.
+    if count > data.len() / 7 + 1 {
+        return None;
+    }
+    let mut stats = Vec::with_capacity(count.min(512));
+    for _ in 0..count {
+        let name = reader.wstring().ok()?;
+        let category = reader.u8().ok()?;
+        let value = reader.i32().ok()?;
+        if !name.is_empty() {
+            stats.push(SaveMiscStat {
+                name,
+                category,
+                value,
+            });
+        }
+    }
+    Some(stats)
+}
+
 /// The file location table follows the plugin lists. Its Global Data table 1
-/// holds a type-3 block with all global variable values (FormID + float).
-fn read_game_date_at(body: &[u8], plugin_info_end: usize) -> Option<SaveGameDate> {
+/// holds a type-0 block (Misc Stats) and a type-3 block (global variables).
+fn read_table1_extras(
+    body: &[u8],
+    plugin_info_end: usize,
+) -> Option<(Option<SaveGameDate>, Option<Vec<SaveMiscStat>>)> {
     if plugin_info_end > body.len() {
         return None;
     }
@@ -391,15 +425,18 @@ fn read_game_date_at(body: &[u8], plugin_info_end: usize) -> Option<SaveGameDate
     }
     reader.take(60).ok()?;
     let mut date = None;
+    let mut misc_stats = None;
     for _ in 0..global1_count {
         let block_type = reader.u32().ok()?;
         let len = reader.u32().ok()? as usize;
         let data = reader.take(len).ok()?;
-        if block_type == 3 {
-            date = read_global_date(data);
+        match block_type {
+            0 => misc_stats = read_misc_stats(data),
+            3 => date = read_global_date(data),
+            _ => {}
         }
     }
-    date
+    Some((date, misc_stats))
 }
 
 /// Decodes the save body and reads the plugin lists at its start plus the
@@ -455,17 +492,19 @@ fn read_save_body(bytes: &[u8], header: &SaveHeaderFields) -> Option<SaveBodyInf
     }
     let consumed_end = body_reader.pos;
     let declared_end = 5usize.checked_add(plugin_info_size)?;
-    let game_date = read_game_date_at(&body, declared_end).or_else(|| {
+    let extras = read_table1_extras(&body, declared_end).or_else(|| {
         if consumed_end != declared_end {
-            read_game_date_at(&body, consumed_end)
+            read_table1_extras(&body, consumed_end)
         } else {
             None
         }
     });
+    let (game_date, misc_stats) = extras.unwrap_or((None, None));
     Some(SaveBodyInfo {
         plugins,
         light,
         game_date,
+        misc_stats,
     })
 }
 
@@ -498,6 +537,7 @@ fn compare_saved_plugins(
         saved_count,
         saved_light_count,
         active_count: active.len(),
+        saved_plugins: saved,
         missing,
         added_count,
     }
@@ -516,12 +556,13 @@ pub fn read_save_detail(
     let bytes =
         fs::read(&path).with_context(|| crate::tr!("无法读取存档 {}", path.display()))?;
     let header = parse_save_header(&bytes)?;
-    let (plugins, game_date) = match read_save_body(&bytes, &header) {
+    let (plugins, game_date, misc_stats) = match read_save_body(&bytes, &header) {
         Some(info) => (
             Some(compare_saved_plugins(active_plugins, info.plugins, info.light)),
             info.game_date,
+            info.misc_stats,
         ),
-        None => (None, None),
+        None => (None, None, None),
     };
     Ok(SaveDetail {
         file_name: file_name.to_string(),
@@ -532,6 +573,7 @@ pub fn read_save_detail(
         player_level: header.player_level,
         player_location: header.player_location,
         game_date,
+        misc_stats,
         race: header.race,
         sex: header.sex,
         current_xp: header.current_xp,
@@ -1305,11 +1347,23 @@ mod tests {
         body.extend_from_slice(&plugin_info);
         // File location table (10 u32) plus 60 unused bytes.
         body.extend_from_slice(&[0u8; 24]);
-        body.extend_from_slice(&1u32.to_le_bytes()); // globalData1Count
+        body.extend_from_slice(&2u32.to_le_bytes()); // globalData1Count
         body.extend_from_slice(&0u32.to_le_bytes()); // globalData2Count
         body.extend_from_slice(&0u32.to_le_bytes()); // globalData3Count
         body.extend_from_slice(&0u32.to_le_bytes()); // changeFormCount
         body.extend_from_slice(&[0u8; 60]);
+        // Global Data block type 0: Misc Stats.
+        let mut misc = Vec::new();
+        misc.extend_from_slice(&2u32.to_le_bytes());
+        push_wstring(&mut misc, "Locations Discovered");
+        misc.push(0);
+        misc.extend_from_slice(&12i32.to_le_bytes());
+        push_wstring(&mut misc, "Locks Picked");
+        misc.push(5);
+        misc.extend_from_slice(&3i32.to_le_bytes());
+        body.extend_from_slice(&0u32.to_le_bytes());
+        body.extend_from_slice(&(misc.len() as u32).to_le_bytes());
+        body.extend_from_slice(&misc);
         // Global Data block type 3: global variables (RefID + f32 value).
         let mut globals = Vec::new();
         globals.push(4u8 << 2); // vsval count = 4
@@ -1373,6 +1427,13 @@ mod tests {
                 minute_of_day: 1290,
             })
         );
+        let stats = detail.misc_stats.expect("misc stats should be parsed");
+        assert_eq!(stats.len(), 2);
+        assert_eq!(stats[0].name, "Locations Discovered");
+        assert_eq!(stats[0].category, 0);
+        assert_eq!(stats[0].value, 12);
+        assert_eq!(stats[1].name, "Locks Picked");
+        assert_eq!(stats[1].value, 3);
         assert_eq!(detail.race, "NordRace");
         assert_eq!(detail.sex, 1);
         assert!((detail.current_xp - 25.0).abs() < f32::EPSILON);
@@ -1425,6 +1486,7 @@ mod tests {
         assert_eq!(detail.player_level, 12);
         assert!(detail.plugins.is_none());
         assert!(detail.game_date.is_none());
+        assert!(detail.misc_stats.is_none());
     }
 
     #[test]

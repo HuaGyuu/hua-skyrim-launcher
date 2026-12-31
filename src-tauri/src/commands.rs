@@ -474,6 +474,23 @@ pub fn get_latest_save_detail(
 }
 
 #[tauri::command(async)]
+pub fn get_save_detail(
+    state: State<'_, AppState>,
+    id: String,
+    file_name: String,
+) -> Result<SaveDetail, String> {
+    let store = store(&state);
+    let mut info = cmd(store.save_detail(&id, &file_name))?;
+    if let Ok(dir) = store.instance_dir(&id) {
+        if let Ok(png) = crate::saves::read_save_cover(&dir, &info.file_name) {
+            let encoded = base64::engine::general_purpose::STANDARD.encode(png);
+            info.cover = Some(format!("data:image/png;base64,{encoded}"));
+        }
+    }
+    Ok(info)
+}
+
+#[tauri::command(async)]
 pub fn update_save_backup_settings(
     state: State<'_, AppState>,
     id: String,

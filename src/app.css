@@ -399,6 +399,13 @@ p {
   animation: page-in 0.45s var(--ease-out) both;
 }
 
+.page.home-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding-bottom: clamp(20px, 2.4vh, 32px);
+}
+
 .page-head {
   display: flex;
   align-items: flex-end;
@@ -1312,6 +1319,19 @@ p {
   color: var(--muted-2);
 }
 
+.save-panel-tools-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.save-detail-button {
+  justify-content: center;
+  min-width: 112px;
+}
+
 .save-panel-time {
   display: inline-flex;
   align-items: center;
@@ -1519,6 +1539,139 @@ p {
   color: var(--danger);
 }
 
+.save-highlights {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: clamp(12px, 1vw, 16px);
+}
+
+.save-highlight {
+  min-width: 0;
+  padding: 8px 10px 9px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.028);
+}
+
+.save-highlight strong {
+  display: block;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.save-highlight span {
+  display: block;
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--muted-2);
+  font-size: 10.5px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.home-page) .save-highlights {
+  display: none;
+}
+
+@media (min-height: 860px) {
+  :where(.home-page) .save-highlights {
+    display: grid;
+  }
+}
+
+.save-stats {
+  margin-top: clamp(14px, 1.2vw, 18px);
+  padding: clamp(14px, 1.2vw, 18px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.022);
+}
+
+.save-stats-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.save-stats-head .eyebrow {
+  color: var(--accent);
+}
+
+.save-stats-head h3 {
+  margin-top: 4px;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.save-stats-count {
+  padding-top: 2px;
+  color: var(--muted-2);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.save-stats-group + .save-stats-group {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.save-stats-group h4 {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.save-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 6px 10px;
+  margin: 0;
+}
+
+.save-stat {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.022);
+}
+
+.save-stat dt {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.save-stat dd {
+  flex: 0 0 auto;
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.save-stat.zero {
+  opacity: 0.45;
+}
+
 .save-plugin-note.with-action {
   align-items: center;
 }
@@ -1682,6 +1835,7 @@ p {
 }
 
 .missing-modal-item code {
+  flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--text);
@@ -1690,13 +1844,28 @@ p {
   line-height: 1.55;
 }
 
+.missing-modal-item.inactive {
+  border-color: rgba(240, 123, 123, 0.22);
+  background: rgba(240, 123, 123, 0.06);
+}
+
+.missing-modal-item .tag {
+  flex: 0 0 auto;
+}
+
+.plugin-list-modal {
+  max-height: min(62vh, 560px);
+}
+
 /* The homepage shares the 1140px centered column used by the other pages.
    These rules only let its cards scale gently with the window and keep the
    dashboard comfortable on narrower windows. :where keeps specificity low so
    the media rules below still win. */
 :where(.home-page) .home-dash {
+  flex: 1 0 auto;
   grid-template-columns: clamp(280px, 20vw, 320px) minmax(0, 1fr);
   gap: clamp(16px, 1.5vw, 22px);
+  margin-bottom: 0;
 }
 
 :where(.home-page) .play-panel {
@@ -2643,6 +2812,27 @@ p {
 .save-card:hover {
   border-color: rgba(var(--accent-rgb), 0.2);
   background: rgba(255, 255, 255, 0.038);
+}
+
+.save-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.save-open:focus-visible {
+  outline: 2px solid rgba(var(--accent-rgb), 0.55);
+  outline-offset: 3px;
 }
 
 .save-icon {
@@ -3755,6 +3945,20 @@ p {
 :root[data-theme="light"] .missing-modal-item {
   border-color: rgba(26, 52, 96, 0.09);
   background: rgba(26, 52, 96, 0.03);
+}
+
+:root[data-theme="light"] .save-highlight,
+:root[data-theme="light"] .save-stat {
+  background: rgba(26, 52, 96, 0.03);
+}
+
+:root[data-theme="light"] .save-stats {
+  border-color: rgba(26, 52, 96, 0.09);
+  background: rgba(26, 52, 96, 0.025);
+}
+
+:root[data-theme="light"] .save-stats-group + .save-stats-group {
+  border-top-color: rgba(26, 52, 96, 0.09);
 }
 
 /* instance page */

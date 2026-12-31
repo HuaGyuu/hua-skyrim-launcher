@@ -56,6 +56,8 @@ export const api = {
   getPlayStats: () => call<PlayStats>("get_play_stats"),
   getLatestSaveDetail: (id: string) =>
     call<SaveDetail | null>("get_latest_save_detail", { id }),
+  getSaveDetail: (id: string, fileName: string) =>
+    call<SaveDetail>("get_save_detail", { id, fileName }),
   pickFolder: () => call<string | null>("pick_folder"),
   pickArchives: () => call<string[]>("pick_archives"),
   registerBase: (path: string) => call<BaseInfo>("register_base", { path }),

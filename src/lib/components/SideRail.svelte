@@ -3,7 +3,7 @@
   import Icon from "./Icon.svelte";
   import { t } from "../i18n.svelte";
 
-  type View = "dashboard" | "home" | "settings" | "instance" | "stats" | "browse";
+  type View = "dashboard" | "home" | "settings" | "instance" | "save" | "stats" | "browse";
   let {
     view,
     onNavigate
@@ -12,7 +12,7 @@
     onNavigate: (view: "dashboard" | "home" | "stats" | "settings" | "browse") => void;
   } = $props();
 
-  const active = $derived(view === "instance" ? "home" : view);
+  const active = $derived(view === "instance" || view === "save" ? "home" : view);
 </script>
 
 <nav class="side-rail" aria-label={t("主导航")}>

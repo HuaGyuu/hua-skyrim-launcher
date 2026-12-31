@@ -181,6 +181,8 @@ export type SavePluginComparison = {
   savedLightCount: number;
   /** Plugins active in the instance right now. */
   activeCount: number;
+  /** All plugins recorded in the save (regular first, then light plugins). */
+  savedPlugins: string[];
   /** Plugins recorded in the save that are not active in the instance now. */
   missing: string[];
   /** Active plugins that the save did not record. */
@@ -197,6 +199,13 @@ export type SaveGameDate = {
   minuteOfDay: number;
 };
 
+export type SaveMiscStat = {
+  name: string;
+  /** 0 = General, 1 = Quest, 2 = Combat, 3 = Magic, 4 = Crafting, 5 = Crime, 6 = DLC. */
+  category: number;
+  value: number;
+};
+
 export type SaveDetail = {
   fileName: string;
   modifiedAt: number;
@@ -206,6 +215,8 @@ export type SaveDetail = {
   playerLevel: number;
   playerLocation: string;
   gameDate: SaveGameDate | null;
+  /** Named Misc Stats entries recorded in the save (null if unreadable). */
+  miscStats: SaveMiscStat[] | null;
   /** Race editor ID stored in the header, e.g. "NordRace". */
   race: string;
   /** 0 = male, 1 = female. */

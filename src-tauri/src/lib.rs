@@ -121,6 +121,7 @@ pub fn run() {
             commands::delete_all_saves,
             commands::read_save_cover,
             commands::get_latest_save_detail,
+            commands::get_save_detail,
             commands::update_save_backup_settings,
             commands::rename_backup,
             commands::delete_backup,

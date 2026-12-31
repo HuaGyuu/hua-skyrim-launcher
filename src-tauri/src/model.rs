@@ -432,6 +432,8 @@ pub struct SavePluginComparison {
     pub saved_light_count: usize,
     /// Plugins active in the instance right now.
     pub active_count: usize,
+    /// All plugins recorded in the save (regular first, then light plugins).
+    pub saved_plugins: Vec<String>,
     /// Plugins the save was written with that are not active in the instance now.
     pub missing: Vec<String>,
     /// Active plugins that the save did not record.
@@ -450,6 +452,17 @@ pub struct SaveGameDate {
     pub minute_of_day: u32,
 }
 
+/// One entry of the save's Misc Stats section (in-game statistics screen).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveMiscStat {
+    pub name: String,
+    /// 0 = General, 1 = Quest, 2 = Combat, 3 = Magic, 4 = Crafting,
+    /// 5 = Crime, 6 = DLC.
+    pub category: u8,
+    pub value: i32,
+}
+
 /// Read-only details of one `.ess` save, shown on the home page.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -463,6 +476,8 @@ pub struct SaveDetail {
     pub player_location: String,
     /// In-game calendar date and time from the save's Global Variables.
     pub game_date: Option<SaveGameDate>,
+    /// Named statistics stored in the save's Misc Stats block.
+    pub misc_stats: Option<Vec<SaveMiscStat>>,
     /// Race editor ID stored in the header, e.g. "NordRace".
     pub race: String,
     /// 0 = male, 1 = female; other values are passed through.

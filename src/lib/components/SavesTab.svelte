@@ -18,9 +18,10 @@
     detail: InstanceDetail;
     instances: InstanceSummary[];
     onUpdate: (detail: InstanceDetail) => void;
+    onOpenSave: (save: SaveEntry) => void;
     locked: boolean;
   };
-  let { detail, instances, onUpdate, locked }: Props = $props();
+  let { detail, instances, onUpdate, onOpenSave, locked }: Props = $props();
 
   const DEFAULT_SETTINGS: SaveBackupSettings = {
     autoEnabled: false,
@@ -450,22 +451,29 @@
   <div class="save-grid" bind:this={saveGridEl}>
     {#each visibleSaves as save (save.fileName)}
       <div class="save-card">
-        <div class="save-icon">
-          {#if coverFor(save)}
-            <img class="save-cover" src={coverFor(save)} alt="" />
-          {:else}
-            <Icon name="save" size={20} />
-          {/if}
-        </div>
-        <div class="save-copy">
-          <div class="save-name" title={save.fileName}>{save.fileName}</div>
-          <div class="save-meta">
-            <span>{formatDateTime(save.modifiedAt)}</span>
-            <span>·</span>
-            <span>{formatBytes(save.sizeBytes)}</span>
-            {#if save.hasCoSave}<span class="tag success">.skse</span>{/if}
+        <button
+          class="save-open"
+          type="button"
+          aria-label={`${t("存档详情")} · ${save.fileName}`}
+          onclick={() => onOpenSave(save)}
+        >
+          <div class="save-icon">
+            {#if coverFor(save)}
+              <img class="save-cover" src={coverFor(save)} alt="" />
+            {:else}
+              <Icon name="save" size={20} />
+            {/if}
           </div>
-        </div>
+          <div class="save-copy">
+            <div class="save-name" title={save.fileName}>{save.fileName}</div>
+            <div class="save-meta">
+              <span>{formatDateTime(save.modifiedAt)}</span>
+              <span>·</span>
+              <span>{formatBytes(save.sizeBytes)}</span>
+              {#if save.hasCoSave}<span class="tag success">.skse</span>{/if}
+            </div>
+          </div>
+        </button>
         <button
           class="btn-icon save-delete"
           title={deleteHint}

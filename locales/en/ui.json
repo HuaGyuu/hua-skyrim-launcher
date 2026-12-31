@@ -1217,5 +1217,17 @@
   "霜落月": "Frostfall",
   "日暮月": "Sun's Dusk",
   "夜星月": "Evening Star",
-  "4E {0}年 {1} {2}日": "4E {0}, {2} {1}"
+  "4E {0}年 {1} {2}日": "4E {0}, {2} {1}",
+  "返回存档列表": "Back to saves",
+  "存档详情": "Save details",
+  "正在读取存档详情…": "Reading save details…",
+  "无法读取这个存档": "Unable to read this save",
+  "查看详情": "View details",
+  "存档摘要": "Save summary",
+  "角色统计": "Character stats",
+  "共 {0} 项": "{0} entries",
+  "无法读取角色统计": "Unable to read character stats",
+  "查看全部插件（{0}）": "View all plugins ({0})",
+  "存档插件列表": "Saved plugins",
+  "共 {0} 个插件，{1} 个未在当前实例启用": "{0} saved plugins · {1} not active in this instance"
 }

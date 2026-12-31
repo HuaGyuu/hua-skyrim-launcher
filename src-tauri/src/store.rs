@@ -375,6 +375,20 @@ impl Store {
         })
     }
 
+    fn active_plugin_order(&self, meta: &InstanceMeta) -> Vec<String> {
+        let base = self.base_info();
+        let global_active = read_global_active_plugins();
+        let base_plugins = base.as_ref().map(|info| info.plugins.as_slice()).unwrap_or(&[]);
+        compute_load_order_with_prefs(
+            base_plugins,
+            &meta.mods,
+            global_active.as_ref(),
+            &meta.plugin_order,
+            &meta.disabled_plugins,
+        )
+        .order
+    }
+
     /// Reads the newest save of an instance (by file modified time) together
     /// with its character header and a comparison of saved vs. active plugins.
     pub fn latest_save_detail(&self, id: &str) -> AppResult<Option<SaveDetail>> {
@@ -384,17 +398,16 @@ impl Store {
         let Some(latest) = saves.first() else {
             return Ok(None);
         };
-        let base = self.base_info();
-        let global_active = read_global_active_plugins();
-        let base_plugins = base.as_ref().map(|info| info.plugins.as_slice()).unwrap_or(&[]);
-        let load = compute_load_order_with_prefs(
-            base_plugins,
-            &meta.mods,
-            global_active.as_ref(),
-            &meta.plugin_order,
-            &meta.disabled_plugins,
-        );
-        read_save_detail(&dir, &latest.file_name, &load.order).map(Some)
+        let order = self.active_plugin_order(&meta);
+        read_save_detail(&dir, &latest.file_name, &order).map(Some)
+    }
+
+    /// Reads any save of an instance, used by the save detail page.
+    pub fn save_detail(&self, id: &str, file_name: &str) -> AppResult<SaveDetail> {
+        let meta = self.load_meta(id)?;
+        let dir = self.instance_dir(id)?;
+        let order = self.active_plugin_order(&meta);
+        read_save_detail(&dir, file_name, &order)
     }
 
     pub fn create_instance(

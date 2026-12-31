@@ -18,6 +18,7 @@
   import HomeView from "./lib/components/HomeView.svelte";
   import SettingsView from "./lib/components/SettingsView.svelte";
   import InstanceView from "./lib/components/InstanceView.svelte";
+  import SaveDetailView from "./lib/components/SaveDetailView.svelte";
   import StatsView from "./lib/components/StatsView.svelte";
   import InstanceStatsView from "./lib/components/InstanceStatsView.svelte";
   import ModBrowserView from "./lib/components/ModBrowserView.svelte";
@@ -27,11 +28,20 @@
   import TooltipLayer from "./lib/components/TooltipLayer.svelte";
   import LaunchOverlay from "./lib/components/LaunchOverlay.svelte";
 
-  type View = "dashboard" | "home" | "settings" | "instance" | "stats" | "browse";
+  type View = "dashboard" | "home" | "settings" | "instance" | "save" | "stats" | "browse";
+  type InstanceTab = "overview" | "mods" | "tools" | "saves" | "settings";
 
   let dashboard = $state<Dashboard | null>(null);
   let view = $state<View>("dashboard");
   let detail = $state<InstanceDetail | null>(null);
+  let instanceInitialTab = $state<InstanceTab>("overview");
+  let saveTarget = $state<{
+    instanceId: string;
+    instanceName: string;
+    accent: string;
+    fileName: string;
+    from: "instance" | "dashboard";
+  } | null>(null);
   let playStats = $state<PlayStats | null>(null);
   let playStatsLoading = $state(false);
   let playStatsError = $state("");
@@ -160,7 +170,9 @@
     }
   }
 
-  async function openInstance(id: string) {
+  async function openInstance(id: string, tab: InstanceTab = "overview") {
+    instanceInitialTab = tab;
+    saveTarget = null;
     view = "instance";
     statsInstanceId = null;
     detail = null;
@@ -180,7 +192,50 @@
     }
   }
 
+  function openSaveDetail(instanceId: string, fileName: string, from: "instance" | "dashboard") {
+    const source =
+      detail?.summary.id === instanceId
+        ? detail.summary
+        : dashboard?.instances.find((item) => item.id === instanceId);
+    saveTarget = {
+      instanceId,
+      instanceName: source?.name ?? "",
+      accent: source?.accent ?? "frost",
+      fileName,
+      from
+    };
+    view = "save";
+    statsInstanceId = null;
+    detailError = "";
+  }
+
+  function openSaveTargetInstance() {
+    const target = saveTarget;
+    if (target) void openInstance(target.instanceId);
+  }
+
+  function backFromSaveDetail() {
+    const target = saveTarget;
+    saveTarget = null;
+    if (!target || target.from === "dashboard") {
+      instanceInitialTab = "overview";
+      view = "dashboard";
+      statsInstanceId = null;
+      detailError = "";
+      void loadDashboard();
+      return;
+    }
+    if (detail?.summary.id === target.instanceId) {
+      instanceInitialTab = "saves";
+      view = "instance";
+    } else {
+      void openInstance(target.instanceId, "saves");
+    }
+  }
+
   function backHome() {
+    saveTarget = null;
+    instanceInitialTab = "overview";
     view = "home";
     statsInstanceId = null;
     detail = null;
@@ -189,6 +244,8 @@
   }
 
   function openDashboard() {
+    saveTarget = null;
+    instanceInitialTab = "overview";
     view = "dashboard";
     statsInstanceId = null;
     detail = null;
@@ -197,6 +254,8 @@
   }
 
   function openSettings() {
+    saveTarget = null;
+    instanceInitialTab = "overview";
     view = "settings";
     statsInstanceId = null;
     detail = null;
@@ -204,6 +263,8 @@
   }
 
   function openStats() {
+    saveTarget = null;
+    instanceInitialTab = "overview";
     view = "stats";
     statsInstanceId = null;
     detail = null;
@@ -213,6 +274,8 @@
   }
 
   function openInstanceStats(id: string) {
+    saveTarget = null;
+    instanceInitialTab = "overview";
     view = "stats";
     statsInstanceId = id;
     detail = null;
@@ -222,6 +285,8 @@
   }
 
   function openBrowse() {
+    saveTarget = null;
+    instanceInitialTab = "overview";
     view = "browse";
     statsInstanceId = null;
     detail = null;
@@ -451,10 +516,12 @@
         <InstanceView
           {detail}
           instances={dashboard?.instances ?? []}
+          initialTab={instanceInitialTab}
           onBack={backHome}
           onUpdate={handleUpdate}
           onDeleted={handleDeleted}
           onOpenInstance={openInstance}
+          onOpenSave={(instanceId, fileName) => openSaveDetail(instanceId, fileName, "instance")}
         />
       {:else}
         <div class="loading-screen">
@@ -465,6 +532,15 @@
           </div>
         </div>
       {/if}
+    {:else if view === "save" && saveTarget}
+      <SaveDetailView
+        instanceId={saveTarget.instanceId}
+        instanceName={saveTarget.instanceName}
+        accent={saveTarget.accent}
+        fileName={saveTarget.fileName}
+        onBack={backFromSaveDetail}
+        onOpenInstance={openSaveTargetInstance}
+      />
     {:else if view === "settings" && dashboard}
       <SettingsView
         {dashboard}
@@ -515,6 +591,8 @@
           {stoppingId}
           running={runtime.status.running}
           onOpenInstance={openInstance}
+          onOpenSaveDetail={(instanceId, fileName) =>
+            openSaveDetail(instanceId, fileName, "dashboard")}
           onLaunch={launch}
           onStop={stop}
         />

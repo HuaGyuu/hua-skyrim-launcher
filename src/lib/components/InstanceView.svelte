@@ -26,8 +26,19 @@
     onUpdate: (detail: InstanceDetail) => void;
     onDeleted: () => void;
     onOpenInstance: (id: string) => void;
+    onOpenSave: (instanceId: string, fileName: string) => void;
+    initialTab?: Tab;
   };
-  let { detail, instances, onBack, onUpdate, onDeleted, onOpenInstance }: Props = $props();
+  let {
+    detail,
+    instances,
+    onBack,
+    onUpdate,
+    onDeleted,
+    onOpenInstance,
+    onOpenSave,
+    initialTab = "overview"
+  }: Props = $props();
 
   const tabs = $derived<{ id: Tab; label: string }[]>([
     { id: "overview", label: t("概览") },
@@ -37,6 +48,9 @@
     { id: "settings", label: t("设置") }
   ]);
   let activeTab = $state<Tab>("overview");
+  $effect(() => {
+    activeTab = initialTab;
+  });
   let launching = $state(false);
   let stopping = $state(false);
   let repairing = $state(false);
@@ -371,7 +385,13 @@
       {:else if activeTab === "tools"}
         <ToolsTab {detail} {onUpdate} {locked} />
       {:else if activeTab === "saves"}
-        <SavesTab {detail} {instances} {onUpdate} {locked} />
+        <SavesTab
+          {detail}
+          {instances}
+          {onUpdate}
+          {locked}
+          onOpenSave={(save) => onOpenSave(detail.summary.id, save.fileName)}
+        />
       {:else}
         <InstanceSettingsTab {detail} {onUpdate} onDeleted={onDeleted} onOpenLog={openLog} {onOpenInstance} {locked} />
       {/if}
