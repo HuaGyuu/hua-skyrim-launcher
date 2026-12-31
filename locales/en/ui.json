@@ -1141,6 +1141,11 @@
   "游戏运行中，退出后可修改": "The game is running. Exit it to make changes.",
   "启动动画": "Launch animation",
   "预览动画": "Preview animation",
+  "已关闭启动动画": "Launch animation is off",
+  "无动画": "No animation",
+  "暗色": "Dark",
+  "亮色": "Light",
+  "跟随系统": "Follow system",
   "跟随主题": "Follow theme",
   "深色星空幕布，符文与光效更醒目": "A dark starry veil with bolder runes and glow",
   "浅色主题用晴空光幕，深色主题用夜幕": "Clear-sky veil in light mode; night veil in dark mode",
@@ -1151,5 +1156,7 @@
   "启动未完成": "Launch did not complete",
   "启动动画预览": "Launch animation preview",
   "天际": "Skyrim",
-  "点击启动游戏时播放；两种样式只改变幕布配色，不改变启动流程，也没有音效。": "Plays when launching the game. The two styles only change the curtain colors; the launch flow is unchanged and there is no sound."
+  "点击启动游戏时播放；两种样式只改变幕布配色，不改变启动流程，也没有音效。": "Plays when launching the game. The two styles only change the curtain colors; the launch flow is unchanged and there is no sound.",
+  "点击启动游戏时播放；选择「无动画」则不播放。暗色与亮色固定幕布配色，跟随系统会随系统明暗切换，没有音效。": "Plays when launching the game; choose No animation to skip it. Dark and Light use a fixed curtain palette, while Follow system switches with the system light/dark setting. There is no sound.",
+  "点击启动游戏时播放；选择「无动画」则不播放。暗色与亮色固定幕布配色，跟随系统会跟随启动器的「晴空 / 夜幕」模式，没有音效。": "Plays when launching the game; choose No animation to skip it. Dark and Light use a fixed curtain palette, while Follow system follows the launcher's Clear Sky / Nightfall mode. There is no sound."
 }

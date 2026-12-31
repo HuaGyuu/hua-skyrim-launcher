@@ -1,7 +1,6 @@
 <script lang="ts">
   import { t } from "../i18n.svelte";
   import { launchFx } from "../launchFx.svelte";
-  import { theme } from "../theme.svelte";
   import Icon from "./Icon.svelte";
   import RuneArt from "./RuneArt.svelte";
 
@@ -56,10 +55,8 @@
 
   let stageIndex = $state(0);
 
-  const styleClass = $derived(
-    launchFx.style === "night" ? "style-night" : `style-theme mode-${theme.mode}`
-  );
-  const isLightTheme = $derived(launchFx.style === "theme" && theme.mode === "light");
+  const styleClass = $derived(`mode-${launchFx.resolved}`);
+  const isLightTheme = $derived(launchFx.resolved === "light");
   const strongColor = $derived(
     isLightTheme ? mixHex(launchFx.color, "#1b4f7d", 0.46) : launchFx.color
   );
@@ -519,9 +516,8 @@
     opacity: 0.66;
   }
 
-  /* Night veil: always dark, independent of the app theme. */
-  .launch-fx.style-night,
-  .launch-fx.style-theme.mode-dark {
+  /* Dark veil. */
+  .launch-fx.mode-dark {
     --fx-ink: #f3f8ff;
     --fx-muted: rgba(211, 228, 255, 0.72);
     --fx-line: rgba(255, 255, 255, 0.13);
@@ -529,21 +525,19 @@
     background: #050912;
   }
 
-  .style-night .lfx-backdrop,
-  .style-theme.mode-dark .lfx-backdrop {
+  .mode-dark .lfx-backdrop {
     background:
       radial-gradient(ellipse 62% 52% at 50% 43%, rgba(var(--fx-rgb), 0.24), transparent 70%),
       radial-gradient(ellipse 52% 46% at 10% 96%, rgba(35, 86, 190, 0.32), transparent 72%),
       linear-gradient(158deg, #070d1a 0%, #040811 54%, #060b15 100%);
   }
 
-  .style-night .lfx-preview-tag,
-  .style-theme.mode-dark .lfx-preview-tag {
+  .mode-dark .lfx-preview-tag {
     background: rgba(255, 255, 255, 0.06);
   }
 
-  /* Theme-following veil: bright clear-sky curtain in light mode. */
-  .launch-fx.style-theme.mode-light {
+  /* Light veil: bright clear-sky curtain. */
+  .launch-fx.mode-light {
     --fx-ink: #13233a;
     --fx-muted: #4c607c;
     --fx-line: rgba(21, 52, 92, 0.16);
@@ -551,51 +545,51 @@
     background: #eef3fb;
   }
 
-  .style-theme.mode-light .lfx-backdrop {
+  .mode-light .lfx-backdrop {
     background:
       radial-gradient(ellipse 62% 52% at 50% 42%, rgba(var(--fx-strong-rgb), 0.24), transparent 70%),
       radial-gradient(ellipse 55% 48% at 86% 94%, rgba(255, 255, 255, 0.95), transparent 72%),
       linear-gradient(158deg, #fbfdff 0%, #e9f2fe 50%, #edf4fd 100%);
   }
 
-  .style-theme.mode-light .lfx-vignette {
+  .mode-light .lfx-vignette {
     background: radial-gradient(ellipse at 50% 46%, transparent 44%, rgba(30, 68, 118, 0.1) 100%);
   }
 
-  .style-theme.mode-light .lfx-aurora {
+  .mode-light .lfx-aurora {
     mix-blend-mode: normal;
     opacity: 0.42;
   }
 
-  .style-theme.mode-light .lfx-aurora-b {
+  .mode-light .lfx-aurora-b {
     background: radial-gradient(circle, rgba(255, 255, 255, 0.95) 0%, transparent 68%);
     opacity: 0.7;
   }
 
-  .style-theme.mode-light .lfx-particle {
+  .mode-light .lfx-particle {
     box-shadow: 0 0 8px rgba(var(--fx-strong-rgb), 0.5);
   }
 
-  .style-theme.mode-light .lfx-particle.ember {
+  .mode-light .lfx-particle.ember {
     background: #ffffff;
     box-shadow:
       0 0 8px rgba(var(--fx-strong-rgb), 0.6),
       0 0 18px rgba(var(--fx-strong-rgb), 0.35);
   }
 
-  .style-theme.mode-light .lfx-halo {
+  .mode-light .lfx-halo {
     background: radial-gradient(circle, rgba(var(--fx-strong-rgb), 0.28) 0%, rgba(var(--fx-strong-rgb), 0.09) 38%, transparent 70%);
   }
 
-  .style-theme.mode-light .lfx-flare {
+  .mode-light .lfx-flare {
     background: radial-gradient(circle, rgba(255, 255, 255, 0.98) 0%, rgba(var(--fx-strong-rgb), 0.6) 24%, transparent 66%);
   }
 
-  .style-theme.mode-light .lfx-preview-tag {
+  .mode-light .lfx-preview-tag {
     background: rgba(255, 255, 255, 0.58);
   }
 
-  .style-theme.mode-light .lfx-name {
+  .mode-light .lfx-name {
     text-shadow: 0 2px 20px rgba(255, 255, 255, 0.8);
   }
 

@@ -1,11 +1,14 @@
 import { ACCENTS } from "./types";
+import { theme } from "./theme.svelte";
 
-export type LaunchFxStyle = "night" | "theme";
+export type LaunchFxStyle = "none" | "dark" | "light" | "system";
 export type LaunchFxPhase = "launching" | "success" | "leaving";
 
-export const LAUNCH_FX_STYLES: { id: LaunchFxStyle; label: string; hint: string }[] = [
-  { id: "night", label: "夜幕", hint: "深色星空幕布，符文与光效更醒目" },
-  { id: "theme", label: "跟随主题", hint: "浅色主题用晴空光幕，深色主题用夜幕" }
+export const LAUNCH_FX_STYLES: { id: LaunchFxStyle; label: string }[] = [
+  { id: "none", label: "无动画" },
+  { id: "dark", label: "暗色" },
+  { id: "light", label: "亮色" },
+  { id: "system", label: "跟随系统" }
 ];
 
 export type LaunchFxTarget = {
@@ -43,7 +46,7 @@ function hexToRgb(hex: string): string {
 }
 
 class LaunchFxStore {
-  style = $state<LaunchFxStyle>("night");
+  style = $state<LaunchFxStyle>("system");
   active = $state(false);
   phase = $state<LaunchFxPhase>("launching");
   name = $state("");
@@ -55,11 +58,24 @@ class LaunchFxStore {
   startedAt = 0;
   private timers: ReturnType<typeof setTimeout>[] = [];
 
+  /** Dark or light curtain for the current style, following the app theme when needed. */
+  get resolved(): "dark" | "light" {
+    if (this.style === "dark") return "dark";
+    if (this.style === "light") return "light";
+    return theme.mode;
+  }
+
   constructor() {
     if (typeof localStorage === "undefined") return;
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved === "night" || saved === "theme") this.style = saved;
+      if (saved === "none" || saved === "dark" || saved === "light" || saved === "system") {
+        this.style = saved;
+      } else if (saved === "night") {
+        this.style = "dark";
+      } else if (saved === "theme") {
+        this.style = "system";
+      }
     } catch {
       // Local storage may be unavailable; fall back to the default style.
     }
@@ -104,6 +120,7 @@ class LaunchFxStore {
 
   /** Starts the launch curtain while the backend is preparing the game. */
   begin(target: LaunchFxTarget) {
+    if (this.style === "none") return;
     this.prepare(target, false);
   }
 
@@ -134,6 +151,7 @@ class LaunchFxStore {
 
   /** Plays the full animation from the settings page without launching. */
   preview(target: LaunchFxTarget) {
+    if (this.style === "none") return;
     this.prepare(target, true);
     this.schedule(() => {
       this.phase = "success";

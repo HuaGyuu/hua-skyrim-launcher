@@ -465,7 +465,13 @@
       <div class="appearance-block">
         <div class="launch-fx-head">
           <span class="field-label">{t("启动动画")}</span>
-          <button class="btn btn-sm" type="button" onclick={previewLaunchFx}>
+          <button
+            class="btn btn-sm"
+            type="button"
+            onclick={previewLaunchFx}
+            disabled={launchFx.style === "none"}
+            title={launchFx.style === "none" ? t("已关闭启动动画") : t("预览动画")}
+          >
             <Icon name="play" size={13} />{t("预览动画")}
           </button>
         </div>
@@ -479,13 +485,17 @@
               onclick={() => launchFx.setStyle(item.id)}
             >
               <span class={`launch-fx-preview ${item.id}`} aria-hidden="true">
-                <span class="lfp-ring"></span>
-                <span class="lfp-star"></span>
+                {#if item.id === "none"}
+                  <span class="lfp-ring muted"></span>
+                  <span class="lfp-slash"></span>
+                {:else if item.id === "system"}
+                  <span class="lfp-monitor"><Icon name="monitor" size={24} /></span>
+                {:else}
+                  <span class="lfp-ring"></span>
+                  <span class="lfp-star"></span>
+                {/if}
               </span>
-              <span class="theme-mode-copy">
-                <strong>{t(item.label)}</strong>
-                <small>{t(item.hint)}</small>
-              </span>
+              <span class="launch-fx-name">{t(item.label)}</span>
               {#if launchFx.style === item.id}
                 <span class="theme-check"><Icon name="check" size={13} /></span>
               {/if}
@@ -493,7 +503,7 @@
           {/each}
         </div>
         <p class="launch-fx-hint">
-          {t("点击启动游戏时播放；两种样式只改变幕布配色，不改变启动流程，也没有音效。")}
+          {t("点击启动游戏时播放；选择「无动画」则不播放。暗色与亮色固定幕布配色，跟随系统会跟随启动器的「晴空 / 夜幕」模式，没有音效。")}
         </p>
       </div>
     </div>
@@ -1331,67 +1341,115 @@
   }
 
   .launch-fx-modes {
-    display: flex;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 10px;
   }
 
   .launch-fx-mode {
-    min-height: 60px;
+    flex-direction: column;
+    justify-content: center;
+    gap: 8px;
+    min-height: 88px;
+    padding: 12px 8px;
+    text-align: center;
   }
 
   .launch-fx-preview {
     position: relative;
-    display: block;
-    width: 48px;
-    height: 36px;
+    display: grid;
+    place-items: center;
+    width: 50px;
+    height: 38px;
     flex: 0 0 auto;
     overflow: hidden;
-    border: 1px solid rgba(20, 45, 90, 0.16);
-    border-radius: 9px;
+    border-radius: 10px;
   }
 
-  .launch-fx-preview.night {
+  .launch-fx-preview.none {
+    background: linear-gradient(155deg, rgba(148, 163, 184, 0.16), rgba(148, 163, 184, 0.07));
+  }
+
+  .launch-fx-preview.dark {
     background:
-      radial-gradient(circle at 50% 50%, rgba(var(--gold-rgb), 0.34), transparent 58%),
+      radial-gradient(circle at 50% 50%, rgba(var(--gold-rgb), 0.4), transparent 62%),
       linear-gradient(155deg, #0a1324, #040812);
-    border-color: rgba(255, 255, 255, 0.12);
   }
 
-  .launch-fx-preview.theme {
-    background: linear-gradient(135deg, #f4f9ff 0 49%, #0b1321 50% 100%);
+  .launch-fx-preview.light {
+    background:
+      radial-gradient(circle at 50% 46%, rgba(var(--gold-rgb), 0.2), transparent 64%),
+      linear-gradient(155deg, #fbfdff, #e2edfc);
+  }
+
+  .launch-fx-preview.system {
+    background: rgba(var(--gold-rgb), 0.08);
   }
 
   .lfp-ring {
     position: absolute;
     top: 50%;
     left: 50%;
-    width: 17px;
-    height: 17px;
+    width: 18px;
+    height: 18px;
     border: 1.4px solid var(--gold);
     border-radius: 50%;
     box-shadow:
-      0 0 8px rgba(var(--gold-rgb), 0.65),
-      inset 0 0 6px rgba(var(--gold-rgb), 0.35);
+      0 0 9px rgba(var(--gold-rgb), 0.6),
+      inset 0 0 6px rgba(var(--gold-rgb), 0.3);
     transform: translate(-50%, -50%);
   }
 
   .lfp-ring::after {
     position: absolute;
     inset: 3px;
-    border: 1px dashed rgba(var(--gold-rgb), 0.75);
+    border: 1px dashed rgba(var(--gold-rgb), 0.72);
     border-radius: 50%;
     content: "";
+  }
+
+  .lfp-ring.muted {
+    border-color: rgba(118, 134, 158, 0.62);
+    box-shadow: none;
+  }
+
+  .lfp-ring.muted::after {
+    border-color: rgba(118, 134, 158, 0.38);
+  }
+
+  .lfp-slash {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 27px;
+    height: 1.7px;
+    border-radius: 2px;
+    background: rgba(92, 108, 132, 0.82);
+    transform: translate(-50%, -50%) rotate(-45deg);
+  }
+
+  .lfp-monitor {
+    display: grid;
+    place-items: center;
+    color: var(--gold);
+    filter: drop-shadow(0 0 7px rgba(var(--gold-rgb), 0.45));
   }
 
   .lfp-star {
     position: absolute;
     top: 7px;
-    right: 8px;
+    right: 9px;
     width: 3px;
     height: 3px;
     border-radius: 50%;
     background: var(--gold);
     box-shadow: 0 0 6px rgba(var(--gold-rgb), 0.9);
+  }
+
+  .launch-fx-name {
+    color: var(--text);
+    font-size: 12.5px;
+    font-weight: 600;
   }
 
   .launch-fx-hint {
