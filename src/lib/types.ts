@@ -187,6 +187,16 @@ export type SavePluginComparison = {
   addedCount: number;
 };
 
+export type SaveGameDate = {
+  /** Era year, e.g. 201 for 4E 201. */
+  year: number;
+  /** 0 = Morning Star ... 11 = Evening Star. */
+  month: number;
+  day: number;
+  /** Minutes elapsed since midnight. */
+  minuteOfDay: number;
+};
+
 export type SaveDetail = {
   fileName: string;
   modifiedAt: number;
@@ -195,6 +205,7 @@ export type SaveDetail = {
   playerName: string;
   playerLevel: number;
   playerLocation: string;
+  gameDate: SaveGameDate | null;
   /** Race editor ID stored in the header, e.g. "NordRace". */
   race: string;
   /** 0 = male, 1 = female. */

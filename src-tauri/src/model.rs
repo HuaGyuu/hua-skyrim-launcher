@@ -438,6 +438,18 @@ pub struct SavePluginComparison {
     pub added_count: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveGameDate {
+    /// Era year, e.g. 201 for 4E 201.
+    pub year: u32,
+    /// 0 = Morning Star ... 11 = Evening Star.
+    pub month: u32,
+    pub day: u32,
+    /// Minutes elapsed since midnight.
+    pub minute_of_day: u32,
+}
+
 /// Read-only details of one `.ess` save, shown on the home page.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -449,6 +461,8 @@ pub struct SaveDetail {
     pub player_name: String,
     pub player_level: u32,
     pub player_location: String,
+    /// In-game calendar date and time from the save's Global Variables.
+    pub game_date: Option<SaveGameDate>,
     /// Race editor ID stored in the header, e.g. "NordRace".
     pub race: String,
     /// 0 = male, 1 = female; other values are passed through.

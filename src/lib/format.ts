@@ -1,4 +1,5 @@
 import { intlLocale, t } from "./i18n.svelte";
+import type { SaveGameDate } from "./types";
 
 let cachedLocale = "";
 let dateTimeFormatter: Intl.DateTimeFormat | null = null;
@@ -54,6 +55,40 @@ export function formatBytes(bytes: number): string {
 export function formatDateTime(ms: number | null | undefined): string {
   if (!ms) return t("尚未");
   return formatters().dateTime.format(new Date(ms));
+}
+
+const SKYRIM_MONTHS = [
+  "晨星月",
+  "日晓月",
+  "初种月",
+  "雨手月",
+  "次种月",
+  "年中月",
+  "日高月",
+  "末种月",
+  "炉火月",
+  "霜落月",
+  "日暮月",
+  "夜星月"
+];
+
+export function formatGameDate(value: SaveGameDate | null | undefined): string {
+  if (!value) return "—";
+  const monthKey = SKYRIM_MONTHS[value.month];
+  if (!monthKey) return "—";
+  return t("4E {0}年 {1} {2}日", [
+    value.year,
+    t(monthKey),
+    value.day
+  ]);
+}
+
+export function formatGameTime(value: SaveGameDate | null | undefined): string {
+  if (!value) return "—";
+  const total = ((Math.floor(value.minuteOfDay) % 1440) + 1440) % 1440;
+  const hours = String(Math.floor(total / 60)).padStart(2, "0");
+  const minutes = String(total % 60).padStart(2, "0");
+  return `${hours}:${minutes}`;
 }
 
 export function relativeTime(ms: number | null | undefined): string {

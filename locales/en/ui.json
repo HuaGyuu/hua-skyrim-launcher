@@ -1203,5 +1203,19 @@
   "选择一个实例开始游戏，右侧显示它最新存档的角色与进度。": "Pick an instance to start playing; the latest save's character and progress appear on the right.",
   "显示全部": "Show all",
   "未启用的插件": "Inactive plugins",
-  "实例游玩时长": "Instance playtime"
+  "游戏内日期": "In-game date",
+  "游戏内时间": "In-game time",
+  "晨星月": "Morning Star",
+  "日晓月": "Sun's Dawn",
+  "初种月": "First Seed",
+  "雨手月": "Rain's Hand",
+  "次种月": "Second Seed",
+  "年中月": "Midyear",
+  "日高月": "Sun's Height",
+  "末种月": "Last Seed",
+  "炉火月": "Hearthfire",
+  "霜落月": "Frostfall",
+  "日暮月": "Sun's Dusk",
+  "夜星月": "Evening Star",
+  "4E {0}年 {1} {2}日": "4E {0}, {2} {1}"
 }

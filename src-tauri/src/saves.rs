@@ -7,7 +7,7 @@ use chrono::Local;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult, ResultExt};
-use crate::model::{BackupEntry, SaveDetail, SaveEntry, SavePluginComparison};
+use crate::model::{BackupEntry, SaveDetail, SaveEntry, SaveGameDate, SavePluginComparison};
 use crate::util::{file_modified_ms, now_ms};
 
 /// Metadata file written inside every backup folder. It carries the user
@@ -182,6 +182,31 @@ impl<'a> SaveReader<'a> {
         Ok(f32::from_bits(self.u32()?))
     }
 
+    /// Bethesda's variable-size integer: the low two bits of the first byte
+    /// select 1–4 total bytes, and the remaining bits hold the value.
+    fn vsval(&mut self) -> AppResult<u32> {
+        let first = self.u8()?;
+        let mut value = u32::from(first >> 2);
+        match first & 0x03 {
+            0 => {}
+            1 => value |= u32::from(self.u8()?) << 6,
+            2 => {
+                let second = self.u8()?;
+                let third = self.u8()?;
+                value |= u32::from(second) << 6 | u32::from(third) << 14;
+            }
+            _ => {
+                let second = self.u8()?;
+                let third = self.u8()?;
+                let fourth = self.u8()?;
+                value |= u32::from(second) << 6
+                    | u32::from(third) << 14
+                    | u32::from(fourth) << 22;
+            }
+        }
+        Ok(value)
+    }
+
     /// Length-prefixed (u16) UTF-8 string.
     fn wstring(&mut self) -> AppResult<String> {
         let len = self.u16()? as usize;
@@ -287,13 +312,101 @@ fn is_plugin_name(name: &str) -> bool {
     lower.ends_with(".esm") || lower.ends_with(".esp") || lower.ends_with(".esl")
 }
 
-/// Decodes the save body and reads the plugin lists recorded at its start.
-/// Returns `None` when the body uses an unknown compression or is truncated;
-/// the character header is still usable in that case.
-fn read_saved_plugins(
-    bytes: &[u8],
-    header: &SaveHeaderFields,
-) -> Option<(Vec<String>, Vec<String>)> {
+struct SaveBodyInfo {
+    plugins: Vec<String>,
+    light: Vec<String>,
+    game_date: Option<SaveGameDate>,
+}
+
+// FormIDs of the Skyrim.esm global variables that hold the in-game calendar.
+const GLOBAL_GAME_YEAR: u32 = 0x35;
+const GLOBAL_GAME_MONTH: u32 = 0x36;
+const GLOBAL_GAME_DAY: u32 = 0x37;
+const GLOBAL_GAME_HOUR: u32 = 0x38;
+
+fn read_global_date(data: &[u8]) -> Option<SaveGameDate> {
+    let mut reader = SaveReader::new(data);
+    let count = reader.vsval().ok()? as usize;
+    // Each entry is a 3-byte RefID plus a 4-byte float. Reject counts that
+    // cannot possibly fit before iterating.
+    if count > data.len() / 7 + 1 {
+        return None;
+    }
+    let (mut year, mut month, mut day, mut hour) = (None, None, None, None);
+    for _ in 0..count {
+        let b0 = reader.u8().ok()?;
+        let b1 = reader.u8().ok()?;
+        let b2 = reader.u8().ok()?;
+        let form_id = (u32::from(b0 & 0x3F) << 16) | (u32::from(b1) << 8) | u32::from(b2);
+        let value = reader.f32().ok()?;
+        // Only Skyrim.esm's own globals (RefID type 1) are the calendar;
+        // other plugins can define unrelated globals with the same low ID.
+        if b0 >> 6 != 1 {
+            continue;
+        }
+        match form_id {
+            GLOBAL_GAME_YEAR => year = Some(value),
+            GLOBAL_GAME_MONTH => month = Some(value),
+            GLOBAL_GAME_DAY => day = Some(value),
+            GLOBAL_GAME_HOUR => hour = Some(value),
+            _ => {}
+        }
+    }
+    let (year, month, day, hour) = (year?, month?, day?, hour?);
+    if !year.is_finite() || !month.is_finite() || !day.is_finite() || !hour.is_finite() {
+        return None;
+    }
+    let (year, month, day) = (year.round(), month.round(), day.round());
+    if !(1.0..=100_000.0).contains(&year)
+        || !(0.0..=11.0).contains(&month)
+        || !(1.0..=31.0).contains(&day)
+    {
+        return None;
+    }
+    Some(SaveGameDate {
+        year: year as u32,
+        month: month as u32,
+        day: day as u32,
+        minute_of_day: ((hour.rem_euclid(24.0) * 60.0).round() as u32) % 1440,
+    })
+}
+
+/// The file location table follows the plugin lists. Its Global Data table 1
+/// holds a type-3 block with all global variable values (FormID + float).
+fn read_game_date_at(body: &[u8], plugin_info_end: usize) -> Option<SaveGameDate> {
+    if plugin_info_end > body.len() {
+        return None;
+    }
+    let mut reader = SaveReader::new(body);
+    reader.pos = plugin_info_end;
+    let mut global1_count = 0u32;
+    for index in 0..10 {
+        let value = reader.u32().ok()?;
+        if index == 6 {
+            global1_count = value;
+        }
+    }
+    if global1_count > 64 {
+        return None;
+    }
+    reader.take(60).ok()?;
+    let mut date = None;
+    for _ in 0..global1_count {
+        let block_type = reader.u32().ok()?;
+        let len = reader.u32().ok()? as usize;
+        let data = reader.take(len).ok()?;
+        if block_type == 3 {
+            date = read_global_date(data);
+        }
+    }
+    date
+}
+
+/// Decodes the save body and reads the plugin lists at its start plus the
+/// in-game calendar from its Global Variables. Returns `None` when the body
+/// uses an unknown compression or is truncated; the character header is still
+/// usable in that case.
+fn read_save_body(bytes: &[u8], header: &SaveHeaderFields) -> Option<SaveBodyInfo> {
     let pixel_len = (header.screenshot_width as usize)
         .checked_mul(header.screenshot_height as usize)?
         .checked_mul(4)?;
@@ -315,7 +428,7 @@ fn read_saved_plugins(
     };
     let mut body_reader = SaveReader::new(&body);
     let _form_version = body_reader.u8().ok()?;
-    let _plugin_info_size = body_reader.u32().ok()?;
+    let plugin_info_size = body_reader.u32().ok()? as usize;
     let plugin_count = body_reader.u8().ok()? as usize;
     let mut plugins = Vec::with_capacity(plugin_count);
     for _ in 0..plugin_count {
@@ -340,7 +453,20 @@ fn read_saved_plugins(
             light = parsed;
         }
     }
-    Some((plugins, light))
+    let consumed_end = body_reader.pos;
+    let declared_end = 5usize.checked_add(plugin_info_size)?;
+    let game_date = read_game_date_at(&body, declared_end).or_else(|| {
+        if consumed_end != declared_end {
+            read_game_date_at(&body, consumed_end)
+        } else {
+            None
+        }
+    });
+    Some(SaveBodyInfo {
+        plugins,
+        light,
+        game_date,
+    })
 }
 
 fn compare_saved_plugins(
@@ -390,8 +516,13 @@ pub fn read_save_detail(
     let bytes =
         fs::read(&path).with_context(|| crate::tr!("无法读取存档 {}", path.display()))?;
     let header = parse_save_header(&bytes)?;
-    let plugins = read_saved_plugins(&bytes, &header)
-        .map(|(regular, light)| compare_saved_plugins(active_plugins, regular, light));
+    let (plugins, game_date) = match read_save_body(&bytes, &header) {
+        Some(info) => (
+            Some(compare_saved_plugins(active_plugins, info.plugins, info.light)),
+            info.game_date,
+        ),
+        None => (None, None),
+    };
     Ok(SaveDetail {
         file_name: file_name.to_string(),
         modified_at: file_modified_ms(&metadata),
@@ -400,6 +531,7 @@ pub fn read_save_detail(
         player_name: header.player_name,
         player_level: header.player_level,
         player_location: header.player_location,
+        game_date,
         race: header.race,
         sex: header.sex,
         current_xp: header.current_xp,
@@ -1157,17 +1289,44 @@ mod tests {
         header.extend_from_slice(&1u32.to_le_bytes()); // screenshot height
         header.extend_from_slice(&compression.to_le_bytes());
 
+        let mut plugin_info = Vec::new();
+        plugin_info.push(3);
+        for name in ["Skyrim.esm", "ModA.esp", "ModB.esp"] {
+            push_wstring(&mut plugin_info, name);
+        }
+        plugin_info.extend_from_slice(&2u16.to_le_bytes());
+        for name in ["LightA.esl", "LightB.esl"] {
+            push_wstring(&mut plugin_info, name);
+        }
+
         let mut body = Vec::new();
         body.push(78u8); // form version
-        body.extend_from_slice(&0u32.to_le_bytes()); // plugin info size
-        body.push(3);
-        for name in ["Skyrim.esm", "ModA.esp", "ModB.esp"] {
-            push_wstring(&mut body, name);
+        body.extend_from_slice(&(plugin_info.len() as u32).to_le_bytes());
+        body.extend_from_slice(&plugin_info);
+        // File location table (10 u32) plus 60 unused bytes.
+        body.extend_from_slice(&[0u8; 24]);
+        body.extend_from_slice(&1u32.to_le_bytes()); // globalData1Count
+        body.extend_from_slice(&0u32.to_le_bytes()); // globalData2Count
+        body.extend_from_slice(&0u32.to_le_bytes()); // globalData3Count
+        body.extend_from_slice(&0u32.to_le_bytes()); // changeFormCount
+        body.extend_from_slice(&[0u8; 60]);
+        // Global Data block type 3: global variables (RefID + f32 value).
+        let mut globals = Vec::new();
+        globals.push(4u8 << 2); // vsval count = 4
+        for (form_id, value) in [
+            (0x35u32, 201.0f32),
+            (0x36, 8.0),
+            (0x37, 17.0),
+            (0x38, 21.5),
+        ] {
+            globals.push((((form_id >> 16) as u8) & 0x3F) | 0x40);
+            globals.push((form_id >> 8) as u8);
+            globals.push(form_id as u8);
+            globals.extend_from_slice(&value.to_le_bytes());
         }
-        body.extend_from_slice(&2u16.to_le_bytes());
-        for name in ["LightA.esl", "LightB.esl"] {
-            push_wstring(&mut body, name);
-        }
+        body.extend_from_slice(&3u32.to_le_bytes());
+        body.extend_from_slice(&(globals.len() as u32).to_le_bytes());
+        body.extend_from_slice(&globals);
 
         let mut save = Vec::new();
         save.extend_from_slice(SAVE_MAGIC);
@@ -1205,6 +1364,15 @@ mod tests {
         assert_eq!(detail.player_name, "莉迪亚");
         assert_eq!(detail.player_level, 12);
         assert_eq!(detail.player_location, "雪漫城");
+        assert_eq!(
+            detail.game_date,
+            Some(SaveGameDate {
+                year: 201,
+                month: 8,
+                day: 17,
+                minute_of_day: 1290,
+            })
+        );
         assert_eq!(detail.race, "NordRace");
         assert_eq!(detail.sex, 1);
         assert!((detail.current_xp - 25.0).abs() < f32::EPSILON);
@@ -1256,6 +1424,7 @@ mod tests {
         assert_eq!(detail.player_name, "莉迪亚");
         assert_eq!(detail.player_level, 12);
         assert!(detail.plugins.is_none());
+        assert!(detail.game_date.is_none());
     }
 
     #[test]

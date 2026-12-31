@@ -5,8 +5,9 @@
   import {
     formatBytes,
     formatDateTime,
-    formatDuration,
     formatDurationShort,
+    formatGameDate,
+    formatGameTime,
     relativeTime
   } from "../format";
   import { t } from "../i18n.svelte";
@@ -85,7 +86,8 @@
   });
   const missingPlugins = $derived(pluginInfo?.missing ?? []);
   const missingPreview = $derived(pluginInfo?.missing.slice(0, 8) ?? []);
-  const playTimeMs = $derived(selectedInstance?.playTimeMs ?? 0);
+  const gameDateText = $derived(formatGameDate(saveDetail?.gameDate));
+  const gameTimeText = $derived(formatGameTime(saveDetail?.gameDate));
   const launchBusy = $derived(selectedId !== "" && busyId === selectedId);
   const launchStopping = $derived(selectedId !== "" && stoppingId === selectedId);
   const launchDisabled = $derived(
@@ -387,8 +389,12 @@
             <dd title={saveDetail.playerLocation}>{saveDetail.playerLocation || "—"}</dd>
           </div>
           <div class="save-fact">
-            <dt>{t("实例游玩时长")}</dt>
-            <dd>{formatDuration(playTimeMs)}</dd>
+            <dt>{t("游戏内日期")}</dt>
+            <dd title={gameDateText}>{gameDateText}</dd>
+          </div>
+          <div class="save-fact">
+            <dt>{t("游戏内时间")}</dt>
+            <dd>{gameTimeText}</dd>
           </div>
           <div class="save-fact">
             <dt>{t("文件大小")}</dt>
