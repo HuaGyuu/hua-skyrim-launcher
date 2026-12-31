@@ -14,7 +14,6 @@
     stoppingId: string | null;
     running: RunningGame[];
     onOpenInstance: (id: string) => void;
-    onCreate: () => void;
     onLaunch: (id: string) => void;
     onStop: (id: string) => void;
   };
@@ -24,7 +23,6 @@
     stoppingId,
     running,
     onOpenInstance,
-    onCreate,
     onLaunch,
     onStop
   }: Props = $props();
@@ -188,10 +186,7 @@
   });
 
   function handleLaunch() {
-    if (!selectedInstance) {
-      onCreate();
-      return;
-    }
+    if (!selectedInstance) return;
     if (selectedGame) onStop(selectedInstance.id);
     else onLaunch(selectedInstance.id);
   }
@@ -201,7 +196,7 @@
   }
 </script>
 
-<div class="page">
+<div class="page home-page">
   <div class="page-head">
     <div>
       <div class="eyebrow">HOME</div>
@@ -210,10 +205,6 @@
         {t("选择一个实例开始游戏，右侧显示它最新存档的角色与进度。")}
       </p>
     </div>
-    <button class="btn btn-primary btn-lg" onclick={onCreate} disabled={!base?.valid}>
-      <Icon name="plus" size={17} />
-      {t("新建实例")}
-    </button>
   </div>
 
   {#if base && !base.valid}
@@ -278,13 +269,6 @@
             {t("进入实例")}
           </button>
         </div>
-      {:else}
-        <div class="play-form">
-          <button class="btn btn-primary play-launch" onclick={onCreate} disabled={!base?.valid}>
-            <Icon name="plus" size={16} />
-            {t("新建实例")}
-          </button>
-        </div>
       {/if}
     </aside>
 
@@ -319,9 +303,6 @@
           <div class="save-empty-icon"><Icon name="spark" size={26} /></div>
           <strong>{t("还没有实例")}</strong>
           <p>{t("创建一个实例，开始你的天际旅程。")}</p>
-            <button class="btn" onclick={onCreate} disabled={!base?.valid}>
-            <Icon name="plus" size={15} />{t("新建实例")}
-          </button>
         </div>
       {:else if saveLoading && !saveDetail}
         <div class="save-empty">

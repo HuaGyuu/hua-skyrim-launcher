@@ -515,7 +515,6 @@
           {stoppingId}
           running={runtime.status.running}
           onOpenInstance={openInstance}
-          onCreate={() => (showCreate = true)}
           onLaunch={launch}
           onStop={stop}
         />
