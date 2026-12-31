@@ -4,6 +4,7 @@
   import { formatDuration, formatDurationShort, relativeTime } from "../format";
   import { t } from "../i18n.svelte";
   import { gameFor, refreshRuntime } from "../runtime.svelte";
+  import { launchFx } from "../launchFx.svelte";
   import { toast } from "../toast.svelte";
   import { errorDialog } from "../errorDialog.svelte";
   import Icon from "./Icon.svelte";
@@ -99,8 +100,10 @@
   async function doLaunch() {
     if (launching) return;
     launching = true;
+    launchFx.begin({ name: detail.summary.name, accent: detail.summary.accent });
     try {
       const result = await api.launchInstance(detail.summary.id);
+      launchFx.succeed();
       const logName = result.logPath.split(/[\\/]/).pop() ?? result.logPath;
       toast.success(
         t("已通过 SKSE 启动游戏。日志：{0}", [logName])
@@ -113,11 +116,16 @@
         // The game launched; a failed refresh only affects the last-played label.
       }
     } catch (error) {
-      errorDialog.show({
-        title: t("启动失败"),
-        message: errorText(error),
-        instanceId: detail.summary.id
-      });
+      launchFx.fail();
+      const message = errorText(error);
+      const id = detail.summary.id;
+      window.setTimeout(() => {
+        errorDialog.show({
+          title: t("启动失败"),
+          message,
+          instanceId: id
+        });
+      }, 260);
     } finally {
       launching = false;
     }

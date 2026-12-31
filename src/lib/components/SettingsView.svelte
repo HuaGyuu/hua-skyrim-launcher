@@ -13,6 +13,7 @@
   import { formatBytes, formatDateTime } from "../format";
   import { i18n, LOCALES, setLocale, t, type Locale } from "../i18n.svelte";
   import { runtime } from "../runtime.svelte";
+  import { launchFx, LAUNCH_FX_STYLES } from "../launchFx.svelte";
   import { toast } from "../toast.svelte";
   import {
     theme,
@@ -360,6 +361,17 @@
       toast.error(errorText(error), t("无法打开浏览器"));
     }
   }
+
+  function previewLaunchFx() {
+    const sample = dashboard.instances[0];
+    launchFx.preview({
+      name: sample?.name ?? t("天际"),
+      accent: sample?.accent,
+      color: sample
+        ? undefined
+        : THEME_ACCENTS.find((item) => item.id === theme.accent)?.color
+    });
+  }
 </script>
 
 <div class="page">
@@ -447,6 +459,42 @@
             </button>
           {/each}
         </div>
+      </div>
+    </div>
+    <div class="appearance-row" style="margin-top:16px; grid-template-columns: 1fr;">
+      <div class="appearance-block">
+        <div class="launch-fx-head">
+          <span class="field-label">{t("启动动画")}</span>
+          <button class="btn btn-sm" type="button" onclick={previewLaunchFx}>
+            <Icon name="play" size={13} />{t("预览动画")}
+          </button>
+        </div>
+        <div class="launch-fx-modes">
+          {#each LAUNCH_FX_STYLES as item (item.id)}
+            <button
+              type="button"
+              class="theme-mode launch-fx-mode"
+              class:selected={launchFx.style === item.id}
+              aria-pressed={launchFx.style === item.id}
+              onclick={() => launchFx.setStyle(item.id)}
+            >
+              <span class={`launch-fx-preview ${item.id}`} aria-hidden="true">
+                <span class="lfp-ring"></span>
+                <span class="lfp-star"></span>
+              </span>
+              <span class="theme-mode-copy">
+                <strong>{t(item.label)}</strong>
+                <small>{t(item.hint)}</small>
+              </span>
+              {#if launchFx.style === item.id}
+                <span class="theme-check"><Icon name="check" size={13} /></span>
+              {/if}
+            </button>
+          {/each}
+        </div>
+        <p class="launch-fx-hint">
+          {t("点击启动游戏时播放；两种样式只改变幕布配色，不改变启动流程，也没有音效。")}
+        </p>
       </div>
     </div>
   </section>
@@ -1273,5 +1321,83 @@
     color: var(--muted-2);
     font-size: 10.5px;
     word-break: break-all;
+  }
+
+  .launch-fx-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .launch-fx-modes {
+    display: flex;
+    gap: 10px;
+  }
+
+  .launch-fx-mode {
+    min-height: 60px;
+  }
+
+  .launch-fx-preview {
+    position: relative;
+    display: block;
+    width: 48px;
+    height: 36px;
+    flex: 0 0 auto;
+    overflow: hidden;
+    border: 1px solid rgba(20, 45, 90, 0.16);
+    border-radius: 9px;
+  }
+
+  .launch-fx-preview.night {
+    background:
+      radial-gradient(circle at 50% 50%, rgba(var(--gold-rgb), 0.34), transparent 58%),
+      linear-gradient(155deg, #0a1324, #040812);
+    border-color: rgba(255, 255, 255, 0.12);
+  }
+
+  .launch-fx-preview.theme {
+    background: linear-gradient(135deg, #f4f9ff 0 49%, #0b1321 50% 100%);
+  }
+
+  .lfp-ring {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 17px;
+    height: 17px;
+    border: 1.4px solid var(--gold);
+    border-radius: 50%;
+    box-shadow:
+      0 0 8px rgba(var(--gold-rgb), 0.65),
+      inset 0 0 6px rgba(var(--gold-rgb), 0.35);
+    transform: translate(-50%, -50%);
+  }
+
+  .lfp-ring::after {
+    position: absolute;
+    inset: 3px;
+    border: 1px dashed rgba(var(--gold-rgb), 0.75);
+    border-radius: 50%;
+    content: "";
+  }
+
+  .lfp-star {
+    position: absolute;
+    top: 7px;
+    right: 8px;
+    width: 3px;
+    height: 3px;
+    border-radius: 50%;
+    background: var(--gold);
+    box-shadow: 0 0 6px rgba(var(--gold-rgb), 0.9);
+  }
+
+  .launch-fx-hint {
+    margin: 0;
+    color: var(--muted-2);
+    font-size: 11px;
+    line-height: 1.55;
   }
 </style>

@@ -9,6 +9,7 @@
   import { errorDialog } from "./lib/errorDialog.svelte";
   import { theme } from "./lib/theme.svelte";
   import { runtime, refreshRuntime, startRuntimePolling } from "./lib/runtime.svelte";
+  import { launchFx } from "./lib/launchFx.svelte";
   import TitleBar from "./lib/components/TitleBar.svelte";
   import SideRail from "./lib/components/SideRail.svelte";
   import Toasts from "./lib/components/Toasts.svelte";
@@ -23,6 +24,7 @@
   import ErrorDialog from "./lib/components/ErrorDialog.svelte";
   import PreflightModal from "./lib/components/PreflightModal.svelte";
   import TooltipLayer from "./lib/components/TooltipLayer.svelte";
+  import LaunchOverlay from "./lib/components/LaunchOverlay.svelte";
 
   type View = "home" | "settings" | "instance" | "stats" | "browse";
 
@@ -285,8 +287,14 @@
 
   async function doLaunch(id: string) {
     busyId = id;
+    const target = dashboard?.instances.find((item) => item.id === id);
+    launchFx.begin({
+      name: target?.name ?? (detail?.summary.id === id ? detail.summary.name : id),
+      accent: target?.accent ?? (detail?.summary.id === id ? detail.summary.accent : undefined)
+    });
     try {
       const result = await api.launchInstance(id);
+      launchFx.succeed();
       const logName = result.logPath.split(/[\\/]/).pop() ?? result.logPath;
       toast.success(
         t("游戏已通过 SKSE 启动。日志：{0}", [logName])
@@ -298,11 +306,15 @@
         await loadDashboard();
       }
     } catch (error) {
-      errorDialog.show({
-        title: t("启动失败"),
-        message: errorText(error),
-        instanceId: id
-      });
+      launchFx.fail();
+      const message = errorText(error);
+      window.setTimeout(() => {
+        errorDialog.show({
+          title: t("启动失败"),
+          message,
+          instanceId: id
+        });
+      }, 260);
     } finally {
       busyId = null;
     }
@@ -504,6 +516,7 @@
   </main>
 </div>
 
+<LaunchOverlay />
 <Toasts />
 <ErrorDialog />
 <TooltipLayer />
