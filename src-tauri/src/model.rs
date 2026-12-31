@@ -449,7 +449,6 @@ pub struct SaveDetail {
     pub player_name: String,
     pub player_level: u32,
     pub player_location: String,
-    pub game_date: String,
     /// Race editor ID stored in the header, e.g. "NordRace".
     pub race: String,
     /// 0 = male, 1 = female; other values are passed through.

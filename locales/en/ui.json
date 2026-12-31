@@ -1170,8 +1170,6 @@
   "无法读取最新存档": "Could not read the latest save",
   "等级 {0}": "Level {0}",
   "位置": "Location",
-  "游戏内日期": "In-game date",
-  "存档时间": "Saved at",
   "文件大小": "File size",
   "存档编号": "Save number",
   "文件名": "File name",
@@ -1204,5 +1202,6 @@
   "主页": "Home",
   "选择一个实例开始游戏，右侧显示它最新存档的角色与进度。": "Pick an instance to start playing; the latest save's character and progress appear on the right.",
   "显示全部": "Show all",
-  "未启用的插件": "Inactive plugins"
+  "未启用的插件": "Inactive plugins",
+  "实例游玩时长": "Instance playtime"
 }

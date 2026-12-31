@@ -2,7 +2,13 @@
   import { untrack } from "svelte";
   import type { Dashboard, RunningGame, SaveDetail } from "../types";
   import { api, errorText } from "../api";
-  import { formatBytes, formatDateTime, formatDurationShort, relativeTime } from "../format";
+  import {
+    formatBytes,
+    formatDateTime,
+    formatDuration,
+    formatDurationShort,
+    relativeTime
+  } from "../format";
   import { t } from "../i18n.svelte";
   import Icon from "./Icon.svelte";
   import RuneArt from "./RuneArt.svelte";
@@ -79,6 +85,7 @@
   });
   const missingPlugins = $derived(pluginInfo?.missing ?? []);
   const missingPreview = $derived(pluginInfo?.missing.slice(0, 8) ?? []);
+  const playTimeMs = $derived(selectedInstance?.playTimeMs ?? 0);
   const launchBusy = $derived(selectedId !== "" && busyId === selectedId);
   const launchStopping = $derived(selectedId !== "" && stoppingId === selectedId);
   const launchDisabled = $derived(
@@ -379,14 +386,10 @@
             <dt>{t("位置")}</dt>
             <dd title={saveDetail.playerLocation}>{saveDetail.playerLocation || "—"}</dd>
           </div>
-            <div class="save-fact">
-              <dt>{t("游戏内日期")}</dt>
-              <dd title={saveDetail.gameDate}>{saveDetail.gameDate || "—"}</dd>
-            </div>
-            <div class="save-fact save-fact-time">
-              <dt>{t("存档时间")}</dt>
-              <dd title={formatDateTime(saveTime)}>{formatDateTime(saveTime)}</dd>
-            </div>
+          <div class="save-fact">
+            <dt>{t("实例游玩时长")}</dt>
+            <dd>{formatDuration(playTimeMs)}</dd>
+          </div>
           <div class="save-fact">
             <dt>{t("文件大小")}</dt>
             <dd>{formatBytes(saveDetail.sizeBytes)}</dd>

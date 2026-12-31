@@ -197,7 +197,6 @@ struct SaveHeaderFields {
     player_name: String,
     player_level: u32,
     player_location: String,
-    game_date: String,
     race: String,
     sex: u16,
     current_xp: f32,
@@ -249,7 +248,7 @@ fn parse_save_header(bytes: &[u8]) -> AppResult<SaveHeaderFields> {
     let player_name = reader.wstring()?;
     let player_level = reader.u32()?;
     let player_location = reader.wstring()?;
-    let game_date = reader.wstring()?;
+    reader.wstring()?;
     let race = reader.wstring()?;
     let sex = reader.u16()?;
     let current_xp = reader.f32()?;
@@ -270,7 +269,6 @@ fn parse_save_header(bytes: &[u8]) -> AppResult<SaveHeaderFields> {
         player_name,
         player_level,
         player_location,
-        game_date,
         race,
         sex,
         current_xp: if current_xp.is_finite() { current_xp } else { 0.0 },
@@ -402,7 +400,6 @@ pub fn read_save_detail(
         player_name: header.player_name,
         player_level: header.player_level,
         player_location: header.player_location,
-        game_date: header.game_date,
         race: header.race,
         sex: header.sex,
         current_xp: header.current_xp,
@@ -1208,7 +1205,6 @@ mod tests {
         assert_eq!(detail.player_name, "莉迪亚");
         assert_eq!(detail.player_level, 12);
         assert_eq!(detail.player_location, "雪漫城");
-        assert_eq!(detail.game_date, "000.09.08");
         assert_eq!(detail.race, "NordRace");
         assert_eq!(detail.sex, 1);
         assert!((detail.current_xp - 25.0).abs() < f32::EPSILON);

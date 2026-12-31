@@ -195,7 +195,6 @@ export type SaveDetail = {
   playerName: string;
   playerLevel: number;
   playerLocation: string;
-  gameDate: string;
   /** Race editor ID stored in the header, e.g. "NordRace". */
   race: string;
   /** 0 = male, 1 = female. */
