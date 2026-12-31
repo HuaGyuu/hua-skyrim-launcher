@@ -2027,7 +2027,7 @@
         onpointercancel={(event) => endModDrag(event, true)}
       >
         <div class="mod-grip" title={t("拖动调整顺序")} aria-hidden="true">
-          <Icon name="grip" size={14} />
+          <Icon name="grip" size={16} stroke={2.4} />
         </div>
         <div class="mod-priority">{String(index + 1).padStart(2, "0")}</div>
         <div class="mod-main">
@@ -2237,7 +2237,7 @@
               onpointercancel={(event) => endDetailPluginDrag(event, true)}
             >
               <span class="mod-plugin-grip" title={t("拖动调整插件顺序")} aria-hidden="true">
-                <Icon name="grip" size={12} />
+                <Icon name="grip" size={16} stroke={2.4} />
               </span>
               <div class="mod-plugin-main">
                 <span class="mod-plugin-name" title={plugin.name}>{plugin.name}</span>
@@ -2548,7 +2548,7 @@
                   onpointercancel={(event) => endPluginDrag(event, true)}
                 >
                   <span class="plugin-grip" title={t("拖动调整插件顺序")} aria-hidden="true">
-                    <Icon name="grip" size={12} />
+                    <Icon name="grip" size={16} stroke={2.4} />
                   </span>
                   <span class="plugin-index">{entry.index}</span>
                   <div class="plugin-main">
@@ -3512,12 +3512,12 @@
 
   .plugin-grip {
     display: inline-flex;
-    width: 12px;
+    width: 16px;
     flex: 0 0 auto;
     align-items: center;
-    color: var(--muted-2);
+    color: var(--grip-ink);
     cursor: grab;
-    opacity: 0.55;
+    opacity: 1;
   }
 
   .plugin-row:hover .plugin-grip {
@@ -4071,12 +4071,12 @@
 
   .mod-plugin-grip {
     display: inline-flex;
-    width: 12px;
+    width: 16px;
     flex: 0 0 auto;
     align-items: center;
-    color: var(--muted-2);
+    color: var(--grip-ink);
     cursor: grab;
-    opacity: 0.55;
+    opacity: 1;
   }
 
   .mod-plugin-row:hover .mod-plugin-grip {

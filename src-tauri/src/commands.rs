@@ -442,6 +442,20 @@ pub fn delete_all_saves(state: State<'_, AppState>, id: String) -> Result<Instan
 }
 
 #[tauri::command(async)]
+pub fn read_save_cover(
+    state: State<'_, AppState>,
+    id: String,
+    file_name: String,
+) -> Result<String, String> {
+    let dir = cmd(store(&state).instance_dir(&id))?;
+    cmd((|| {
+        let png = crate::saves::read_save_cover(&dir, &file_name)?;
+        let encoded = base64::engine::general_purpose::STANDARD.encode(png);
+        Ok(format!("data:image/png;base64,{encoded}"))
+    })())
+}
+
+#[tauri::command(async)]
 pub fn update_save_backup_settings(
     state: State<'_, AppState>,
     id: String,

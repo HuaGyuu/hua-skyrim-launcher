@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 
 use chrono::Local;
@@ -12,12 +13,14 @@ use crate::util::{file_modified_ms, now_ms};
 /// facing name and is never counted as a save file.
 const BACKUP_META_FILE: &str = ".hsl-backup.json";
 const BACKUP_NAME_MAX: usize = 80;
+const SAVE_MAGIC: &[u8; 13] = b"TESV_SAVEGAME";
+const SAVE_COVER_MAX_SIDE: u32 = 1024;
 
 pub fn saves_dir(instance_dir: &Path) -> PathBuf {
     instance_dir.join("saves")
 }
 
-fn save_path_for_delete(instance_dir: &Path, file_name: &str) -> AppResult<PathBuf> {
+fn checked_save_path(instance_dir: &Path, file_name: &str) -> AppResult<PathBuf> {
     let path = Path::new(file_name);
     let mut components = path.components();
     let single_normal = matches!(components.next(), Some(Component::Normal(_)))
@@ -46,12 +49,12 @@ fn save_path_for_delete(instance_dir: &Path, file_name: &str) -> AppResult<PathB
 /// Checks that the named save exists and can safely be deleted. Only a bare
 /// `.ess` file name inside this instance's saves folder is accepted.
 pub fn validate_save_for_delete(instance_dir: &Path, file_name: &str) -> AppResult<()> {
-    save_path_for_delete(instance_dir, file_name).map(|_| ())
+    checked_save_path(instance_dir, file_name).map(|_| ())
 }
 
 /// Deletes one `.ess` save together with its optional `.skse` co-save.
 pub fn delete_save(instance_dir: &Path, file_name: &str) -> AppResult<()> {
-    let target = save_path_for_delete(instance_dir, file_name)?;
+    let target = checked_save_path(instance_dir, file_name)?;
     fs::remove_file(&target).with_context(|| {
         crate::tr!("无法删除存档 {}", target.display())
     })?;
@@ -62,6 +65,78 @@ pub fn delete_save(instance_dir: &Path, file_name: &str) -> AppResult<()> {
         })?;
     }
     Ok(())
+}
+
+fn missing_cover() -> AppError {
+    AppError::msg(crate::tr!("这个存档没有可用的封面图"))
+}
+
+fn rgba_to_rgb(pixels: &[u8]) -> Vec<u8> {
+    let mut rgb = Vec::with_capacity((pixels.len() / 4) * 3);
+    for chunk in pixels.chunks_exact(4) {
+        rgb.extend_from_slice(&chunk[..3]);
+    }
+    rgb
+}
+
+fn encode_cover_png(width: u32, height: u32, rgb: &[u8]) -> AppResult<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    {
+        let mut writer = encoder
+            .write_header()
+            .map_err(|_| AppError::msg(crate::tr!("无法生成存档封面")))?;
+        writer
+            .write_image_data(rgb)
+            .map_err(|_| AppError::msg(crate::tr!("无法生成存档封面")))?;
+        writer
+            .finish()
+            .map_err(|_| AppError::msg(crate::tr!("无法生成存档封面")))?;
+    }
+    Ok(out)
+}
+
+/// Reads the screenshot embedded in a Skyrim `.ess` save header (raw RGBA
+/// pixels, usually 320x192) and re-encodes it as PNG bytes.
+pub fn read_save_cover(instance_dir: &Path, file_name: &str) -> AppResult<Vec<u8>> {
+    let path = checked_save_path(instance_dir, file_name)?;
+    let mut file = fs::File::open(&path)
+        .with_context(|| crate::tr!("无法读取存档 {}", path.display()))?;
+    let file_len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
+    let mut magic = [0u8; 13];
+    file.read_exact(&mut magic).map_err(|_| missing_cover())?;
+    if &magic != SAVE_MAGIC {
+        return Err(missing_cover());
+    }
+    let mut size_buf = [0u8; 4];
+    file.read_exact(&mut size_buf).map_err(|_| missing_cover())?;
+    let header_size = u64::from(u32::from_le_bytes(size_buf));
+    // Layout: 13-byte magic, 4-byte header size, header, then screenshot
+    // width, height and type (the final 10 bytes of the header).
+    let Some(meta_offset) = 17u64
+        .checked_add(header_size)
+        .and_then(|end| end.checked_sub(10))
+    else {
+        return Err(missing_cover());
+    };
+    if meta_offset.saturating_add(10) > file_len {
+        return Err(missing_cover());
+    }
+    file.seek(SeekFrom::Start(meta_offset))
+        .map_err(|_| missing_cover())?;
+    let mut meta = [0u8; 10];
+    file.read_exact(&mut meta).map_err(|_| missing_cover())?;
+    let width = u32::from_le_bytes([meta[0], meta[1], meta[2], meta[3]]);
+    let height = u32::from_le_bytes([meta[4], meta[5], meta[6], meta[7]]);
+    if width == 0 || height == 0 || width > SAVE_COVER_MAX_SIDE || height > SAVE_COVER_MAX_SIDE {
+        return Err(missing_cover());
+    }
+    let pixel_len = width as usize * height as usize * 4;
+    let mut pixels = vec![0u8; pixel_len];
+    file.read_exact(&mut pixels).map_err(|_| missing_cover())?;
+    encode_cover_png(width, height, &rgba_to_rgb(&pixels))
 }
 
 pub fn backups_dir(instance_dir: &Path) -> PathBuf {
@@ -742,5 +817,45 @@ mod tests {
         assert_eq!(pulled_again, 1);
         assert_eq!(pushed_again, 0);
         assert!(local.join("Cloud.ess").is_file());
+    }
+
+    #[test]
+    fn extracts_embedded_save_cover_as_rgb_png() {
+        let dir = tempfile::tempdir().unwrap();
+        let saves = saves_dir(dir.path());
+        fs::create_dir_all(&saves).unwrap();
+
+        // Header: magic + size, 65 bytes of body, then width/height/type.
+        let mut ess = Vec::new();
+        ess.extend_from_slice(SAVE_MAGIC);
+        ess.extend_from_slice(&75u32.to_le_bytes());
+        ess.extend_from_slice(&[0u8; 65]);
+        ess.extend_from_slice(&2u32.to_le_bytes());
+        ess.extend_from_slice(&1u32.to_le_bytes());
+        ess.extend_from_slice(&2u16.to_le_bytes());
+        // Two RGBA pixels: red then green.
+        ess.extend_from_slice(&[255, 0, 0, 255, 0, 255, 0, 128]);
+        fs::write(saves.join("Cover.ess"), &ess).unwrap();
+
+        let png_bytes = read_save_cover(dir.path(), "Cover.ess").unwrap();
+        let decoder = png::Decoder::new(std::io::Cursor::new(&png_bytes));
+        let mut reader = decoder.read_info().unwrap();
+        let mut buf = vec![0u8; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        assert_eq!((info.width, info.height), (2, 1));
+        assert_eq!(info.color_type, png::ColorType::Rgb);
+        assert_eq!(&buf[..info.buffer_size()], &[255, 0, 0, 0, 255, 0]);
+    }
+
+    #[test]
+    fn rejects_saves_without_usable_cover() {
+        let dir = tempfile::tempdir().unwrap();
+        let saves = saves_dir(dir.path());
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("Junk.ess"), b"not a skyrim save").unwrap();
+        fs::write(saves.join("Short.ess"), b"TESV_SAVEGAME\x4b\x00\x00\x00").unwrap();
+        assert!(read_save_cover(dir.path(), "Junk.ess").is_err());
+        assert!(read_save_cover(dir.path(), "Short.ess").is_err());
+        assert!(read_save_cover(dir.path(), "../Junk.ess").is_err());
     }
 }

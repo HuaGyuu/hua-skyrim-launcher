@@ -107,6 +107,39 @@
     savesExpanded ? detail.saves : detail.saves.slice(0, collapsedSaveCount)
   );
 
+  // Covers are extracted from each .ess header on demand and cached per file
+  // version, so a replaced or re-saved file gets a fresh cover.
+  const coverRequests = new Set<string>();
+  let saveCovers = $state<Record<string, string | null>>({});
+
+  function coverKey(id: string, save: SaveEntry): string {
+    return `${id}\u0000${save.fileName}:${save.modifiedAt}:${save.sizeBytes}`;
+  }
+
+  function coverFor(save: SaveEntry): string | null {
+    return saveCovers[coverKey(detail.summary.id, save)] ?? null;
+  }
+
+  $effect(() => {
+    const id = detail.summary.id;
+    for (const save of detail.saves) {
+      const key = coverKey(id, save);
+      if (key in saveCovers || coverRequests.has(key)) continue;
+      coverRequests.add(key);
+      void api
+        .readSaveCover(id, save.fileName)
+        .then((url) => {
+          saveCovers = { ...saveCovers, [key]: url };
+        })
+        .catch(() => {
+          saveCovers = { ...saveCovers, [key]: null };
+        })
+        .finally(() => {
+          coverRequests.delete(key);
+        });
+    }
+  });
+
   const otherInstances = $derived(instances.filter((item) => item.id !== detail.summary.id));
   const accentColor = (accent: string) =>
     ACCENTS.find((item) => item.id === accent)?.color ?? "#2f7ff0";
@@ -417,7 +450,13 @@
   <div class="save-grid" bind:this={saveGridEl}>
     {#each visibleSaves as save (save.fileName)}
       <div class="save-card">
-        <div class="save-icon"><Icon name="save" size={17} /></div>
+        <div class="save-icon">
+          {#if coverFor(save)}
+            <img class="save-cover" src={coverFor(save)} alt="" />
+          {:else}
+            <Icon name="save" size={20} />
+          {/if}
+        </div>
         <div class="save-copy">
           <div class="save-name" title={save.fileName}>{save.fileName}</div>
           <div class="save-meta">

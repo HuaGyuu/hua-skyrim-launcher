@@ -11,6 +11,7 @@
   --border: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.14);
   --text: #edf1f8;
+  --grip-ink: #e6ecf5;
   --muted: #94a0b4;
   --muted-2: #677388;
   --gold: #2f7ff0;
@@ -1634,11 +1635,11 @@ p {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 14px;
+  width: 16px;
   flex: 0 0 auto;
-  color: var(--muted-2);
+  color: var(--grip-ink);
   cursor: grab;
-  opacity: 0.5;
+  opacity: 1;
   transition: opacity 0.18s ease;
 }
 
@@ -1929,7 +1930,7 @@ p {
 
 .save-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
   gap: 10px;
 }
 
@@ -1959,13 +1960,21 @@ p {
 .save-icon {
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 88px;
+  height: 53px;
   flex: 0 0 auto;
-  border-radius: 11px;
+  overflow: hidden;
+  border-radius: 10px;
   color: var(--accent);
   background: rgba(var(--accent-rgb), 0.08);
   border: 1px solid rgba(var(--accent-rgb), 0.13);
+}
+
+.save-cover {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .save-copy {
@@ -2636,6 +2645,7 @@ p {
   --border: rgba(26, 52, 96, 0.12);
   --border-strong: rgba(26, 52, 96, 0.22);
   --text: #142339;
+  --grip-ink: #0b0e14;
   --muted: #55657e;
   --muted-2: #61708a;
   --gold-soft: rgba(var(--gold-rgb), 0.09);

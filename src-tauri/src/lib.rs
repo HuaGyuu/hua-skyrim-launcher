@@ -119,6 +119,7 @@ pub fn run() {
             commands::import_saves,
             commands::delete_save,
             commands::delete_all_saves,
+            commands::read_save_cover,
             commands::update_save_backup_settings,
             commands::rename_backup,
             commands::delete_backup,

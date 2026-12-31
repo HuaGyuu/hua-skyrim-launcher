@@ -116,6 +116,8 @@ export const api = {
   deleteSave: (id: string, fileName: string) =>
     call<InstanceDetail>("delete_save", { id, fileName }),
   deleteAllSaves: (id: string) => call<InstanceDetail>("delete_all_saves", { id }),
+  readSaveCover: (id: string, fileName: string) =>
+    call<string>("read_save_cover", { id, fileName }),
   updateSaveBackupSettings: (id: string, settings: SaveBackupSettings) =>
     call<InstanceDetail>("update_save_backup_settings", { id, settings }),
   renameBackup: (id: string, backupId: string, name: string) =>
