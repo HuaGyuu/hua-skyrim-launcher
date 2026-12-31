@@ -9,12 +9,13 @@
 
   type Props = {
     detail: InstanceDetail;
+    locked: boolean;
     onUpdate: (detail: InstanceDetail) => void;
     onDeleted: () => void;
     onOpenLog: () => void;
     onOpenInstance: (id: string) => void;
   };
-  let { detail, onUpdate, onDeleted, onOpenLog, onOpenInstance }: Props = $props();
+  let { detail, locked, onUpdate, onDeleted, onOpenLog, onOpenInstance }: Props = $props();
 
   let name = $state(detail.summary.name);
   let accent = $state<Accent>((detail.summary.accent as Accent) || "frost");
@@ -48,6 +49,7 @@
   });
 
   async function save() {
+    if (locked) return;
     if (!name.trim()) {
       toast.error(t("实例名称不能为空"));
       return;
@@ -65,6 +67,7 @@
   }
 
   async function saveSnapshotKeep() {
+    if (locked) return;
     // type="number" inputs bind a number in Svelte, so coerce before trimming.
     const rawKeep = String(snapshotKeep ?? "").trim();
     let limit: number | null = null;
@@ -105,6 +108,7 @@
   }
 
   async function deleteInstance() {
+    if (locked) return;
     deleting = true;
     try {
       await api.deleteInstance(detail.summary.id);
@@ -119,7 +123,7 @@
   }
 
   async function cloneInstance() {
-    if (cloning) return;
+    if (locked || cloning) return;
     cloning = true;
     try {
       const copy = await api.cloneInstance(detail.summary.id);
@@ -139,7 +143,7 @@
     <div class="section-title"><h3>{t("实例外观")}</h3></div>
     <div class="form-row">
       <label class="field-label" for="edit-instance-name">{t("实例名称")}</label>
-      <input id="edit-instance-name" class="input" bind:value={name} maxlength="48" />
+      <input id="edit-instance-name" class="input" bind:value={name} maxlength="48" disabled={locked} />
     </div>
     <div class="form-row">
       <span class="field-label">{t("主题色")}</span>
@@ -151,12 +155,13 @@
             title={accentLabel(item.id)}
             aria-label={accentLabel(item.id)}
             onclick={() => (accent = item.id)}
+            disabled={locked}
           ></button>
         {/each}
       </div>
     </div>
     <div class="form-actions">
-      <button class="btn btn-primary" onclick={save} disabled={saving}>
+      <button class="btn btn-primary" onclick={save} disabled={saving || locked}>
         {#if saving}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
         {t("保存设置")}
       </button>
@@ -223,11 +228,12 @@
         style="max-width:180px;"
         placeholder={t("留空 = 跟随全局设置")}
         bind:value={snapshotKeep}
+        disabled={locked}
       />
       <button
         class="btn"
         onclick={() => void saveSnapshotKeep()}
-        disabled={savingSnapshotKeep}
+        disabled={savingSnapshotKeep || locked}
       >
         {#if savingSnapshotKeep}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
         {t("保存")}
@@ -244,7 +250,12 @@
   <p class="modal-copy">
     {t("把当前实例的 Mod、存档、配置和排序快照复制成一个新实例，新实例的名称会加上「（复制）」后缀。")}
   </p>
-  <button class="btn" onclick={() => (cloneOpen = true)} disabled={cloning}>
+  <button
+    class="btn"
+    onclick={() => (cloneOpen = true)}
+    disabled={cloning || locked}
+    title={locked ? t("游戏运行中，退出后可修改") : undefined}
+  >
     {#if cloning}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
     <Icon name="copy" size={14} />{t("复制这个实例")}
   </button>
@@ -255,7 +266,12 @@
   <p>
     {t("删除实例会同时删除该实例的 mods、存档、配置、日志与备份。共享游戏本体不会被删除，其他实例也不受影响。")}
   </p>
-  <button class="btn btn-danger btn-sm" onclick={() => (deleteOpen = true)}>
+  <button
+    class="btn btn-danger btn-sm"
+    onclick={() => (deleteOpen = true)}
+    disabled={locked}
+    title={locked ? t("游戏运行中，退出后可修改") : undefined}
+  >
     <Icon name="trash" size={14} />{t("删除这个实例")}
   </button>
 </div>
@@ -277,7 +293,7 @@
     <button class="btn" onclick={() => (deleteOpen = false)} disabled={deleting}>
       {t("取消")}
     </button>
-    <button class="btn btn-danger" onclick={deleteInstance} disabled={deleting}>
+    <button class="btn btn-danger" onclick={deleteInstance} disabled={deleting || locked}>
       {#if deleting}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
       {t("确认删除")}
     </button>
@@ -301,7 +317,7 @@
     <button class="btn" onclick={() => (cloneOpen = false)} disabled={cloning}>
       {t("取消")}
     </button>
-    <button class="btn btn-primary" onclick={cloneInstance} disabled={cloning}>
+    <button class="btn btn-primary" onclick={cloneInstance} disabled={cloning || locked}>
       {#if cloning}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
       {t("确认复制")}
     </button>

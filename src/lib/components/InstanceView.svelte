@@ -54,6 +54,7 @@
   const tabIndex = $derived(tabs.findIndex((tab) => tab.id === activeTab));
   const accentClass = $derived(`accent-${detail.summary.accent || "frost"}`);
   const runningGame = $derived(gameFor(detail.summary.id));
+  const locked = $derived(runningGame !== null);
 
   async function loadPreflight() {
     const id = detail.summary.id;
@@ -159,6 +160,10 @@
 
   async function repairMissingMasters() {
     if (repairing) return;
+    if (locked) {
+      toast.info(t("游戏运行中，退出后可修改"));
+      return;
+    }
     repairing = true;
     try {
       const result = await api.repairMissingMasters(detail.summary.id);
@@ -259,7 +264,7 @@
   }
 </script>
 
-<div class={`instance-page ${accentClass}`}>
+<div class={`instance-page ${accentClass}${locked ? " is-locked" : ""}`}>
   <div class="instance-head">
     <div class="instance-head-left">
       <div class="back-row">
@@ -313,6 +318,13 @@
     </div>
   </div>
 
+  {#if locked}
+    <div class="instance-lock-banner" role="status">
+      <span class="instance-lock-icon"><Icon name="lock" size={15} /></span>
+      <span>{t("游戏运行中，实例已锁定：Mod、插件、存档与设置暂不可修改（仍可备份存档）。退出游戏后会自动解锁。")}</span>
+    </div>
+  {/if}
+
   <div class="tabs" style={`--tab: ${tabIndex}; --tab-count: ${tabs.length};`}>
     <span class="tab-indicator"></span>
     {#each tabs as tab (tab.id)}
@@ -330,6 +342,7 @@
       {#if activeTab === "overview"}
         <OverviewTab
           {detail}
+          {locked}
           onOpenTab={(tab) => (activeTab = tab)}
           onOpenLog={openLog}
           onBackup={backup}
@@ -346,13 +359,13 @@
           onOpenErrorCenter={() => (showErrorCenter = true)}
         />
       {:else if activeTab === "mods"}
-        <ModsTab {detail} {onUpdate} />
+        <ModsTab {detail} {onUpdate} {locked} />
       {:else if activeTab === "tools"}
-        <ToolsTab {detail} {onUpdate} />
+        <ToolsTab {detail} {onUpdate} {locked} />
       {:else if activeTab === "saves"}
-        <SavesTab {detail} {instances} {onUpdate} running={runningGame !== null} />
+        <SavesTab {detail} {instances} {onUpdate} {locked} />
       {:else}
-        <InstanceSettingsTab {detail} {onUpdate} onDeleted={onDeleted} onOpenLog={openLog} {onOpenInstance} />
+        <InstanceSettingsTab {detail} {onUpdate} onDeleted={onDeleted} onOpenLog={openLog} {onOpenInstance} {locked} />
       {/if}
     </div>
   {/key}
@@ -390,6 +403,7 @@
   open={showErrorCenter}
   instanceId={detail.summary.id}
   instanceName={detail.summary.name}
+  {locked}
   onClose={() => (showErrorCenter = false)}
 />
 
@@ -417,6 +431,39 @@
     background: #4cc38a;
     box-shadow: 0 0 8px rgba(76, 195, 138, 0.8);
     animation: running-pulse 1.6s ease-in-out infinite;
+  }
+
+  .instance-lock-banner {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin-top: 18px;
+    padding: 10px 14px;
+    border: 1px solid rgba(var(--accent-rgb), 0.28);
+    border-radius: 12px;
+    background: var(--gold-soft);
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.5;
+    animation: lock-banner-in 0.28s var(--ease-out) both;
+  }
+
+  .instance-lock-icon {
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+    color: var(--accent);
+  }
+
+  @keyframes lock-banner-in {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
   }
 
   @keyframes running-pulse {

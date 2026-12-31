@@ -11,8 +11,9 @@
   type Props = {
     detail: InstanceDetail;
     onUpdate: (detail: InstanceDetail) => void;
+    locked: boolean;
   };
-  let { detail, onUpdate }: Props = $props();
+  let { detail, onUpdate, locked }: Props = $props();
 
   let tools = $state<Tool[]>([]);
   let runs = $state<ToolRunInfo[]>([]);
@@ -85,6 +86,7 @@
   });
 
   function startAdd() {
+    if (locked) return;
     formId = null;
     formName = "";
     formExe = "";
@@ -94,6 +96,7 @@
   }
 
   function startEdit(tool: Tool) {
+    if (locked) return;
     formId = tool.id;
     formName = tool.name;
     formExe = tool.exe;
@@ -112,6 +115,7 @@
   }
 
   async function saveForm() {
+    if (locked) return;
     if (!formName.trim()) {
       toast.error(t("工具名称不能为空"));
       return;
@@ -144,6 +148,7 @@
   }
 
   async function runTool(tool: Tool) {
+    if (locked) return;
     runBusy = tool.id;
     try {
       const run = await api.runTool(detail.summary.id, tool.id);
@@ -157,6 +162,7 @@
   }
 
   async function installPandora() {
+    if (locked) return;
     installing = true;
     installProgress = { phase: "downloading", downloaded: 0, total: 0 };
     try {
@@ -171,7 +177,7 @@
   }
 
   async function confirmDelete() {
-    if (!deleteTarget) return;
+    if (locked || !deleteTarget) return;
     deleting = true;
     try {
       const name = deleteTarget.name;
@@ -232,13 +238,14 @@
           <div class="tool-actions">
             <button
               class="btn btn-primary btn-sm"
-              disabled={anyRunning || runBusy === pandora.id}
+              disabled={locked || anyRunning || runBusy === pandora.id}
+              title={locked ? t("游戏运行中，退出后可修改") : undefined}
               onclick={() => void runTool(pandora)}
             >
               {#if runBusy === pandora.id}<span class="spinner" style="width:13px;height:13px;"></span>{/if}
               <Icon name="play" size={13} />{t("运行")}
             </button>
-            <button class="btn btn-sm" disabled={installing} onclick={() => void installPandora()}>
+            <button class="btn btn-sm" disabled={installing || locked} onclick={() => void installPandora()}>
               <Icon name="download" size={13} />{t("重新安装")}
             </button>
           </div>
@@ -251,7 +258,7 @@
         </ol>
       </div>
     {:else}
-      <button class="btn btn-primary" disabled={installing} onclick={() => void installPandora()}>
+      <button class="btn btn-primary" disabled={installing || locked} onclick={() => void installPandora()}>
         <Icon name="download" size={15} />{t("一键下载并安装 Pandora")}
       </button>
       <p class="field-hint">
@@ -263,7 +270,12 @@
   <section class="panel panel-pad">
     <div class="section-title">
       <h3>{t("外部工具")}</h3>
-      <button class="btn btn-sm" onclick={startAdd}><Icon name="plus" size={14} />{t("添加工具")}</button>
+      <button
+        class="btn btn-sm"
+        onclick={startAdd}
+        disabled={locked}
+        title={locked ? t("游戏运行中，退出后可修改") : undefined}
+      ><Icon name="plus" size={14} />{t("添加工具")}</button>
     </div>
     {#if loading}
       <div class="loading-row"><span class="spinner" style="width:15px;height:15px;"></span>{t("加载中…")}</div>
@@ -289,16 +301,17 @@
             <div class="tool-actions">
               <button
                 class="btn btn-primary btn-sm"
-                disabled={anyRunning || runBusy === tool.id}
+                disabled={locked || anyRunning || runBusy === tool.id}
+                title={locked ? t("游戏运行中，退出后可修改") : undefined}
                 onclick={() => void runTool(tool)}
               >
                 {#if runBusy === tool.id}<span class="spinner" style="width:13px;height:13px;"></span>{/if}
                 <Icon name="play" size={13} />{t("运行")}
               </button>
-              <button class="btn btn-sm" onclick={() => startEdit(tool)}>
+              <button class="btn btn-sm" onclick={() => startEdit(tool)} disabled={locked}>
                 <Icon name="edit" size={13} />{t("编辑")}
               </button>
-              <button class="btn btn-sm" onclick={() => (deleteTarget = tool)}>
+              <button class="btn btn-sm" onclick={() => (deleteTarget = tool)} disabled={locked}>
                 <Icon name="trash" size={13} />{t("删除")}
               </button>
             </div>
@@ -374,7 +387,7 @@
   </div>
   <div class="form-actions">
     <button class="btn" onclick={() => (formOpen = false)} disabled={saving}>{t("取消")}</button>
-    <button class="btn btn-primary" onclick={() => void saveForm()} disabled={saving}>
+    <button class="btn btn-primary" onclick={() => void saveForm()} disabled={saving || locked}>
       {#if saving}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
       {t("保存")}
     </button>
@@ -394,7 +407,7 @@
   </div>
   <div class="form-actions" style="margin-top:20px;">
     <button class="btn" onclick={() => (deleteTarget = null)} disabled={deleting}>{t("取消")}</button>
-    <button class="btn btn-danger" onclick={() => void confirmDelete()} disabled={deleting}>
+    <button class="btn btn-danger" onclick={() => void confirmDelete()} disabled={deleting || locked}>
       {#if deleting}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
       {t("确认删除")}
     </button>

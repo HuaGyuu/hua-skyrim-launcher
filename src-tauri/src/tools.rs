@@ -73,6 +73,7 @@ pub fn save_tool(
     args: Vec<String>,
     cwd: &str,
 ) -> AppResult<Vec<Tool>> {
+    store.ensure_mutable(instance_id)?;
     let _ = store.load_meta(instance_id)?;
     let dir = store.instance_dir(instance_id)?;
     let name = name.trim();
@@ -124,6 +125,7 @@ pub fn save_tool(
 }
 
 pub fn delete_tool(store: &Store, instance_id: &str, tool_id: &str) -> AppResult<Vec<Tool>> {
+    store.ensure_mutable(instance_id)?;
     let _ = store.load_meta(instance_id)?;
     let dir = store.instance_dir(instance_id)?;
     let mut tools = read_tools(&dir)?;
@@ -601,6 +603,7 @@ fn find_pandora_exe(root: &Path) -> Option<PathBuf> {
 /// instance's `tools/pandora` folder and registers it as a ready-to-run tool
 /// whose output goes to the instance overwrite layer.
 pub fn install_pandora(app: &AppHandle, store: &Store, instance_id: &str) -> AppResult<Vec<Tool>> {
+    store.ensure_mutable(instance_id)?;
     let _ = store.load_meta(instance_id)?;
     let dir = store.instance_dir(instance_id)?;
     let release = fetch_pandora_release()?;

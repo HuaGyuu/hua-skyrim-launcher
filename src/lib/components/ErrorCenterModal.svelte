@@ -11,9 +11,10 @@
     open: boolean;
     instanceId: string;
     instanceName?: string;
+    locked?: boolean;
     onClose: () => void;
   };
-  let { open, instanceId, instanceName = "", onClose }: Props = $props();
+  let { open, instanceId, instanceName = "", locked = false, onClose }: Props = $props();
 
   let report = $state<ErrorCenterReport | null>(null);
   let loading = $state(false);
@@ -57,7 +58,7 @@
   }
 
   async function togglePapyrus() {
-    if (!report || papyrusBusy) return;
+    if (locked || !report || papyrusBusy) return;
     const id = report.instanceId || instanceId;
     const next = !report.papyrusEnabled;
     papyrusBusy = true;
@@ -245,7 +246,12 @@
             {t("Papyrus 脚本日志未启用，开启后下次运行游戏可在此查看脚本报错。开启会修改当前实例 config/Skyrim.ini 的 [Papyrus] bEnableLogging。")}
           {/if}
         </p>
-        <button class="btn btn-sm" onclick={togglePapyrus} disabled={papyrusBusy || loading}>
+        <button
+          class="btn btn-sm"
+          onclick={togglePapyrus}
+          disabled={papyrusBusy || loading || locked}
+          title={locked ? t("游戏运行中，退出后可修改") : undefined}
+        >
           {#if papyrusBusy}
             <span class="spinner" style="width: 13px; height: 13px;"></span>
             {t("正在保存…")}

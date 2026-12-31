@@ -97,6 +97,7 @@ pub fn record_auto(store: &Store, id: &str) -> AppResult<Option<OrderSnapshot>> 
 }
 
 pub fn create_manual(store: &Store, id: &str, label: &str) -> AppResult<OrderSnapshot> {
+    store.ensure_mutable(id)?;
     let mut list = list(store, id)?;
     let trimmed = label.trim();
     let label = if trimmed.is_empty() {
@@ -146,6 +147,7 @@ pub(crate) fn apply_state(
 }
 
 pub fn restore(store: &Store, id: &str, snapshot_id: &str) -> AppResult<InstanceDetail> {
+    store.ensure_mutable(id)?;
     let list = list(store, id)?;
     let snapshot = list
         .into_iter()
@@ -162,6 +164,7 @@ pub fn restore(store: &Store, id: &str, snapshot_id: &str) -> AppResult<Instance
 }
 
 pub fn delete(store: &Store, id: &str, snapshot_id: &str) -> AppResult<Vec<OrderSnapshot>> {
+    store.ensure_mutable(id)?;
     let mut list = list(store, id)?;
     let Some(position) = list.iter().position(|entry| entry.id == snapshot_id) else {
         return Err(AppError::msg(crate::tr!("找不到这份排序快照")));

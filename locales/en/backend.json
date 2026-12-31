@@ -377,5 +377,6 @@
   "收藏夹名称不能为空": "Collection name cannot be empty",
   "收藏夹名称不能超过 40 个字符": "Collection name must be 40 characters or fewer",
   "已经有同名收藏夹": "A collection with this name already exists",
-  "找不到这个收藏夹": "Collection not found"
+  "找不到这个收藏夹": "Collection not found",
+  "游戏正在运行中，实例已锁定。请先退出游戏或停止游戏后再试。": "The game is running, so this instance is locked. Exit or stop the game and try again."
 }

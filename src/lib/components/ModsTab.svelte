@@ -28,8 +28,9 @@
   type Props = {
     detail: InstanceDetail;
     onUpdate: (detail: InstanceDetail) => void;
+    locked: boolean;
   };
-  let { detail, onUpdate }: Props = $props();
+  let { detail, onUpdate, locked }: Props = $props();
 
   type WizardChoice = ArchiveGroupChoice & { group: ArchiveGroup };
 
@@ -392,7 +393,7 @@
   const pluginSearchTotal = $derived(
     (pluginReport?.entries.length ?? 0) + (pluginReport?.disabled.length ?? 0)
   );
-  const pluginCanDrag = $derived(!pluginDuplicateOnly && !pluginSaving);
+  const pluginCanDrag = $derived(!pluginDuplicateOnly && !pluginSaving && !locked);
   const presetSignature = $derived(
     [conflictSignature, pluginSignature, detail.mods.map((mod) => mod.id).join(",")].join("|")
   );
@@ -737,7 +738,7 @@
   }
 
   async function movePlugin(from: number, to: number) {
-    if (from === to || pluginSaving || !pluginReport) return;
+    if (locked || from === to || pluginSaving || !pluginReport) return;
     const names = pluginReport.entries.map((entry) => entry.name);
     const [moved] = names.splice(from, 1);
     if (!moved) return;
@@ -1105,7 +1106,7 @@
   }
 
   function beginDetailPluginDrag(event: PointerEvent, name: string, order: number | null) {
-    if (event.button !== 0 || detailPluginDrag || pluginSaving || order === null) return;
+    if (locked || event.button !== 0 || detailPluginDrag || pluginSaving || order === null) return;
     if (!pluginReport) return;
     const target = event.target as Element | null;
     if (target?.closest("button, input, label, a, select, textarea")) return;
@@ -1240,7 +1241,7 @@
   }
 
   async function commitDetailPluginDrag(namesBefore: string[], name: string, targetIndex: number) {
-    if (!pluginReport || pluginSaving) return;
+    if (locked || !pluginReport || pluginSaving) return;
     const after = namesBefore.filter((item) => item !== name);
     after.splice(targetIndex, 0, name);
     const slots = detailPluginDragSlots();
@@ -1289,7 +1290,7 @@
   }
 
   async function togglePlugin(entry: { name: string }, enabled: boolean) {
-    if (pluginSaving) return;
+    if (locked || pluginSaving) return;
     pluginSaving = true;
     try {
       const updated = await api.setPluginEnabled(detail.summary.id, entry.name, enabled);
@@ -1302,7 +1303,7 @@
   }
 
   async function autoSortPlugins() {
-    if (pluginSaving) return;
+    if (locked || pluginSaving) return;
     pluginSaving = true;
     try {
       const updated = await api.autoSortPlugins(detail.summary.id);
@@ -1316,7 +1317,7 @@
   }
 
   async function createSnapshot() {
-    if (snapshotSaving) return;
+    if (locked || snapshotSaving) return;
     snapshotSaving = true;
     try {
       await api.createOrderSnapshot(detail.summary.id, snapshotLabel);
@@ -1331,7 +1332,7 @@
   }
 
   async function restoreSnapshot(snapshot: OrderSnapshot) {
-    if (snapshotSaving) return;
+    if (locked || snapshotSaving) return;
     snapshotSaving = true;
     try {
       const updated = await api.restoreOrderSnapshot(detail.summary.id, snapshot.id);
@@ -1346,7 +1347,7 @@
   }
 
   async function deleteSnapshot(snapshot: OrderSnapshot) {
-    if (snapshotSaving) return;
+    if (locked || snapshotSaving) return;
     snapshotSaving = true;
     try {
       snapshotList = await api.deleteOrderSnapshot(detail.summary.id, snapshot.id);
@@ -1363,7 +1364,7 @@
   }
 
   async function createPreset() {
-    if (presetSaving) return;
+    if (locked || presetSaving) return;
     const name = presetName.trim();
     if (!name) {
       toast.error(t("请填写预设名称"), t("无法保存预设"));
@@ -1385,7 +1386,7 @@
 
   async function confirmPresetAction() {
     const pending = presetConfirm;
-    if (!pending || presetSaving) return;
+    if (locked || !pending || presetSaving) return;
     presetSaving = true;
     try {
       if (pending.action === "apply") {
@@ -1416,6 +1417,7 @@
   }
 
   function beginEditPreset(preset: Preset) {
+    if (locked) return;
     presetEditingId = preset.id;
     presetEditName = preset.name;
     presetEditNote = preset.note;
@@ -1428,7 +1430,7 @@
   }
 
   async function savePresetEdit(preset: Preset) {
-    if (presetSaving) return;
+    if (locked || presetSaving) return;
     presetSaving = true;
     try {
       presetList = await api.editPreset(detail.summary.id, preset.id, presetEditName, presetEditNote);
@@ -1442,6 +1444,7 @@
   }
 
   async function promoteConflictProvider(modId: string) {
+    if (locked) return;
     const from = detail.mods.findIndex((mod) => mod.id === modId);
     if (from <= 0) return;
     const ids = detail.mods.map((mod) => mod.id);
@@ -1457,7 +1460,7 @@
   }
 
   async function importMods() {
-    if (isBusy) return;
+    if (locked || isBusy) return;
     try {
       const paths = await api.pickArchives();
       if (paths.length > 0) await installPaths(paths);
@@ -1493,7 +1496,7 @@
   }
 
   function confirmWizard() {
-    if (!wizard || installing) return;
+    if (locked || !wizard || installing) return;
     const resolve = resolveWizard;
     resolveWizard = null;
     const hasFomod = (wizard.preview.fomod?.steps.length ?? 0) > 0;
@@ -1551,6 +1554,7 @@
   }
 
   async function installPaths(paths: string[]) {
+    if (locked) return;
     const archives = paths.filter((path) => /\.(zip|7z)$/i.test(path));
     if (archives.length === 0) {
       toast.error(t("请选择 .zip 或 .7z 格式的 Mod 压缩包"));
@@ -1605,6 +1609,7 @@
   }
 
   async function toggle(mod: ModEntry, enabled: boolean) {
+    if (locked) return;
     try {
       const updated = await api.setModEnabled(detail.summary.id, mod.id, enabled);
       onUpdate(updated);
@@ -1614,6 +1619,7 @@
   }
 
   async function move(mod: ModEntry, direction: 1 | -1) {
+    if (locked) return;
     try {
       const updated = await api.moveMod(detail.summary.id, mod.id, direction);
       onUpdate(updated);
@@ -1624,7 +1630,7 @@
 
   /** 拖动结束后一次性提交完整顺序，避免逐条调用导致的多次写盘。 */
   async function commitModOrder(order: string[]) {
-    if (reordering) return;
+    if (locked || reordering) return;
     reordering = true;
     committingModOrder = order;
     try {
@@ -1660,7 +1666,7 @@
   }
 
   function beginModDrag(event: PointerEvent, mod: ModEntry, index: number) {
-    if (event.button !== 0 || isBusy || reordering || modSearchActive || modDrag) return;
+    if (locked || event.button !== 0 || isBusy || reordering || modSearchActive || modDrag) return;
     const target = event.target as Element | null;
     if (target?.closest("button, input, label, a, select, textarea")) return;
     const row = event.currentTarget as HTMLElement;
@@ -1887,7 +1893,7 @@
   }
 
   async function confirmRemove() {
-    if (!removeTarget) return;
+    if (locked || !removeTarget) return;
     removing = true;
     try {
       const updated = await api.removeMod(detail.summary.id, removeTarget.id);
@@ -1903,7 +1909,7 @@
   }
 </script>
 
-<div class={`mods-layout${conflictPanelOpen ? " conflict-open" : ""}`}>
+<div class={`mods-layout${conflictPanelOpen ? " conflict-open" : ""}${locked ? " locked" : ""}`}>
   <div class="mods-main">
   <div class="mods-toolbar">
   <div class="toolbar-copy">
@@ -1928,7 +1934,12 @@
     >
       {t("Mod 面板")}
     </button>
-    <button class="btn btn-primary" onclick={importMods} disabled={isBusy}>
+    <button
+      class="btn btn-primary"
+      onclick={importMods}
+      disabled={isBusy || locked}
+      title={locked ? t("游戏运行中，退出后可修改") : undefined}
+    >
       {#if isBusy}
         <span class="spinner" style="width: 14px; height: 14px;"></span>
       {:else}
@@ -1958,7 +1969,12 @@
     <div class="empty-icon"><Icon name="package" size={24} /></div>
     <h3>{t("这个实例是干净的")}</h3>
     <p>{t("把本地 .zip / .7z 压缩包导入进来。每个 Mod 都会单独存放，启用与停用不会污染共享本体。")}</p>
-    <button class="btn btn-primary" onclick={importMods} disabled={isBusy}>
+    <button
+      class="btn btn-primary"
+      onclick={importMods}
+      disabled={isBusy || locked}
+      title={locked ? t("游戏运行中，退出后可修改") : undefined}
+    >
       <Icon name="plus" size={15} />{t("导入第一个 Mod")}
     </button>
   </div>
@@ -2040,7 +2056,7 @@
             title={t("提高优先级")}
             aria-label={t("提高优先级")}
             onclick={() => move(mod, 1)}
-            disabled={index === 0}
+            disabled={locked || index === 0}
           >
             <Icon name="chevronUp" size={16} />
           </button>
@@ -2049,7 +2065,7 @@
             title={t("降低优先级")}
             aria-label={t("降低优先级")}
             onclick={() => move(mod, -1)}
-            disabled={index === detail.mods.length - 1}
+            disabled={locked || index === detail.mods.length - 1}
           >
             <Icon name="chevronDown" size={16} />
           </button>
@@ -2057,6 +2073,7 @@
             <input
               type="checkbox"
               checked={mod.enabled}
+              disabled={locked}
               onchange={(event) => toggle(mod, (event.currentTarget as HTMLInputElement).checked)}
             />
             <span class="switch-track"></span>
@@ -2066,6 +2083,7 @@
             title={t("移除")}
             aria-label={t("移除")}
             onclick={() => (removeTarget = mod)}
+            disabled={locked}
           >
             <Icon name="trash" size={16} />
           </button>
@@ -2237,7 +2255,7 @@
                   class="plugin-hide"
                   title={t("单独禁用这个插件")}
                   onclick={() => void togglePlugin(plugin, false)}
-                  disabled={pluginSaving}
+                  disabled={pluginSaving || locked}
                 >
                   {t("禁用")}
                 </button>
@@ -2245,7 +2263,7 @@
                 <button
                   class="btn btn-sm"
                   onclick={() => void togglePlugin(plugin, true)}
-                  disabled={pluginSaving}
+                  disabled={pluginSaving || locked}
                 >
                   {t("启用")}
                 </button>
@@ -2273,7 +2291,7 @@
                 <button
                   class="btn btn-sm"
                   onclick={() => void togglePlugin(plugin, true)}
-                  disabled={pluginSaving}
+                  disabled={pluginSaving || locked}
                 >
                   {t("启用")}
                 </button>
@@ -2393,6 +2411,7 @@
                             class="conflict-promote"
                             title={t("把这个 Mod 提到列表最顶（最高优先级）")}
                             onclick={() => void promoteConflictProvider(provider.modId)}
+                            disabled={locked}
                           >
                             {t("提到最高")}
                           </button>
@@ -2441,7 +2460,11 @@
           </p>
           <div class="plugin-actions">
             <span class="muted">
-              {pluginCanDrag ? t("拖动排序，松手即保存") : t("取消「只看同名重复」后可拖动排序")}
+              {locked
+                ? t("游戏运行中，退出后可修改")
+                : pluginCanDrag
+                  ? t("拖动排序，松手即保存")
+                  : t("取消「只看同名重复」后可拖动排序")}
             </span>
             <div class="plugin-action-buttons">
               <button
@@ -2453,7 +2476,7 @@
                 <Icon name="minimize" size={13} />{t("紧凑模式")}
               </button>
               {#if pluginReport.manual}
-                <button class="btn btn-sm" onclick={() => void autoSortPlugins()} disabled={pluginSaving}>
+                <button class="btn btn-sm" onclick={() => void autoSortPlugins()} disabled={pluginSaving || locked}>
                   {t("恢复自动排序")}
                 </button>
               {/if}
@@ -2550,7 +2573,7 @@
                       class="plugin-hide"
                       title={t("单独禁用这个插件")}
                       onclick={() => void togglePlugin(entry, false)}
-                      disabled={pluginSaving}
+                      disabled={pluginSaving || locked}
                     >
                       {t("禁用")}
                     </button>
@@ -2613,7 +2636,7 @@
                         <span>{entry.sourceModName ?? t("游戏本体")}</span>
                       </div>
                     </div>
-                    <button class="btn btn-sm" onclick={() => void togglePlugin(entry, true)} disabled={pluginSaving}>
+                    <button class="btn btn-sm" onclick={() => void togglePlugin(entry, true)} disabled={pluginSaving || locked}>
                       {t("启用")}
                     </button>
                   </div>
@@ -2644,7 +2667,7 @@
               placeholder={t("给快照起个名字（可选）…")}
               aria-label={t("排序快照名称")}
             />
-            <button class="btn btn-sm btn-primary" onclick={() => void createSnapshot()} disabled={snapshotSaving}>
+            <button class="btn btn-sm btn-primary" onclick={() => void createSnapshot()} disabled={snapshotSaving || locked}>
               {t("保存当前排序")}
             </button>
           </div>
@@ -2669,7 +2692,7 @@
                     </div>
                   </div>
                   <div class="snapshot-actions">
-                    <button class="btn btn-sm" onclick={() => void restoreSnapshot(snapshot)} disabled={snapshotSaving}>
+                    <button class="btn btn-sm" onclick={() => void restoreSnapshot(snapshot)} disabled={snapshotSaving || locked}>
                       {t("恢复")}
                     </button>
                     <button
@@ -2677,7 +2700,7 @@
                       title={t("删除")}
                       aria-label={t("删除")}
                       onclick={() => void deleteSnapshot(snapshot)}
-                      disabled={snapshotSaving}
+                      disabled={snapshotSaving || locked}
                     >
                       <Icon name="trash" size={14} />
                     </button>
@@ -2700,7 +2723,7 @@
           </div>
         {:else}
           <div class="preset-toolbar">
-            <button class="btn btn-sm btn-primary" onclick={() => (presetCreateOpen = !presetCreateOpen)} disabled={presetSaving}>
+            <button class="btn btn-sm btn-primary" onclick={() => (presetCreateOpen = !presetCreateOpen)} disabled={presetSaving || locked}>
               <Icon name="plus" size={13} />{t("保存当前为预设")}
             </button>
           </div>
@@ -2724,7 +2747,7 @@
                 aria-label={t("预设备注")}
                 maxlength="200"
               />
-              <button class="btn btn-sm btn-primary" onclick={() => void createPreset()} disabled={presetSaving}>
+              <button class="btn btn-sm btn-primary" onclick={() => void createPreset()} disabled={presetSaving || locked}>
                 {t("保存")}
               </button>
               <button class="btn btn-sm" onclick={() => (presetCreateOpen = false)} disabled={presetSaving}>
@@ -2767,7 +2790,7 @@
                           aria-label={t("预设备注")}
                         />
                         <div class="preset-manage-actions">
-                          <button class="btn btn-sm btn-primary" onclick={() => void savePresetEdit(preset)} disabled={presetSaving}>{t("保存")}</button>
+                          <button class="btn btn-sm btn-primary" onclick={() => void savePresetEdit(preset)} disabled={presetSaving || locked}>{t("保存")}</button>
                           <button class="btn btn-sm" onclick={cancelEditPreset} disabled={presetSaving}>{t("取消")}</button>
                         </div>
                       </div>
@@ -2784,15 +2807,15 @@
                         </div>
                       </div>
                       <div class="preset-manage-actions">
-                        <button class="btn btn-sm" onclick={() => (presetConfirm = { action: "apply", preset })} disabled={presetSaving}>{t("切换")}</button>
-                        <button class="btn btn-sm" onclick={() => (presetConfirm = { action: "overwrite", preset })} disabled={presetSaving}>{t("用当前状态覆盖")}</button>
-                        <button class="btn btn-sm" onclick={() => beginEditPreset(preset)} disabled={presetSaving}>{t("编辑")}</button>
+                        <button class="btn btn-sm" onclick={() => (presetConfirm = { action: "apply", preset })} disabled={presetSaving || locked}>{t("切换")}</button>
+                        <button class="btn btn-sm" onclick={() => (presetConfirm = { action: "overwrite", preset })} disabled={presetSaving || locked}>{t("用当前状态覆盖")}</button>
+                        <button class="btn btn-sm" onclick={() => beginEditPreset(preset)} disabled={presetSaving || locked}>{t("编辑")}</button>
                         <button
                           class="btn-icon danger"
                           title={t("删除")}
                           aria-label={t("删除")}
                           onclick={() => (presetConfirm = { action: "delete", preset })}
-                          disabled={presetSaving}
+                          disabled={presetSaving || locked}
                         >
                           <Icon name="trash" size={14} />
                         </button>
@@ -2942,7 +2965,7 @@
       </div>
     {/if}
     <button class="btn" onclick={cancelWizard} disabled={installing !== null}>{t("取消")}</button>
-    <button class="btn btn-primary" onclick={confirmWizard} disabled={installing !== null || fomodNeedsPick}>
+    <button class="btn btn-primary" onclick={confirmWizard} disabled={installing !== null || fomodNeedsPick || locked}>
       {#if installing}<span class="spinner" style="width: 14px; height: 14px;"></span>{/if}
       {installing ? t("正在导入") : t("开始导入")}
     </button>
@@ -2964,7 +2987,7 @@
   </div>
   <div class="form-actions" style="margin-top:20px;">
     <button class="btn" onclick={() => (removeTarget = null)} disabled={removing}>{t("取消")}</button>
-    <button class="btn btn-danger" onclick={confirmRemove} disabled={removing}>
+    <button class="btn btn-danger" onclick={confirmRemove} disabled={removing || locked}>
       {#if removing}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
       {t("确认移除")}
     </button>
@@ -2998,7 +3021,7 @@
       <button
         class={`btn ${presetConfirm.action === "delete" ? "btn-danger" : "btn-primary"}`}
         onclick={() => void confirmPresetAction()}
-        disabled={presetSaving}
+        disabled={presetSaving || locked}
       >
         {#if presetSaving}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
         {presetConfirm.action === "apply"
@@ -4139,5 +4162,29 @@
   .plugin-row.flash,
   .mod-plugin-row.flash {
     animation: mod-flash 1.3s ease-out;
+  }
+
+  .mods-layout.locked .mod-row,
+  .mods-layout.locked .plugin-row,
+  .mods-layout.locked .mod-plugin-row {
+    cursor: default;
+  }
+
+  .mods-layout.locked .mod-grip,
+  .mods-layout.locked .plugin-grip,
+  .mods-layout.locked .mod-plugin-grip {
+    opacity: 0.3;
+    cursor: default;
+  }
+
+  .mods-layout.locked .switch-track {
+    opacity: 0.45;
+  }
+
+  .mods-layout.locked .btn:disabled,
+  .mods-layout.locked .btn-icon:disabled,
+  .mods-layout.locked .plugin-hide:disabled,
+  .mods-layout.locked .conflict-promote:disabled {
+    opacity: 0.42;
   }
 </style>

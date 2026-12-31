@@ -126,6 +126,19 @@ impl Store {
         Ok(meta)
     }
 
+    /// Rejects every change to an instance while its game is running. The
+    /// game keeps the instance's Mods, plugins and config mapped for the whole
+    /// session, so editing them mid-session would only desynchronise what the
+    /// player sees from what is actually loaded.
+    pub fn ensure_mutable(&self, id: &str) -> AppResult<()> {
+        if crate::runtime::is_instance_running(id) {
+            return Err(AppError::msg(crate::tr!(
+                "游戏正在运行中，实例已锁定。请先退出游戏或停止游戏后再试。"
+            )));
+        }
+        Ok(())
+    }
+
     pub fn save_meta(&self, meta: &InstanceMeta) -> AppResult<()> {
         let dir = self.instance_dir(&meta.id)?;
         write_json(&dir.join("instance.json"), meta)
@@ -425,6 +438,7 @@ impl Store {
     }
 
     pub fn clone_instance(&self, id: &str) -> AppResult<InstanceDetail> {
+        self.ensure_mutable(id)?;
         let source = self.load_meta(id)?;
         let source_dir = self.instance_dir(id)?;
         let new_id = new_id("i");
@@ -498,6 +512,7 @@ impl Store {
         id: &str,
         limit: Option<u32>,
     ) -> AppResult<InstanceDetail> {
+        self.ensure_mutable(id)?;
         let mut meta = self.load_meta(id)?;
         meta.auto_snapshot_keep = limit
             .filter(|value| *value > 0)
@@ -507,6 +522,7 @@ impl Store {
     }
 
     pub fn delete_instance(&self, id: &str) -> AppResult<()> {
+        self.ensure_mutable(id)?;
         let dir = self.instance_dir(id)?;
         if !dir.is_dir() {
             return Err(AppError::msg(crate::tr!("实例不存在，或已被删除")));
@@ -522,6 +538,7 @@ impl Store {
         name: Option<String>,
         accent: Option<String>,
     ) -> AppResult<InstanceDetail> {
+        self.ensure_mutable(id)?;
         let mut meta = self.load_meta(id)?;
         if let Some(name) = name {
             meta.name = sanitize_name(&name)?;
@@ -534,6 +551,7 @@ impl Store {
     }
 
     pub fn install_mod(&self, id: &str, archive_path: &Path) -> AppResult<InstanceDetail> {
+        self.ensure_mutable(id)?;
         let dir = self.instance_dir(id)?;
         let entry = install_archive(archive_path, &dir.join("mods"), &dir.join("config"))?;
         self.save_installed_mod(id, entry)
@@ -546,6 +564,7 @@ impl Store {
         choices: &[ArchiveGroupChoice],
         progress: Option<&dyn Fn(u64, u64, usize, usize)>,
     ) -> AppResult<InstanceDetail> {
+        self.ensure_mutable(id)?;
         let dir = self.instance_dir(id)?;
         let entry = install_archive_with_progress(
             archive_path,
@@ -564,6 +583,7 @@ impl Store {
         selected: &[String],
         progress: Option<&dyn Fn(u64, u64, usize, usize)>,
     ) -> AppResult<InstanceDetail> {
+        self.ensure_mutable(id)?;
         let dir = self.instance_dir(id)?;
         let entry = install_archive_fomod(
             archive_path,
@@ -588,6 +608,7 @@ impl Store {
         choices: &[ArchiveGroupChoice],
         progress: Option<&dyn Fn(u64, u64, usize, usize)>,
     ) -> AppResult<(InstanceDetail, String)> {
+        self.ensure_mutable(id)?;
         let dir = self.instance_dir(id)?;
         let mut entry = match fomod_selected {
             Some(selected) => install_archive_fomod(
@@ -633,6 +654,7 @@ impl Store {
     }
 
     pub fn set_mod_enabled(&self, id: &str, mod_id: &str, enabled: bool) -> AppResult<InstanceDetail> {
+        self.ensure_mutable(id)?;
         validate_mod_id(mod_id)?;
         let mut meta = self.load_meta(id)?;
         let entry = meta
@@ -650,6 +672,7 @@ impl Store {
     }
 
     pub fn move_mod(&self, id: &str, mod_id: &str, direction: i32) -> AppResult<InstanceDetail> {
+        self.ensure_mutable(id)?;
         validate_mod_id(mod_id)?;
         if direction != 1 && direction != -1 {
             return Err(AppError::msg(crate::tr!("无效的排序方向")));
@@ -672,6 +695,7 @@ impl Store {
     /// (highest priority first) and is reversed into the stored
     /// lowest-to-highest layout.
     pub fn reorder_mods(&self, id: &str, ordered_ids: Vec<String>) -> AppResult<InstanceDetail> {
+        self.ensure_mutable(id)?;
         let mut meta = self.load_meta(id)?;
         if ordered_ids.len() != meta.mods.len() {
             return Err(AppError::msg(crate::tr!("Mod 顺序与当前实例不一致，请刷新后重试")));
@@ -694,6 +718,7 @@ impl Store {
     /// (top to bottom = load order). Unknown / missing plugins are ignored;
     /// missing active plugins are appended in their current order.
     pub fn reorder_plugins(&self, id: &str, ordered: Vec<String>) -> AppResult<InstanceDetail> {
+        self.ensure_mutable(id)?;
         let detail = self.instance_detail(id)?;
         let active = detail.active_plugins;
         let lower_to_name: HashMap<String, String> = active
@@ -730,6 +755,7 @@ impl Store {
         plugin_name: &str,
         enabled: bool,
     ) -> AppResult<InstanceDetail> {
+        self.ensure_mutable(id)?;
         let name = plugin_name.trim();
         if name.is_empty() {
             return Err(AppError::msg(crate::tr!("插件名不能为空")));
@@ -752,6 +778,7 @@ impl Store {
 
     /// Drops the manual plugin order and returns to the automatic order.
     pub fn auto_sort_plugins(&self, id: &str) -> AppResult<InstanceDetail> {
+        self.ensure_mutable(id)?;
         let mut meta = self.load_meta(id)?;
         meta.plugin_order.clear();
         self.save_meta(&meta)?;
@@ -761,6 +788,7 @@ impl Store {
     }
 
     pub fn remove_mod(&self, id: &str, mod_id: &str) -> AppResult<InstanceDetail> {
+        self.ensure_mutable(id)?;
         validate_mod_id(mod_id)?;
         let mut meta = self.load_meta(id)?;
         let Some(index) = meta.mods.iter().position(|m| m.id == mod_id) else {
@@ -795,6 +823,7 @@ impl Store {
         id: &str,
         settings: SaveBackupSettings,
     ) -> AppResult<InstanceDetail> {
+        self.ensure_mutable(id)?;
         let mut meta = self.load_meta(id)?;
         meta.save_backup = SaveBackupSettings {
             auto_enabled: settings.auto_enabled,
@@ -827,6 +856,7 @@ impl Store {
     }
 
     pub fn rename_backup(&self, id: &str, backup_id: &str, name: &str) -> AppResult<InstanceDetail> {
+        self.ensure_mutable(id)?;
         let _ = self.load_meta(id)?;
         let dir = self.instance_dir(id)?;
         rename_backup(&dir, backup_id, name)?;
@@ -834,6 +864,7 @@ impl Store {
     }
 
     pub fn delete_backup(&self, id: &str, backup_id: &str) -> AppResult<InstanceDetail> {
+        self.ensure_mutable(id)?;
         let _ = self.load_meta(id)?;
         let dir = self.instance_dir(id)?;
         delete_backup(&dir, backup_id)?;
@@ -870,6 +901,7 @@ impl Store {
     /// saves in the target are kept; with automatic backups enabled the target
     /// is backed up first.
     pub fn import_saves(&self, id: &str, source_id: &str) -> AppResult<SaveImportResult> {
+        self.ensure_mutable(id)?;
         if id == source_id {
             return Err(AppError::msg(crate::tr!("不能从当前实例自身导入存档")));
         }
@@ -897,6 +929,7 @@ impl Store {
     /// moves those providers below (lower priority than) the mods that need
     /// them, so the master plugin loads before its dependents.
     pub fn repair_missing_masters(&self, id: &str) -> AppResult<RepairResult> {
+        self.ensure_mutable(id)?;
         let mut meta = self.load_meta(id)?;
         let base = self.base_info();
         let base_plugins = base.as_ref().map(|b| b.plugins.as_slice()).unwrap_or(&[]);
@@ -1590,5 +1623,84 @@ mod tests {
         assert_eq!(inst_a.days[1].duration_ms, 360_000);
         let day_total: u64 = stats.days.iter().map(|day| day.duration_ms).sum();
         assert_eq!(day_total, 450_000);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locks_every_instance_mutation_while_the_game_is_running() {
+        use std::process::{Command, Stdio};
+        fn assert_locked<T>(result: AppResult<T>) {
+            match result {
+                Ok(_) => panic!("mutation must be rejected while the game is running"),
+                Err(error) => {
+                    let message = error.to_string();
+                    assert!(message.contains("实例已锁定"), "unexpected message: {message}");
+                }
+            }
+        }
+        let (_temp, store, base) = make_store();
+        store.register_base(&base).unwrap();
+        let detail = store.create_instance("锁定测试", "frost", "new").unwrap();
+        let id = detail.summary.id.clone();
+        let root = store.root().to_path_buf();
+        let mut child = Command::new("ping.exe")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        crate::runtime::register_session(
+            &id,
+            child.id(),
+            &root.join("launch.log"),
+            &root,
+            crate::util::now_ms(),
+        )
+        .unwrap();
+        assert!(crate::runtime::is_instance_running(&id));
+
+        assert_locked(store.update_instance(&id, Some("改名".into()), None));
+        assert_locked(store.delete_instance(&id));
+        assert_locked(store.clone_instance(&id));
+        assert_locked(store.set_mod_enabled(&id, "missing", false));
+        assert_locked(store.move_mod(&id, "missing", 1));
+        assert_locked(store.reorder_mods(&id, Vec::new()));
+        assert_locked(store.remove_mod(&id, "missing"));
+        assert_locked(store.reorder_plugins(&id, Vec::new()));
+        assert_locked(store.set_plugin_enabled(&id, "Test.esp", false));
+        assert_locked(store.auto_sort_plugins(&id));
+        assert_locked(store.repair_missing_masters(&id));
+        assert_locked(store.set_instance_auto_snapshot_keep(&id, Some(5)));
+        assert_locked(store.update_save_backup_settings(&id, detail.save_backup.clone()));
+        // Backing up saves stays available while the game is running.
+        fs::write(store.instance_dir(&id).unwrap().join("saves").join("live.ess"), b"save").unwrap();
+        let backed_up = store.backup_saves(&id).unwrap();
+        assert_eq!(backed_up.backups.len(), 1);
+        assert_locked(store.import_saves(&id, "i_other"));
+        assert_locked(crate::snapshots::create_manual(&store, &id, "锁定"));
+        assert_locked(crate::snapshots::delete(&store, &id, "s_missing"));
+        assert_locked(crate::snapshots::restore(&store, &id, "s_missing"));
+        assert_locked(crate::presets::create(&store, &id, "锁定", "enb", ""));
+        assert_locked(crate::presets::apply(&store, &id, "p_missing"));
+        assert_locked(crate::presets::overwrite(&store, &id, "p_missing"));
+        assert_locked(crate::presets::edit(&store, &id, "p_missing", Some("x"), None));
+        assert_locked(crate::presets::delete(&store, &id, "p_missing"));
+        assert_locked(crate::tools::save_tool(
+            &store,
+            &id,
+            None,
+            "锁定",
+            "missing.exe",
+            Vec::new(),
+            "",
+        ));
+        assert_locked(crate::tools::delete_tool(&store, &id, "t_missing"));
+        assert_eq!(store.load_meta(&id).unwrap().name, "锁定测试");
+
+        crate::runtime::stop_game(&id).unwrap();
+        let _ = child.wait();
+        assert!(!crate::runtime::is_instance_running(&id));
+        store.update_instance(&id, Some("已解锁".into()), None).unwrap();
+        assert_eq!(store.load_meta(&id).unwrap().name, "已解锁");
     }
 }

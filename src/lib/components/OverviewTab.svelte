@@ -6,6 +6,7 @@
 
   type Props = {
     detail: InstanceDetail;
+    locked: boolean;
     onOpenTab: (tab: "mods" | "saves" | "settings") => void;
     onOpenLog: () => void;
     onBackup: () => void;
@@ -23,6 +24,7 @@
   };
   let {
     detail,
+    locked,
     onOpenTab,
     onOpenLog,
     onBackup,
@@ -70,7 +72,12 @@
         {index > 0 ? t("；") : ""}{t("{0} 需要 {1}", [item.plugin, item.master])}
       {/each}{detail.missingMasters.length > 3 ? "…" : ""}
     </span>
-    <button class="btn btn-sm repair-btn" onclick={onRepair} disabled={repairing}>
+    <button
+      class="btn btn-sm repair-btn"
+      onclick={onRepair}
+      disabled={repairing || locked}
+      title={locked ? t("游戏运行中，退出后可修改") : undefined}
+    >
       {#if repairing}
         <span class="spinner" style="width:13px;height:13px;"></span>
         {t("正在修复…")}

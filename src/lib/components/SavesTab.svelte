@@ -18,9 +18,9 @@
     detail: InstanceDetail;
     instances: InstanceSummary[];
     onUpdate: (detail: InstanceDetail) => void;
-    running: boolean;
+    locked: boolean;
   };
-  let { detail, instances, onUpdate, running }: Props = $props();
+  let { detail, instances, onUpdate, locked }: Props = $props();
 
   const DEFAULT_SETTINGS: SaveBackupSettings = {
     autoEnabled: false,
@@ -111,10 +111,10 @@
   const accentColor = (accent: string) =>
     ACCENTS.find((item) => item.id === accent)?.color ?? "#2f7ff0";
   const deleteHint = $derived(
-    running ? t("游戏运行中，停止后才能删除存档。") : t("删除这个存档")
+    locked ? t("游戏运行中，停止后才能删除存档。") : t("删除这个存档")
   );
   const restoreHint = $derived(
-    running ? t("游戏运行中，停止后才能恢复备份。") : t("恢复备份")
+    locked ? t("游戏运行中，停止后才能恢复备份。") : t("恢复备份")
   );
 
   function clamp(value: number, min: number, max: number): number {
@@ -155,7 +155,7 @@
   }
 
   async function saveSettings() {
-    if (settingsSaving) return;
+    if (locked || settingsSaving) return;
     settingsSaving = true;
     try {
       const updated = await api.updateSaveBackupSettings(detail.summary.id, {
@@ -174,13 +174,14 @@
   }
 
   function openImport() {
+    if (locked) return;
     importSourceId = null;
     importError = "";
     importOpen = true;
   }
 
   async function confirmImport() {
-    if (!importSourceId || importing) return;
+    if (locked || !importSourceId || importing) return;
     importing = true;
     importError = "";
     try {
@@ -211,7 +212,7 @@
   }
 
   function openDelete(save: SaveEntry) {
-    if (running) return;
+    if (locked) return;
     deleteTarget = save;
     deleteError = "";
   }
@@ -223,7 +224,7 @@
   }
 
   async function confirmDelete() {
-    if (!deleteTarget || deleting) return;
+    if (locked || !deleteTarget || deleting) return;
     deleting = true;
     deleteError = "";
     try {
@@ -240,7 +241,7 @@
   }
 
   function openDeleteAll() {
-    if (running || detail.saves.length === 0) return;
+    if (locked || detail.saves.length === 0) return;
     deleteAllError = "";
     deleteAllOpen = true;
   }
@@ -252,7 +253,7 @@
   }
 
   async function confirmDeleteAll() {
-    if (deletingAll || detail.saves.length === 0) return;
+    if (locked || deletingAll || detail.saves.length === 0) return;
     deletingAll = true;
     deleteAllError = "";
     try {
@@ -269,6 +270,7 @@
   }
 
   function openRename(backup: BackupEntry) {
+    if (locked) return;
     renameTarget = backup;
     renameDraft = backup.name;
     renameError = "";
@@ -281,7 +283,7 @@
   }
 
   async function confirmRename() {
-    if (!renameTarget || renaming) return;
+    if (locked || !renameTarget || renaming) return;
     renaming = true;
     renameError = "";
     try {
@@ -302,7 +304,7 @@
   }
 
   function openRestore(backup: BackupEntry) {
-    if (running) return;
+    if (locked) return;
     restoreTarget = backup;
     restoreError = "";
   }
@@ -314,7 +316,7 @@
   }
 
   async function confirmRestore() {
-    if (!restoreTarget || restoring) return;
+    if (locked || !restoreTarget || restoring) return;
     restoring = true;
     restoreError = "";
     try {
@@ -331,6 +333,7 @@
   }
 
   function openBackupDelete(backup: BackupEntry) {
+    if (locked) return;
     backupDeleteTarget = backup;
     backupDeleteError = "";
   }
@@ -342,7 +345,7 @@
   }
 
   async function confirmBackupDelete() {
-    if (!backupDeleteTarget || deletingBackup) return;
+    if (locked || !backupDeleteTarget || deletingBackup) return;
     deletingBackup = true;
     backupDeleteError = "";
     try {
@@ -368,7 +371,12 @@
     <button class="btn" onclick={openSaves}>
       <Icon name="folder" size={15} />{t("打开存档目录")}
     </button>
-    <button class="btn" onclick={openImport}>
+    <button
+      class="btn"
+      onclick={openImport}
+      disabled={locked}
+      title={locked ? t("游戏运行中，退出后可修改") : undefined}
+    >
       <Icon name="copy" size={15} />{t("从其他实例导入")}
     </button>
     <button class="btn btn-primary" onclick={backup} disabled={backingUp || detail.saves.length === 0}>
@@ -378,8 +386,8 @@
     <button
       class="btn btn-danger"
       onclick={openDeleteAll}
-      disabled={running || detail.saves.length === 0}
-      title={running ? t("游戏运行中，停止后才能删除存档。") : t("删除全部存档")}
+      disabled={locked || detail.saves.length === 0}
+      title={locked ? t("游戏运行中，停止后才能删除存档。") : t("删除全部存档")}
     >
       <Icon name="trash" size={15} />{t("删除全部存档")}
     </button>
@@ -424,7 +432,7 @@
           title={deleteHint}
           aria-label={deleteHint}
           onclick={() => openDelete(save)}
-          disabled={running}
+          disabled={locked}
         >
           <Icon name="trash" size={15} />
         </button>
@@ -452,6 +460,7 @@
       <input
         type="checkbox"
         checked={settings.autoEnabled}
+        disabled={locked}
         onchange={(event) => (settings.autoEnabled = (event.currentTarget as HTMLInputElement).checked)}
       />
       <span class="switch-track"></span>
@@ -462,13 +471,13 @@
   <div class={`backup-options${settings.autoEnabled ? "" : " disabled"}`}>
     <div class="backup-option">
       <label class="backup-check">
-        <input type="checkbox" bind:checked={settings.beforeLaunch} disabled={!settings.autoEnabled} />
+        <input type="checkbox" bind:checked={settings.beforeLaunch} disabled={locked || !settings.autoEnabled} />
         <span>{t("启动游戏前")}</span>
       </label>
     </div>
     <div class="backup-option">
       <label class="backup-check">
-        <input type="checkbox" bind:checked={settings.duringGame} disabled={!settings.autoEnabled} />
+        <input type="checkbox" bind:checked={settings.duringGame} disabled={locked || !settings.autoEnabled} />
         <span>{t("游戏运行中定时备份")}</span>
       </label>
       <div class="backup-number">
@@ -480,13 +489,13 @@
           max="720"
           step="5"
           bind:value={settings.intervalMinutes}
-          disabled={!settings.autoEnabled || !settings.duringGame}
+          disabled={locked || !settings.autoEnabled || !settings.duringGame}
         />
       </div>
     </div>
     <div class="backup-option">
       <label class="backup-check">
-        <input type="checkbox" bind:checked={settings.onExit} disabled={!settings.autoEnabled} />
+        <input type="checkbox" bind:checked={settings.onExit} disabled={locked || !settings.autoEnabled} />
         <span>{t("退出游戏后")}</span>
       </label>
     </div>
@@ -500,14 +509,14 @@
           max="100"
           step="1"
           bind:value={settings.keepAuto}
-          disabled={!settings.autoEnabled}
+          disabled={locked || !settings.autoEnabled}
         />
       </div>
     </div>
   </div>
 
   <div class="form-actions">
-    <button class="btn btn-primary btn-sm" onclick={saveSettings} disabled={settingsSaving}>
+    <button class="btn btn-primary btn-sm" onclick={saveSettings} disabled={settingsSaving || locked}>
       {#if settingsSaving}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
       {t("保存设置")}
     </button>
@@ -545,6 +554,7 @@
               title={t("重命名备份")}
               aria-label={t("重命名备份")}
               onclick={() => openRename(backup)}
+              disabled={locked}
             >
               <Icon name="edit" size={15} />
             </button>
@@ -553,7 +563,7 @@
               title={restoreHint}
               aria-label={restoreHint}
               onclick={() => openRestore(backup)}
-              disabled={running}
+              disabled={locked}
             >
               <Icon name="refresh" size={15} />
             </button>
@@ -562,6 +572,7 @@
               title={t("删除备份")}
               aria-label={t("删除备份")}
               onclick={() => openBackupDelete(backup)}
+              disabled={locked}
             >
               <Icon name="trash" size={15} />
             </button>
@@ -636,7 +647,7 @@
   <div class="form-actions" style="margin-top:16px;">
     <button class="btn" onclick={() => (importOpen = false)} disabled={importing}>{t("取消")}</button>
     {#if otherInstances.length > 0}
-      <button class="btn btn-primary" onclick={confirmImport} disabled={importing || !importSourceId}>
+<button class="btn btn-primary" onclick={confirmImport} disabled={importing || !importSourceId || locked}>
         {#if importing}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
         {t("导入存档")}
       </button>
@@ -677,7 +688,7 @@
   {/if}
   <div class="form-actions" style="margin-top:20px;">
     <button class="btn" onclick={closeDelete} disabled={deleting}>{t("取消")}</button>
-    <button class="btn btn-danger" onclick={confirmDelete} disabled={deleting}>
+<button class="btn btn-danger" onclick={confirmDelete} disabled={deleting || locked}>
       {#if deleting}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
       {t("删除存档")}
     </button>
@@ -717,7 +728,7 @@
   {/if}
   <div class="form-actions" style="margin-top:20px;">
     <button class="btn" onclick={closeDeleteAll} disabled={deletingAll}>{t("取消")}</button>
-    <button class="btn btn-danger" onclick={confirmDeleteAll} disabled={deletingAll}>
+<button class="btn btn-danger" onclick={confirmDeleteAll} disabled={deletingAll || locked}>
       {#if deletingAll}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
       {t("删除全部存档")}
     </button>
@@ -744,7 +755,7 @@
   {/if}
   <div class="form-actions" style="margin-top:20px;">
     <button class="btn" onclick={closeRename} disabled={renaming}>{t("取消")}</button>
-    <button class="btn btn-primary" onclick={confirmRename} disabled={renaming}>
+<button class="btn btn-primary" onclick={confirmRename} disabled={renaming || locked}>
       {#if renaming}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
       {t("保存")}
     </button>
@@ -770,7 +781,7 @@
   {/if}
   <div class="form-actions" style="margin-top:20px;">
     <button class="btn" onclick={closeRestore} disabled={restoring}>{t("取消")}</button>
-    <button class="btn btn-danger" onclick={confirmRestore} disabled={restoring}>
+<button class="btn btn-danger" onclick={confirmRestore} disabled={restoring || locked}>
       {#if restoring}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
       {t("恢复备份")}
     </button>
@@ -794,7 +805,7 @@
   {/if}
   <div class="form-actions" style="margin-top:20px;">
     <button class="btn" onclick={closeBackupDelete} disabled={deletingBackup}>{t("取消")}</button>
-    <button class="btn btn-danger" onclick={confirmBackupDelete} disabled={deletingBackup}>
+<button class="btn btn-danger" onclick={confirmBackupDelete} disabled={deletingBackup || locked}>
       {#if deletingBackup}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
       {t("确认删除")}
     </button>

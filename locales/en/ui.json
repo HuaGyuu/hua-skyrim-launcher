@@ -1136,5 +1136,7 @@
   "展开已禁用的插件": "Show disabled plugins",
   "收起已禁用的插件": "Hide disabled plugins",
   "拖动调节已禁用插件列表高度": "Drag to adjust the disabled plugins list height",
-  "拖动或按上下方向键调节已禁用插件列表高度": "Drag or press Up/Down to adjust the disabled plugins list height"
+  "拖动或按上下方向键调节已禁用插件列表高度": "Drag or press Up/Down to adjust the disabled plugins list height",
+  "游戏运行中，实例已锁定：Mod、插件、存档与设置暂不可修改（仍可备份存档）。退出游戏后会自动解锁。": "The game is running, so this instance is locked: Mods, plugins, saves and settings cannot be changed (saves can still be backed up). It unlocks automatically when the game exits.",
+  "游戏运行中，退出后可修改": "The game is running. Exit it to make changes."
 }

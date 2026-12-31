@@ -627,6 +627,7 @@ pub fn set_papyrus_logging(
     instance_id: String,
     enabled: bool,
 ) -> Result<(), String> {
+    cmd(store(&state).ensure_mutable(&instance_id))?;
     let dir = cmd(store(&state).instance_dir(&instance_id))?;
     cmd(crate::inifile::set_papyrus_logging(
         &dir.join("config").join("Skyrim.ini"),

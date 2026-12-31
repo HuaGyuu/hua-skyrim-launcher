@@ -92,6 +92,7 @@ pub fn report(store: &Store, id: &str) -> AppResult<PresetList> {
 
 /// Saves the current Mod order / enabled state / plugin order as a new preset.
 pub fn create(store: &Store, id: &str, name: &str, kind: &str, note: &str) -> AppResult<PresetList> {
+    store.ensure_mutable(id)?;
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return Err(AppError::msg(crate::tr!("预设名称不能为空")));
@@ -130,6 +131,7 @@ pub fn create(store: &Store, id: &str, name: &str, kind: &str, note: &str) -> Ap
 /// and plugin order. An automatic snapshot of the previous state is recorded
 /// first, so the switch can always be rolled back from the snapshot list.
 pub fn apply(store: &Store, id: &str, preset_id: &str) -> AppResult<InstanceDetail> {
+    store.ensure_mutable(id)?;
     let presets = list(store, id)?;
     let preset = presets
         .into_iter()
@@ -150,6 +152,7 @@ pub fn apply(store: &Store, id: &str, preset_id: &str) -> AppResult<InstanceDeta
 
 /// Replaces a preset's stored state with the instance's current state.
 pub fn overwrite(store: &Store, id: &str, preset_id: &str) -> AppResult<PresetList> {
+    store.ensure_mutable(id)?;
     let mut presets = list(store, id)?;
     let position = presets
         .iter()
@@ -174,6 +177,7 @@ pub fn edit(
     name: Option<&str>,
     note: Option<&str>,
 ) -> AppResult<PresetList> {
+    store.ensure_mutable(id)?;
     let mut presets = list(store, id)?;
     let position = presets
         .iter()
@@ -203,6 +207,7 @@ pub fn edit(
 }
 
 pub fn delete(store: &Store, id: &str, preset_id: &str) -> AppResult<PresetList> {
+    store.ensure_mutable(id)?;
     let mut presets = list(store, id)?;
     let Some(position) = presets.iter().position(|entry| entry.id == preset_id) else {
         return Err(AppError::msg(crate::tr!("找不到这个预设")));

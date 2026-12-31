@@ -3266,3 +3266,25 @@ p {
 :root[data-theme="light"] .toast-close:hover {
   background: rgba(26, 52, 96, 0.07);
 }
+
+/* Running game: the instance page is read-only except for save backups. */
+.instance-page.is-locked .btn:disabled,
+.instance-page.is-locked .btn-icon:disabled,
+.instance-page.is-locked .quick-action:disabled,
+.instance-page.is-locked .accent-swatch:disabled,
+.instance-page.is-locked .plugin-hide:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.instance-page.is-locked .switch input:disabled + .switch-track {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.instance-page.is-locked input:disabled,
+.instance-page.is-locked textarea:disabled,
+.instance-page.is-locked select:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
