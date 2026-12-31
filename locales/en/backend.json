@@ -381,5 +381,6 @@
   "游戏正在运行中，实例已锁定。请先退出游戏或停止游戏后再试。": "The game is running, so this instance is locked. Exit or stop the game and try again.",
   "这个存档没有可用的封面图": "This save has no usable cover image",
   "无法生成存档封面": "Failed to generate the save cover",
-  "无法读取存档 {}": "Failed to read save {}"
+  "无法读取存档 {}": "Failed to read save {}",
+  "无法解析这个存档": "Unable to read this save"
 }

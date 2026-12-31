@@ -14,6 +14,7 @@
   import SideRail from "./lib/components/SideRail.svelte";
   import Toasts from "./lib/components/Toasts.svelte";
   import BrandMark from "./lib/components/BrandMark.svelte";
+  import DashboardView from "./lib/components/DashboardView.svelte";
   import HomeView from "./lib/components/HomeView.svelte";
   import SettingsView from "./lib/components/SettingsView.svelte";
   import InstanceView from "./lib/components/InstanceView.svelte";
@@ -26,10 +27,10 @@
   import TooltipLayer from "./lib/components/TooltipLayer.svelte";
   import LaunchOverlay from "./lib/components/LaunchOverlay.svelte";
 
-  type View = "home" | "settings" | "instance" | "stats" | "browse";
+  type View = "dashboard" | "home" | "settings" | "instance" | "stats" | "browse";
 
   let dashboard = $state<Dashboard | null>(null);
-  let view = $state<View>("home");
+  let view = $state<View>("dashboard");
   let detail = $state<InstanceDetail | null>(null);
   let playStats = $state<PlayStats | null>(null);
   let playStatsLoading = $state(false);
@@ -181,6 +182,14 @@
 
   function backHome() {
     view = "home";
+    statsInstanceId = null;
+    detail = null;
+    detailError = "";
+    void loadDashboard();
+  }
+
+  function openDashboard() {
+    view = "dashboard";
     statsInstanceId = null;
     detail = null;
     detailError = "";
@@ -402,7 +411,8 @@
   <SideRail
     {view}
     onNavigate={(target) => {
-      if (target === "home") backHome();
+      if (target === "dashboard") openDashboard();
+      else if (target === "home") backHome();
       else if (target === "stats") openStats();
       else if (target === "browse") openBrowse();
       else openSettings();
@@ -495,6 +505,34 @@
           statsError={playStatsError}
           onOpenInstanceStats={openInstanceStats}
           running={runtime.status.running}
+        />
+      {/if}
+    {:else if view === "dashboard" && dashboard}
+      {#if dashboard.base}
+        <DashboardView
+          {dashboard}
+          {busyId}
+          {stoppingId}
+          running={runtime.status.running}
+          onOpenInstance={openInstance}
+          onCreate={() => (showCreate = true)}
+          onLaunch={launch}
+          onStop={stop}
+        />
+      {:else}
+        <HomeView
+          {dashboard}
+          {busyId}
+          {stoppingId}
+          running={runtime.status.running}
+          onOpenInstance={openInstance}
+          onCreate={() => (showCreate = true)}
+          onLaunch={launch}
+          onStop={stop}
+          onPickBase={pickBase}
+          onOpenBase={openBase}
+          onOpenData={openData}
+          onBaseRegistered={handleBaseRegistered}
         />
       {/if}
     {:else if dashboard}

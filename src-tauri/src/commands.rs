@@ -10,7 +10,7 @@ use crate::model::{
     ArchiveGroupChoice, BaseInfo, Dashboard, DataDirChangeResult, DataDirInfo, DownloadedUpdate,
     ErrorCenterReport, InstanceDetail, LaunchResult, ModConflictReport, OrderSnapshot, PresetList,
     PlayStats, PluginOrderReport, PreflightReport, RepairResult, SaveBackupSettings,
-    SaveImportResult, RuntimeStatus, Tool, ToolRunInfo, UpdateInfo,
+    SaveDetail, SaveImportResult, RuntimeStatus, Tool, ToolRunInfo, UpdateInfo,
 };
 use crate::report;
 use crate::store::Store;
@@ -453,6 +453,24 @@ pub fn read_save_cover(
         let encoded = base64::engine::general_purpose::STANDARD.encode(png);
         Ok(format!("data:image/png;base64,{encoded}"))
     })())
+}
+
+#[tauri::command(async)]
+pub fn get_latest_save_detail(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<SaveDetail>, String> {
+    let store = store(&state);
+    let mut detail = cmd(store.latest_save_detail(&id))?;
+    if let Some(info) = detail.as_mut() {
+        if let Ok(dir) = store.instance_dir(&id) {
+            if let Ok(png) = crate::saves::read_save_cover(&dir, &info.file_name) {
+                let encoded = base64::engine::general_purpose::STANDARD.encode(png);
+                info.cover = Some(format!("data:image/png;base64,{encoded}"));
+            }
+        }
+    }
+    Ok(detail)
 }
 
 #[tauri::command(async)]

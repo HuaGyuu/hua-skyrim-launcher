@@ -1,12 +1,13 @@
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
+use std::collections::HashSet;
 
 use chrono::Local;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult, ResultExt};
-use crate::model::{BackupEntry, SaveEntry};
+use crate::model::{BackupEntry, SaveDetail, SaveEntry, SavePluginComparison};
 use crate::util::{file_modified_ms, now_ms};
 
 /// Metadata file written inside every backup folder. It carries the user
@@ -15,6 +16,9 @@ const BACKUP_META_FILE: &str = ".hsl-backup.json";
 const BACKUP_NAME_MAX: usize = 80;
 const SAVE_MAGIC: &[u8; 13] = b"TESV_SAVEGAME";
 const SAVE_COVER_MAX_SIDE: u32 = 1024;
+const SAVE_HEADER_MAX: usize = 64 * 1024;
+const SAVE_BODY_MAX: usize = 256 * 1024 * 1024;
+const SAVE_STRING_MAX: usize = 2048;
 
 pub fn saves_dir(instance_dir: &Path) -> PathBuf {
     instance_dir.join("saves")
@@ -137,6 +141,277 @@ pub fn read_save_cover(instance_dir: &Path, file_name: &str) -> AppResult<Vec<u8
     let mut pixels = vec![0u8; pixel_len];
     file.read_exact(&mut pixels).map_err(|_| missing_cover())?;
     encode_cover_png(width, height, &rgba_to_rgb(&pixels))
+}
+
+fn save_parse_error() -> AppError {
+    AppError::msg(crate::tr!("无法解析这个存档"))
+}
+
+struct SaveReader<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> SaveReader<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes, pos: 0 }
+    }
+
+    fn take(&mut self, len: usize) -> AppResult<&'a [u8]> {
+        let end = self.pos.checked_add(len).ok_or_else(save_parse_error)?;
+        let slice = self.bytes.get(self.pos..end).ok_or_else(save_parse_error)?;
+        self.pos = end;
+        Ok(slice)
+    }
+
+    fn u8(&mut self) -> AppResult<u8> {
+        Ok(self.take(1)?[0])
+    }
+
+    fn u16(&mut self) -> AppResult<u16> {
+        let bytes = self.take(2)?;
+        Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
+    }
+
+    fn u32(&mut self) -> AppResult<u32> {
+        let bytes = self.take(4)?;
+        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+    }
+
+    fn f32(&mut self) -> AppResult<f32> {
+        Ok(f32::from_bits(self.u32()?))
+    }
+
+    /// Length-prefixed (u16) UTF-8 string.
+    fn wstring(&mut self) -> AppResult<String> {
+        let len = self.u16()? as usize;
+        if len > SAVE_STRING_MAX {
+            return Err(save_parse_error());
+        }
+        let bytes = self.take(len)?;
+        Ok(String::from_utf8_lossy(bytes).into_owned())
+    }
+}
+
+struct SaveHeaderFields {
+    player_name: String,
+    player_level: u32,
+    player_location: String,
+    game_date: String,
+    race: String,
+    sex: u16,
+    current_xp: f32,
+    level_up_xp: f32,
+    save_number: u32,
+    written_at: Option<i64>,
+    screenshot_width: u32,
+    screenshot_height: u32,
+    compression_type: u16,
+    header_end: usize,
+}
+
+fn filetime_to_unix_ms(filetime: u64) -> Option<i64> {
+    // Windows FILETIME counts 100ns ticks since 1601-01-01 UTC.
+    const WINDOWS_TO_UNIX_100NS: i128 = 116_444_736_000_000_000;
+    let ticks = i128::from(filetime) - WINDOWS_TO_UNIX_100NS;
+    if ticks <= 0 {
+        return None;
+    }
+    i64::try_from(ticks / 10_000).ok()
+}
+
+fn parse_save_header(bytes: &[u8]) -> AppResult<SaveHeaderFields> {
+    let mut reader = SaveReader::new(bytes);
+    if reader.take(13)? != SAVE_MAGIC {
+        return Err(save_parse_error());
+    }
+    let header_size = reader.u32()? as usize;
+    if header_size < 10 || header_size > SAVE_HEADER_MAX {
+        return Err(save_parse_error());
+    }
+    let header_end = 17usize
+        .checked_add(header_size)
+        .ok_or_else(save_parse_error)?;
+    let meta_start = header_end - 10;
+    let meta = bytes
+        .get(meta_start..header_end)
+        .ok_or_else(save_parse_error)?;
+    let screenshot_width = u32::from_le_bytes([meta[0], meta[1], meta[2], meta[3]]);
+    let screenshot_height = u32::from_le_bytes([meta[4], meta[5], meta[6], meta[7]]);
+    let compression_type = u16::from_le_bytes([meta[8], meta[9]]);
+    let version = reader.u32()?;
+    // 12 is the Special Edition save format. Older Legendary Edition saves
+    // use a different header and screenshot layout.
+    if version != 12 {
+        return Err(save_parse_error());
+    }
+    let save_number = reader.u32()?;
+    let player_name = reader.wstring()?;
+    let player_level = reader.u32()?;
+    let player_location = reader.wstring()?;
+    let game_date = reader.wstring()?;
+    let race = reader.wstring()?;
+    let sex = reader.u16()?;
+    let current_xp = reader.f32()?;
+    let level_up_xp = reader.f32()?;
+    let filetime_low = u64::from(reader.u32()?);
+    let filetime_high = u64::from(reader.u32()?);
+    if reader.pos > meta_start {
+        return Err(save_parse_error());
+    }
+    if screenshot_width == 0
+        || screenshot_height == 0
+        || screenshot_width > SAVE_COVER_MAX_SIDE
+        || screenshot_height > SAVE_COVER_MAX_SIDE
+    {
+        return Err(save_parse_error());
+    }
+    Ok(SaveHeaderFields {
+        player_name,
+        player_level,
+        player_location,
+        game_date,
+        race,
+        sex,
+        current_xp: if current_xp.is_finite() { current_xp } else { 0.0 },
+        level_up_xp: if level_up_xp.is_finite() { level_up_xp } else { 0.0 },
+        save_number,
+        written_at: filetime_to_unix_ms((filetime_high << 32) | filetime_low),
+        screenshot_width,
+        screenshot_height,
+        compression_type,
+        header_end,
+    })
+}
+
+fn is_plugin_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".esm") || lower.ends_with(".esp") || lower.ends_with(".esl")
+}
+
+/// Decodes the save body and reads the plugin lists recorded at its start.
+/// Returns `None` when the body uses an unknown compression or is truncated;
+/// the character header is still usable in that case.
+fn read_saved_plugins(
+    bytes: &[u8],
+    header: &SaveHeaderFields,
+) -> Option<(Vec<String>, Vec<String>)> {
+    let pixel_len = (header.screenshot_width as usize)
+        .checked_mul(header.screenshot_height as usize)?
+        .checked_mul(4)?;
+    let tail = bytes.get(header.header_end..)?.get(pixel_len..)?;
+    let mut reader = SaveReader::new(tail);
+    let uncompressed_len = reader.u32().ok()? as usize;
+    let compressed_len = reader.u32().ok()? as usize;
+    if uncompressed_len > SAVE_BODY_MAX {
+        return None;
+    }
+    let body = match header.compression_type {
+        0 => tail.get(8..)?.to_vec(),
+        2 => {
+            let end = 8usize.checked_add(compressed_len)?;
+            let compressed = tail.get(8..end)?;
+            lz4_flex::block::decompress(compressed, uncompressed_len).ok()?
+        }
+        _ => return None,
+    };
+    let mut body_reader = SaveReader::new(&body);
+    let _form_version = body_reader.u8().ok()?;
+    let _plugin_info_size = body_reader.u32().ok()?;
+    let plugin_count = body_reader.u8().ok()? as usize;
+    let mut plugins = Vec::with_capacity(plugin_count);
+    for _ in 0..plugin_count {
+        plugins.push(body_reader.wstring().ok()?);
+    }
+    // SE stores ESL plugins in a separate u16-counted list after the regular
+    // plugins. Only accept it when every entry looks like a plugin name.
+    let mut light = Vec::new();
+    if let Ok(light_count) = body_reader.u16() {
+        let mut parsed = Vec::with_capacity(light_count as usize);
+        let mut valid = true;
+        for _ in 0..light_count {
+            match body_reader.wstring() {
+                Ok(name) if is_plugin_name(&name) => parsed.push(name),
+                _ => {
+                    valid = false;
+                    break;
+                }
+            }
+        }
+        if valid {
+            light = parsed;
+        }
+    }
+    Some((plugins, light))
+}
+
+fn compare_saved_plugins(
+    active: &[String],
+    saved_regular: Vec<String>,
+    saved_light: Vec<String>,
+) -> SavePluginComparison {
+    let saved_count = saved_regular.len();
+    let saved_light_count = saved_light.len();
+    let saved: Vec<String> = saved_regular.into_iter().chain(saved_light).collect();
+    let active_lower: HashSet<String> = active
+        .iter()
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
+    let saved_lower: HashSet<String> = saved
+        .iter()
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
+    let missing = saved
+        .iter()
+        .filter(|name| !active_lower.contains(&name.to_ascii_lowercase()))
+        .cloned()
+        .collect();
+    let added_count = active
+        .iter()
+        .filter(|name| !saved_lower.contains(&name.to_ascii_lowercase()))
+        .count();
+    SavePluginComparison {
+        saved_count,
+        saved_light_count,
+        active_count: active.len(),
+        missing,
+        added_count,
+    }
+}
+
+/// Reads the character header of a save and compares the plugins recorded in
+/// it with the instance's active plugin list. Only reads the file.
+pub fn read_save_detail(
+    instance_dir: &Path,
+    file_name: &str,
+    active_plugins: &[String],
+) -> AppResult<SaveDetail> {
+    let path = checked_save_path(instance_dir, file_name)?;
+    let metadata =
+        fs::metadata(&path).with_context(|| crate::tr!("无法读取存档 {}", path.display()))?;
+    let bytes =
+        fs::read(&path).with_context(|| crate::tr!("无法读取存档 {}", path.display()))?;
+    let header = parse_save_header(&bytes)?;
+    let plugins = read_saved_plugins(&bytes, &header)
+        .map(|(regular, light)| compare_saved_plugins(active_plugins, regular, light));
+    Ok(SaveDetail {
+        file_name: file_name.to_string(),
+        modified_at: file_modified_ms(&metadata),
+        size_bytes: metadata.len(),
+        has_co_save: path.with_extension("skse").is_file(),
+        player_name: header.player_name,
+        player_level: header.player_level,
+        player_location: header.player_location,
+        game_date: header.game_date,
+        race: header.race,
+        sex: header.sex,
+        current_xp: header.current_xp,
+        level_up_xp: header.level_up_xp,
+        save_number: header.save_number,
+        written_at: header.written_at,
+        plugins,
+        cover: None,
+    })
 }
 
 pub fn backups_dir(instance_dir: &Path) -> PathBuf {
@@ -858,4 +1133,145 @@ mod tests {
         assert!(read_save_cover(dir.path(), "Short.ess").is_err());
         assert!(read_save_cover(dir.path(), "../Junk.ess").is_err());
     }
+
+    fn push_wstring(out: &mut Vec<u8>, value: &str) {
+        out.extend_from_slice(&(value.len() as u16).to_le_bytes());
+        out.extend_from_slice(value.as_bytes());
+    }
+
+    /// Builds a minimal SE-format save with one screenshot pixel and a small
+    /// plugin list. `compression` is 0 (plain body) or 2 (LZ4 block).
+    fn synthetic_save(compression: u16) -> Vec<u8> {
+        let mut header = Vec::new();
+        header.extend_from_slice(&12u32.to_le_bytes()); // SE save format
+        header.extend_from_slice(&7u32.to_le_bytes()); // save number
+        push_wstring(&mut header, "莉迪亚");
+        header.extend_from_slice(&12u32.to_le_bytes()); // player level
+        push_wstring(&mut header, "雪漫城");
+        push_wstring(&mut header, "000.09.08");
+        push_wstring(&mut header, "NordRace");
+        header.extend_from_slice(&1u16.to_le_bytes()); // female
+        header.extend_from_slice(&25.0f32.to_le_bytes());
+        header.extend_from_slice(&100.0f32.to_le_bytes());
+        let filetime = 133_000_000_000_000_000u64;
+        header.extend_from_slice(&(filetime as u32).to_le_bytes());
+        header.extend_from_slice(&((filetime >> 32) as u32).to_le_bytes());
+        header.extend_from_slice(&1u32.to_le_bytes()); // screenshot width
+        header.extend_from_slice(&1u32.to_le_bytes()); // screenshot height
+        header.extend_from_slice(&compression.to_le_bytes());
+
+        let mut body = Vec::new();
+        body.push(78u8); // form version
+        body.extend_from_slice(&0u32.to_le_bytes()); // plugin info size
+        body.push(3);
+        for name in ["Skyrim.esm", "ModA.esp", "ModB.esp"] {
+            push_wstring(&mut body, name);
+        }
+        body.extend_from_slice(&2u16.to_le_bytes());
+        for name in ["LightA.esl", "LightB.esl"] {
+            push_wstring(&mut body, name);
+        }
+
+        let mut save = Vec::new();
+        save.extend_from_slice(SAVE_MAGIC);
+        save.extend_from_slice(&(header.len() as u32).to_le_bytes());
+        save.extend_from_slice(&header);
+        save.extend_from_slice(&[10, 20, 30, 255]); // one RGBA screenshot pixel
+        if compression == 2 {
+            let compressed = lz4_flex::block::compress(&body);
+            save.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            save.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
+            save.extend_from_slice(&compressed);
+        } else {
+            save.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            save.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            save.extend_from_slice(&body);
+        }
+        save
+    }
+
+    #[test]
+    fn reads_character_and_plugin_comparison_from_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let saves = saves_dir(dir.path());
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("Save7.ess"), synthetic_save(0)).unwrap();
+        fs::write(saves.join("Save7.skse"), b"co-save").unwrap();
+
+        let active = vec![
+            "Skyrim.esm".to_string(),
+            "ModA.esp".to_string(),
+            "OnlyActive.esp".to_string(),
+            "LightA.esl".to_string(),
+        ];
+        let detail = read_save_detail(dir.path(), "Save7.ess", &active).unwrap();
+        assert_eq!(detail.player_name, "莉迪亚");
+        assert_eq!(detail.player_level, 12);
+        assert_eq!(detail.player_location, "雪漫城");
+        assert_eq!(detail.game_date, "000.09.08");
+        assert_eq!(detail.race, "NordRace");
+        assert_eq!(detail.sex, 1);
+        assert!((detail.current_xp - 25.0).abs() < f32::EPSILON);
+        assert!((detail.level_up_xp - 100.0).abs() < f32::EPSILON);
+        assert_eq!(detail.save_number, 7);
+        assert!(detail.written_at.is_some());
+        assert!(detail.has_co_save);
+        assert!(detail.cover.is_none());
+
+        let plugins = detail.plugins.expect("plugin list should be parsed");
+        assert_eq!(plugins.saved_count, 3);
+        assert_eq!(plugins.saved_light_count, 2);
+        assert_eq!(plugins.active_count, 4);
+        assert_eq!(
+            plugins.missing,
+            vec!["ModB.esp".to_string(), "LightB.esl".to_string()]
+        );
+        assert_eq!(plugins.added_count, 1);
+    }
+
+    #[test]
+    fn reads_plugin_list_from_lz4_compressed_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let saves = saves_dir(dir.path());
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("Save8.ess"), synthetic_save(2)).unwrap();
+
+        let detail = read_save_detail(dir.path(), "Save8.ess", &[]).unwrap();
+        assert_eq!(detail.player_name, "莉迪亚");
+        let plugins = detail.plugins.expect("LZ4 plugin list should be parsed");
+        assert_eq!(plugins.saved_count, 3);
+        assert_eq!(plugins.saved_light_count, 2);
+        assert_eq!(plugins.missing.len(), 5);
+        assert_eq!(plugins.added_count, 0);
+    }
+
+    #[test]
+    fn keeps_header_details_when_plugin_list_cannot_be_decoded() {
+        let dir = tempfile::tempdir().unwrap();
+        let saves = saves_dir(dir.path());
+        fs::create_dir_all(&saves).unwrap();
+        let mut save = synthetic_save(0);
+        let header_end = 17 + u32::from_le_bytes([save[13], save[14], save[15], save[16]]) as usize;
+        // Compression type 1 (zlib) is not decoded by this reader.
+        save[header_end - 2..header_end].copy_from_slice(&1u16.to_le_bytes());
+        fs::write(saves.join("Save9.ess"), save).unwrap();
+
+        let detail = read_save_detail(dir.path(), "Save9.ess", &[]).unwrap();
+        assert_eq!(detail.player_name, "莉迪亚");
+        assert_eq!(detail.player_level, 12);
+        assert!(detail.plugins.is_none());
+    }
+
+    #[test]
+    fn rejects_unreadable_save_headers() {
+        let dir = tempfile::tempdir().unwrap();
+        let saves = saves_dir(dir.path());
+        fs::create_dir_all(&saves).unwrap();
+        fs::write(saves.join("Junk.ess"), b"not a skyrim save").unwrap();
+        fs::write(saves.join("Short.ess"), b"TESV_SAVEGAME\x4b\x00\x00\x00").unwrap();
+        assert!(read_save_detail(dir.path(), "Junk.ess", &[]).is_err());
+        assert!(read_save_detail(dir.path(), "Short.ess", &[]).is_err());
+        assert!(read_save_detail(dir.path(), "../Junk.ess", &[]).is_err());
+    }
+
 }

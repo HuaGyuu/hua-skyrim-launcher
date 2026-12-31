@@ -421,6 +421,51 @@ pub struct SaveEntry {
     pub has_co_save: bool,
 }
 
+/// How the plugins recorded in a save compare with the instance's current
+/// active plugin list.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavePluginComparison {
+    /// Regular (ESM/ESP) plugins recorded in the save.
+    pub saved_count: usize,
+    /// Light (ESL) plugins recorded in the save.
+    pub saved_light_count: usize,
+    /// Plugins active in the instance right now.
+    pub active_count: usize,
+    /// Plugins the save was written with that are not active in the instance now.
+    pub missing: Vec<String>,
+    /// Active plugins that the save did not record.
+    pub added_count: usize,
+}
+
+/// Read-only details of one `.ess` save, shown on the home page.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveDetail {
+    pub file_name: String,
+    pub modified_at: i64,
+    pub size_bytes: u64,
+    pub has_co_save: bool,
+    pub player_name: String,
+    pub player_level: u32,
+    pub player_location: String,
+    pub game_date: String,
+    /// Race editor ID stored in the header, e.g. "NordRace".
+    pub race: String,
+    /// 0 = male, 1 = female; other values are passed through.
+    pub sex: u16,
+    pub current_xp: f32,
+    pub level_up_xp: f32,
+    pub save_number: u32,
+    /// Write time embedded in the save header, in Unix milliseconds.
+    pub written_at: Option<i64>,
+    /// `None` when the save body could not be decoded; the header fields
+    /// above are still available in that case.
+    pub plugins: Option<SavePluginComparison>,
+    /// `data:image/png;base64,...` cover, filled in by the command layer.
+    pub cover: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupEntry {

@@ -174,6 +174,42 @@ export type SaveEntry = {
   hasCoSave: boolean;
 };
 
+export type SavePluginComparison = {
+  /** Regular (ESM/ESP) plugins recorded in the save. */
+  savedCount: number;
+  /** Light (ESL) plugins recorded in the save. */
+  savedLightCount: number;
+  /** Plugins active in the instance right now. */
+  activeCount: number;
+  /** Plugins recorded in the save that are not active in the instance now. */
+  missing: string[];
+  /** Active plugins that the save did not record. */
+  addedCount: number;
+};
+
+export type SaveDetail = {
+  fileName: string;
+  modifiedAt: number;
+  sizeBytes: number;
+  hasCoSave: boolean;
+  playerName: string;
+  playerLevel: number;
+  playerLocation: string;
+  gameDate: string;
+  /** Race editor ID stored in the header, e.g. "NordRace". */
+  race: string;
+  /** 0 = male, 1 = female. */
+  sex: number;
+  currentXp: number;
+  levelUpXp: number;
+  saveNumber: number;
+  writtenAt: number | null;
+  /** null when the save body could not be decoded. */
+  plugins: SavePluginComparison | null;
+  /** data:image/png;base64,... cover extracted from the save header. */
+  cover: string | null;
+};
+
 export type BackupEntry = {
   id: string;
   name: string;

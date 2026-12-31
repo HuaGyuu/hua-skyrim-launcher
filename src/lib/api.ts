@@ -30,6 +30,7 @@ import type {
   RepairResult,
   RuntimeStatus,
   SaveBackupSettings,
+  SaveDetail,
   Tool,
   ToolRunInfo,
   TranslateResult,
@@ -53,6 +54,8 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 export const api = {
   getDashboard: () => call<Dashboard>("get_dashboard"),
   getPlayStats: () => call<PlayStats>("get_play_stats"),
+  getLatestSaveDetail: (id: string) =>
+    call<SaveDetail | null>("get_latest_save_detail", { id }),
   pickFolder: () => call<string | null>("pick_folder"),
   pickArchives: () => call<string[]>("pick_archives"),
   registerBase: (path: string) => call<BaseInfo>("register_base", { path }),

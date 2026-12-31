@@ -3,13 +3,13 @@
   import Icon from "./Icon.svelte";
   import { t } from "../i18n.svelte";
 
-  type View = "home" | "settings" | "instance" | "stats" | "browse";
+  type View = "dashboard" | "home" | "settings" | "instance" | "stats" | "browse";
   let {
     view,
     onNavigate
   }: {
     view: View;
-    onNavigate: (view: "home" | "stats" | "settings" | "browse") => void;
+    onNavigate: (view: "dashboard" | "home" | "stats" | "settings" | "browse") => void;
   } = $props();
 
   const active = $derived(view === "instance" ? "home" : view);
@@ -21,11 +21,19 @@
   </div>
   <div class="rail-items">
     <button
+      class={`rail-item${active === "dashboard" ? " active" : ""}`}
+      onclick={() => onNavigate("dashboard")}
+      title={t("主页")}
+    >
+      <Icon name="home" size={21} />
+      <span>{t("主页")}</span>
+    </button>
+    <button
       class={`rail-item${active === "home" ? " active" : ""}`}
       onclick={() => onNavigate("home")}
       title={t("实例")}
     >
-      <Icon name="home" size={21} />
+      <Icon name="package" size={21} />
       <span>{t("实例")}</span>
     </button>
     <button

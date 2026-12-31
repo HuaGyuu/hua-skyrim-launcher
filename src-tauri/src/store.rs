@@ -10,13 +10,13 @@ use crate::launch::{latest_log_info, read_latest_log};
 use crate::model::{
     ArchiveGroupChoice, BaseInfo, Config, Dashboard, InstallModMeta, InstanceDetail, InstanceMeta,
     InstancePaths, InstancePlayStats, InstanceSummary, ModBrowserConfig, ModEntry, PlayDayStat,
-    PlayStats, RepairResult, SaveBackupSettings, SaveImportResult,
+    PlayStats, RepairResult, SaveBackupSettings, SaveDetail, SaveImportResult,
 };
 use crate::plugins::compute_load_order_with_prefs;
 use crate::saves::{
     backup_saves, count_saves, delete_all_saves, delete_backup, delete_save, import_saves_between,
-    import_steam_cloud_saves, list_backups, list_saves, rename_backup, restore_backup,
-    validate_save_for_delete,
+    import_steam_cloud_saves, list_backups, list_saves, read_save_detail, rename_backup,
+    restore_backup, validate_save_for_delete,
 };
 use crate::util::{
     copy_dir_all, new_id, now_ms, read_json, sanitize_accent, sanitize_name, validate_instance_id,
@@ -373,6 +373,28 @@ impl Store {
             latest_log: latest_log_info(&dir),
             base,
         })
+    }
+
+    /// Reads the newest save of an instance (by file modified time) together
+    /// with its character header and a comparison of saved vs. active plugins.
+    pub fn latest_save_detail(&self, id: &str) -> AppResult<Option<SaveDetail>> {
+        let meta = self.load_meta(id)?;
+        let dir = self.instance_dir(id)?;
+        let saves = list_saves(&dir);
+        let Some(latest) = saves.first() else {
+            return Ok(None);
+        };
+        let base = self.base_info();
+        let global_active = read_global_active_plugins();
+        let base_plugins = base.as_ref().map(|info| info.plugins.as_slice()).unwrap_or(&[]);
+        let load = compute_load_order_with_prefs(
+            base_plugins,
+            &meta.mods,
+            global_active.as_ref(),
+            &meta.plugin_order,
+            &meta.disabled_plugins,
+        );
+        read_save_detail(&dir, &latest.file_name, &load.order).map(Some)
     }
 
     pub fn create_instance(
