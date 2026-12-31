@@ -7,6 +7,7 @@
   import Icon from "./Icon.svelte";
   import RuneArt from "./RuneArt.svelte";
   import Select from "./Select.svelte";
+  import Modal from "./Modal.svelte";
 
   type Props = {
     dashboard: Dashboard;
@@ -57,6 +58,9 @@
   let saveError = $state("");
   let saveRequest = 0;
   let lastSaveKey = "";
+  let missingOpen = $state(false);
+  let missingListEl = $state<HTMLDivElement | null>(null);
+  let missingListClipped = $state(false);
 
   const selectedInstance = $derived(
     dashboard.instances.find((item) => item.id === selectedId) ?? null
@@ -73,8 +77,8 @@
     const value = Math.round((detail.currentXp / detail.levelUpXp) * 100);
     return Math.max(0, Math.min(100, value));
   });
+  const missingPlugins = $derived(pluginInfo?.missing ?? []);
   const missingPreview = $derived(pluginInfo?.missing.slice(0, 8) ?? []);
-  const missingRest = $derived(Math.max(0, (pluginInfo?.missing.length ?? 0) - 8));
   const launchBusy = $derived(selectedId !== "" && busyId === selectedId);
   const launchStopping = $derived(selectedId !== "" && stoppingId === selectedId);
   const launchDisabled = $derived(
@@ -183,6 +187,26 @@
     untrack(() => {
       void loadSaveDetail(selectedId, true);
     });
+  });
+
+  // Keep the one-line plugin strip faded at the right edge only when the
+  // chips actually overflow, and close the "all plugins" dialog if a refresh
+  // makes the missing list disappear.
+  $effect(() => {
+    if (!missingPreview.length) {
+      missingListClipped = false;
+      if (missingOpen) missingOpen = false;
+      return;
+    }
+    const list = missingListEl;
+    if (!list) return;
+    const measure = () => {
+      missingListClipped = list.scrollWidth > list.clientWidth + 1;
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    return () => observer.disconnect();
   });
 
   function handleLaunch() {
@@ -392,17 +416,28 @@
               {/if}
             </div>
             {#if pluginInfo.missing.length > 0}
-              <div class="save-plugin-note warn">
+              <div class="save-plugin-note warn with-action">
                 <span class="save-note-icon"><Icon name="alert" size={14} /></span>
-                <span>{t("有 {0} 个插件在当前实例中未启用", [pluginInfo.missing.length])}</span>
+                <span class="save-plugin-warning-text">
+                  {t("有 {0} 个插件在当前实例中未启用", [pluginInfo.missing.length])}
+                </span>
+                <button
+                  class="save-plugin-all"
+                  type="button"
+                  aria-haspopup="dialog"
+                  onclick={() => (missingOpen = true)}
+                >
+                  <Icon name="eye" size={13} />
+                  {t("显示全部")}
+                </button>
               </div>
-              <div class="save-missing-list">
+              <div
+                class={`save-missing-list${missingListClipped ? " clipped" : ""}`}
+                bind:this={missingListEl}
+              >
                 {#each missingPreview as name (name)}
                   <span class="save-missing-chip" title={name}>{name}</span>
                 {/each}
-                {#if missingRest > 0}
-                  <span class="save-missing-more">{t("等 {0} 个", [pluginInfo.missing.length])}</span>
-                {/if}
               </div>
             {:else}
               <div class="save-plugin-note ok">
@@ -441,6 +476,28 @@
     </section>
   </section>
 </div>
+
+<Modal
+  open={missingOpen}
+  title={t("未启用的插件")}
+  subtitle={t("有 {0} 个插件在当前实例中未启用", [missingPlugins.length])}
+  width="560px"
+  onClose={() => (missingOpen = false)}
+>
+  <div class="missing-modal-list">
+    {#each missingPlugins as name, index (name)}
+      <div class="missing-modal-item">
+        <span class="missing-modal-index">{index + 1}</span>
+        <code title={name}>{name}</code>
+      </div>
+    {/each}
+  </div>
+  {#snippet footer()}
+    <button class="btn btn-primary" type="button" onclick={() => (missingOpen = false)}>
+      {t("关闭")}
+    </button>
+  {/snippet}
+</Modal>
 
 <style>
   .running-dot {
