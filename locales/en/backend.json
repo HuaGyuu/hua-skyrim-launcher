@@ -468,5 +468,9 @@
   "搜索线程异常": "Search worker failed",
   "AI 返回了空响应": "The AI returned an empty response",
   "AI 请求失败：{}": "AI request failed: {}",
-  "Nexus 搜索没有返回候选 Mod": "Nexus search returned no candidate mods"
+  "Nexus 搜索没有返回候选 Mod": "Nexus search returned no candidate mods",
+  "图片数据无效": "Invalid image data",
+  "不支持的图片格式：{}": "Unsupported image format: {}",
+  "图片过大，单张图片不能超过 {} MB": "The image is too large; each image must be at most {} MB",
+  "最多只能附加 {} 张图片": "You can attach at most {} images"
 }

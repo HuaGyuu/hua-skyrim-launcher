@@ -300,11 +300,13 @@ export const api = {
     conversationId?: string | null;
     model?: string | null;
     text: string;
+    images?: string[];
   }) => call<AiChatResult>("ai_send_message", params),
   aiSendMessageStream: (params: {
     conversationId?: string | null;
     model?: string | null;
     text: string;
+    images?: string[];
     onEvent: (event: AiStreamPayload) => void;
   }) => {
     const { onEvent, ...args } = params;

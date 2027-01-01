@@ -1519,5 +1519,13 @@
   "当前模型未声明可选档位，暂用通用档位。": "The current model does not declare selectable levels; using the generic levels.",
   "已分析 {0} 个实例 · 含 {1} 个收藏 Mod": "Analyzed {0} instances · including {1} favorite Mods",
   "AI 正在分析全部实例与收藏夹并搜索 Nexus Mods…": "AI is analyzing all instances and favorites and searching Nexus Mods…",
-  "点击「自动分析」会分析全部实例与收藏夹并推荐 Mod；也可以输入需求，只按需求推荐。": "Click \"Auto analyze\" to analyze all instances and favorites and recommend Mods; you can also enter a request to recommend by request only."
+  "点击「自动分析」会分析全部实例与收藏夹并推荐 Mod；也可以输入需求，只按需求推荐。": "Click \"Auto analyze\" to analyze all instances and favorites and recommend Mods; you can also enter a request to recommend by request only.",
+  "问问 AI…（Enter 发送，Shift+Enter 换行，可粘贴图片）": "Ask AI… (Enter to send, Shift+Enter for new line, paste images supported)",
+  "移除图片": "Remove image",
+  "粘贴的图片": "Pasted image",
+  "已附加的图片": "Attached images",
+  "无法粘贴图片": "Could not paste image",
+  "最多只能附加 {0} 张图片": "You can attach at most {0} images",
+  "图片过大，单张图片不能超过 {0} MB": "The image is too large; each image must be at most {0} MB",
+  "无法读取粘贴的图片": "Could not read the pasted image"
 }

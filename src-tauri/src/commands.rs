@@ -1489,11 +1489,18 @@ pub fn ai_send_message(
     conversation_id: Option<String>,
     model: Option<String>,
     text: String,
+    images: Option<Vec<String>>,
 ) -> Result<crate::ai::AiChatResult, String> {
     let root = state.root();
     cmd((|| {
         let reference = crate::ai::resolve_model(&root, model.as_deref())?;
-        crate::ai::send_message(&root, conversation_id.as_deref(), &reference, &text)
+        crate::ai::send_message(
+            &root,
+            conversation_id.as_deref(),
+            &reference,
+            &text,
+            &images.unwrap_or_default(),
+        )
     })())
 }
 
@@ -1503,6 +1510,7 @@ pub fn ai_send_message_stream(
     conversation_id: Option<String>,
     model: Option<String>,
     text: String,
+    images: Option<Vec<String>>,
     on_event: tauri::ipc::Channel<serde_json::Value>,
 ) -> Result<crate::ai::AiChatResult, String> {
     let root = state.root();
@@ -1513,6 +1521,7 @@ pub fn ai_send_message_stream(
             conversation_id.as_deref(),
             &reference,
             &text,
+            &images.unwrap_or_default(),
             &mut |event| {
                 let payload = match event {
                     crate::ai::AiStreamEvent::Content(delta) => {

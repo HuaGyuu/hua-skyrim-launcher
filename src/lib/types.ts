@@ -853,6 +853,11 @@ export type AiUsage = {
   cachedTokens: number;
 };
 
+export type AiImageAttachment = {
+  mediaType: string;
+  data: string;
+};
+
 export type AiChatMessage = {
   id: string;
   role: string;
@@ -862,6 +867,7 @@ export type AiChatMessage = {
   toolSummary: string[];
   reasoning?: string;
   usage?: AiUsage | null;
+  images?: AiImageAttachment[];
 };
 
 export type AiStreamPayload = {

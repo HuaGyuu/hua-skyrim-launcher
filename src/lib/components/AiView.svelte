@@ -19,6 +19,8 @@
 
   let { active }: { active: boolean } = $props();
 
+  type PendingImage = { id: string; mediaType: string; data: string };
+
   let settings = $state<AiSettingsView | null>(null);
   let settingsLoading = $state(true);
   let settingsError = $state("");
@@ -28,6 +30,8 @@
 
   let sending = $state(false);
   let pendingText = $state("");
+  let pendingImages = $state<PendingImage[]>([]);
+  let attachments = $state<PendingImage[]>([]);
   let streamingContent = $state("");
   let streamingReasoning = $state("");
   let streamingTools = $state<string[]>([]);
@@ -304,26 +308,134 @@
     }
   }
 
+  const MAX_ATTACHMENTS = 4;
+  const MAX_IMAGE_EDGE = 1568;
+  const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+
+  function imageSrc(image: { mediaType: string; data: string }): string {
+    return `data:${image.mediaType};base64,${image.data}`;
+  }
+
+  function newImageId(): string {
+    return typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  }
+
+  function readImageFile(file: File): Promise<PendingImage> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("read"));
+      reader.onload = () => {
+        const result = String(reader.result ?? "");
+        const comma = result.indexOf(",");
+        if (!result.startsWith("data:") || comma < 0) {
+          reject(new Error("read"));
+          return;
+        }
+        const mediaType = result.slice(5, comma).split(";")[0].toLowerCase();
+        resolve({ id: newImageId(), mediaType, data: result.slice(comma + 1) });
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function loadImageElement(src: string): Promise<HTMLImageElement> {
+    return new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error("decode"));
+      image.src = src;
+    });
+  }
+
+  /** 过大的截图先缩到最长边 1568px，避免单张图片超过供应商限制。 */
+  async function prepareImage(file: File): Promise<PendingImage> {
+    const original = await readImageFile(file);
+    if (file.type === "image/gif") return original;
+    try {
+      const image = await loadImageElement(imageSrc(original));
+      const longest = Math.max(image.naturalWidth, image.naturalHeight);
+      if (longest <= MAX_IMAGE_EDGE && file.size <= 2 * 1024 * 1024) return original;
+      const scale = Math.min(1, MAX_IMAGE_EDGE / longest);
+      const width = Math.max(1, Math.round(image.naturalWidth * scale));
+      const height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d");
+      if (!context) return original;
+      context.drawImage(image, 0, 0, width, height);
+      const outputType = original.mediaType === "image/png" ? "image/png" : "image/jpeg";
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, outputType, 0.9));
+      if (!blob) return original;
+      return await readImageFile(new File([blob], file.name || "image", { type: outputType }));
+    } catch {
+      return original;
+    }
+  }
+
+  async function handlePaste(event: ClipboardEvent) {
+    if (sending) return;
+    const items = Array.from(event.clipboardData?.items ?? []);
+    const files = items
+      .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+      .map((item) => item.getAsFile())
+      .filter((file): file is File => file !== null);
+    if (files.length === 0) return;
+    event.preventDefault();
+    const room = MAX_ATTACHMENTS - attachments.length;
+    if (room <= 0) {
+      toast.error(t("最多只能附加 {0} 张图片", [MAX_ATTACHMENTS]), t("无法粘贴图片"));
+      return;
+    }
+    if (files.length > room) {
+      toast.error(t("最多只能附加 {0} 张图片", [MAX_ATTACHMENTS]), t("无法粘贴图片"));
+    }
+    for (const file of files.slice(0, room)) {
+      if (file.size > MAX_IMAGE_BYTES) {
+        toast.error(t("图片过大，单张图片不能超过 {0} MB", [MAX_IMAGE_BYTES / (1024 * 1024)]), t("无法粘贴图片"));
+        continue;
+      }
+      try {
+        const image = await prepareImage(file);
+        attachments = [...attachments, image];
+      } catch {
+        toast.error(t("无法读取粘贴的图片"), t("无法粘贴图片"));
+      }
+    }
+    await focusInput();
+  }
+
+  function removeAttachment(id: string) {
+    attachments = attachments.filter((image) => image.id !== id);
+  }
+
   async function send(textOverride?: string) {
     const text = (textOverride ?? aiAssistant.draft).trim();
-    if (!text || sending) return;
+    if ((!text && attachments.length === 0) || sending) return;
     if (!settings?.activeModel) {
       chatError = t("请先选择 AI 模型");
       aiAssistant.tab = "settings";
       return;
     }
+    const outgoing = attachments;
+    const imagePayload = outgoing.map((image) => imageSrc(image));
     sending = true;
     pendingText = text;
+    pendingImages = outgoing;
     streamingContent = "";
     streamingReasoning = "";
     streamingTools = [];
     chatError = "";
     aiAssistant.draft = "";
+    attachments = [];
     try {
       const result = await api.aiSendMessageStream({
         conversationId: conversation?.id ?? null,
         model: settings.activeModel,
         text,
+        images: imagePayload,
         onEvent: (event) => {
           if (event.kind === "content") {
             streamingContent += event.delta ?? "";
@@ -346,9 +458,11 @@
     } catch (error) {
       chatError = errorText(error);
       aiAssistant.draft = text;
+      if (attachments.length === 0) attachments = outgoing;
     } finally {
       sending = false;
       pendingText = "";
+      pendingImages = [];
       streamingContent = "";
       streamingReasoning = "";
       streamingTools = [];
@@ -672,7 +786,18 @@
               {#each conversation?.messages ?? [] as message, messageIndex (message.id)}
                 {#if message.role === "user"}
                   <div class="ai-msg user">
-                    <div class="ai-bubble">{message.content}</div>
+                    <div class="ai-bubble">
+                      {#if message.images?.length}
+                        <div class="ai-bubble-images">
+                          {#each message.images as image, imageIndex (imageIndex)}
+                            <img src={imageSrc(image)} alt={t("粘贴的图片")} />
+                          {/each}
+                        </div>
+                      {/if}
+                      {#if message.content.trim()}
+                        <div class="ai-bubble-text">{message.content}</div>
+                      {/if}
+                    </div>
                   </div>
                 {:else if message.role === "assistant"}
                   <div class="ai-msg assistant">
@@ -701,7 +826,18 @@
               {/each}
               {#if sending}
                 <div class="ai-msg user">
-                  <div class="ai-bubble">{pendingText}</div>
+                  <div class="ai-bubble">
+                    {#if pendingImages.length}
+                      <div class="ai-bubble-images">
+                        {#each pendingImages as image (image.id)}
+                          <img src={imageSrc(image)} alt={t("粘贴的图片")} />
+                        {/each}
+                      </div>
+                    {/if}
+                    {#if pendingText}
+                      <div class="ai-bubble-text">{pendingText}</div>
+                    {/if}
+                  </div>
                 </div>
                 <div class="ai-msg assistant">
                   <div class="ai-avatar"><Icon name="spark" size={13} /></div>
@@ -739,7 +875,7 @@
             <div class="ai-error">
               <div class="notice-strip danger">
                 <Icon name="alert" size={15} /><span>{chatError}</span>
-                {#if aiAssistant.draft.trim()}
+                {#if aiAssistant.draft.trim() || attachments.length > 0}
                   <button class="btn btn-sm" type="button" onclick={() => void send()} disabled={sending}>
                     {t("重试")}
                   </button>
@@ -757,14 +893,33 @@
               {/each}
             </div>
             <div class="ai-composer">
+              {#if attachments.length > 0}
+                <div class="ai-attachments" aria-label={t("已附加的图片")}>
+                  {#each attachments as image (image.id)}
+                    <div class="ai-attachment">
+                      <img src={imageSrc(image)} alt={t("粘贴的图片")} />
+                      <button
+                        type="button"
+                        class="ai-attachment-remove"
+                        onclick={() => removeAttachment(image.id)}
+                        aria-label={t("移除图片")}
+                        title={t("移除图片")}
+                      >
+                        <Icon name="x" size={11} />
+                      </button>
+                    </div>
+                  {/each}
+                </div>
+              {/if}
               <textarea
                 class="ai-input"
                 rows="2"
-                placeholder={t("问问 AI…（Enter 发送，Shift+Enter 换行）")}
+                placeholder={t("问问 AI…（Enter 发送，Shift+Enter 换行，可粘贴图片）")}
                 aria-label={t("发送给 AI 的内容")}
                 bind:value={aiAssistant.draft}
                 bind:this={inputEl}
                 onkeydown={handleKeydown}
+                onpaste={handlePaste}
                 disabled={sending}
               ></textarea>
               <div class="ai-composer-foot">
@@ -798,7 +953,7 @@
                   class="btn btn-primary ai-send"
                   type="button"
                   onclick={() => void send()}
-                  disabled={sending || !aiAssistant.draft.trim()}
+                  disabled={sending || (!aiAssistant.draft.trim() && attachments.length === 0)}
                   title={t("发送")}
                 >
                   {#if sending}
@@ -1371,6 +1526,31 @@
     max-width: min(620px, 82%);
   }
 
+  .ai-bubble-images {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+
+  .ai-bubble-images:last-child {
+    margin-bottom: 0;
+  }
+
+  .ai-bubble-images img {
+    display: block;
+    max-width: min(200px, 100%);
+    max-height: 150px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--surface-soft);
+    object-fit: cover;
+  }
+
+  .ai-bubble-text {
+    white-space: pre-wrap;
+  }
+
   .ai-msg.assistant .ai-bubble {
     border-bottom-left-radius: 5px;
   }
@@ -1617,6 +1797,53 @@
   .ai-composer:focus-within {
     border-color: rgba(var(--accent-rgb), 0.45);
     box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.08), 0 12px 32px rgba(0, 0, 0, 0.14);
+  }
+
+  .ai-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 2px 2px 4px;
+  }
+
+  .ai-attachment {
+    position: relative;
+    width: 56px;
+    height: 56px;
+    flex: 0 0 auto;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface-soft);
+  }
+
+  .ai-attachment img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    border-radius: 11px;
+    object-fit: cover;
+  }
+
+  .ai-attachment-remove {
+    position: absolute;
+    top: -7px;
+    right: -7px;
+    display: grid;
+    place-items: center;
+    width: 19px;
+    height: 19px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 50%;
+    background: var(--surface-solid);
+    color: var(--muted);
+    cursor: pointer;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+  }
+
+  .ai-attachment-remove:hover {
+    border-color: rgba(var(--accent-rgb), 0.45);
+    color: var(--text);
   }
 
   .ai-input {

@@ -13,7 +13,7 @@ use crate::store::Store;
 use crate::util::{new_id, now_ms, read_json, write_json};
 
 const CONFIG_FILE: &str = "ai.json";
-const SYSTEM_PROMPT: &str = "你是「花际启动器」内置的 AI 助手，服务于《上古卷轴5：天际特别版》的 Mod 管理与启动器使用。你可以调用工具读取启动器的真实数据（实例、Mod、存档、统计、存储占用、错误日志、Mod 浏览设置），并在用户明确要求时修改启动器配置（实例名称与主题色、存档备份设置、Mod 启用状态与顺序、Mod 浏览与翻译设置）。回答默认使用简体中文，也可跟随用户使用的语言。涉及实例、Mod、存档或统计数据时必须先调用工具，不要编造。执行修改前先用一句话说明将要做什么；不要执行破坏性操作。工具返回错误时向用户解释原因并给出可行建议。用户明确要求成人/NSFW 类 Mod 时，调用 search_nexus_mods 要传 includeAdult=true，并优先选择真正的成人内容，不要用普通随从或剧情 Mod 充数。回答应简洁、具体、可操作。";
+const SYSTEM_PROMPT: &str = "你是「花际启动器」内置的 AI 助手，服务于《上古卷轴5：天际特别版》的 Mod 管理与启动器使用。你可以调用工具读取启动器的真实数据（实例、Mod、存档、统计、存储占用、错误日志、Mod 浏览设置），并在用户明确要求时修改启动器配置（实例名称与主题色、存档备份设置、Mod 启用状态与顺序、Mod 浏览与翻译设置）。用户可以在消息里粘贴图片（例如报错截图、界面截图或 Mod 页面截图），请先仔细查看图片内容，结合图片回答；涉及实例、Mod、存档或统计数据时仍需先调用工具，不要编造。回答默认使用简体中文，也可跟随用户使用的语言。涉及实例、Mod、存档或统计数据时必须先调用工具，不要编造。执行修改前先用一句话说明将要做什么；不要执行破坏性操作。工具返回错误时向用户解释原因并给出可行建议。用户明确要求成人/NSFW 类 Mod 时，调用 search_nexus_mods 要传 includeAdult=true，并优先选择真正的成人内容，不要用普通随从或剧情 Mod 充数。回答应简洁、具体、可操作。";
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -193,6 +193,17 @@ pub struct AiChatMessage {
     pub reasoning: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<AiUsage>,
+    /// 用户随消息粘贴的图片；保存在会话里，后续轮次也会一并发送给模型。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<AiImageAttachment>,
+}
+
+/// 用户消息里附带的一张图片，`data` 为不含 data URL 前缀的 base64。
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiImageAttachment {
+    pub media_type: String,
+    pub data: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1192,7 +1203,44 @@ fn anthropic_messages(messages: &[Value]) -> (String, Vec<Value>) {
                 if !tool_results.is_empty() {
                     out.push(json!({"role": "user", "content": std::mem::take(&mut tool_results)}));
                 }
-                let content = message.get("content").cloned().unwrap_or_else(|| json!(""));
+                let content = match message.get("content") {
+                    Some(Value::Array(parts)) => {
+                        let mut blocks: Vec<Value> = Vec::new();
+                        for part in parts {
+                            match part.get("type").and_then(Value::as_str).unwrap_or("") {
+                                "text" => {
+                                    if let Some(text) = part.get("text").and_then(Value::as_str) {
+                                        if !text.trim().is_empty() {
+                                            blocks.push(json!({"type": "text", "text": text}));
+                                        }
+                                    }
+                                }
+                                "image_url" => {
+                                    if let Some(url) = part.pointer("/image_url/url").and_then(Value::as_str) {
+                                        if let Ok(image) = parse_image_data_url(url) {
+                                            blocks.push(json!({
+                                                "type": "image",
+                                                "source": {
+                                                    "type": "base64",
+                                                    "media_type": image.media_type,
+                                                    "data": image.data,
+                                                }
+                                            }));
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        if blocks.is_empty() {
+                            json!("")
+                        } else {
+                            Value::Array(blocks)
+                        }
+                    }
+                    Some(other) => other.clone(),
+                    None => json!(""),
+                };
                 out.push(json!({"role": "user", "content": content}));
             }
             _ => {}
@@ -1428,8 +1476,43 @@ fn gemini_contents(messages: &[Value]) -> (String, Vec<Value>) {
                 if !pending_parts.is_empty() {
                     contents.push(json!({"role": "user", "parts": std::mem::take(&mut pending_parts)}));
                 }
-                let text = message.get("content").and_then(Value::as_str).unwrap_or("");
-                contents.push(json!({"role": "user", "parts": [{"text": text}]}));
+                let mut parts: Vec<Value> = Vec::new();
+                match message.get("content") {
+                    Some(Value::Array(items)) => {
+                        for item in items {
+                            match item.get("type").and_then(Value::as_str).unwrap_or("") {
+                                "text" => {
+                                    if let Some(text) = item.get("text").and_then(Value::as_str) {
+                                        if !text.is_empty() {
+                                            parts.push(json!({"text": text}));
+                                        }
+                                    }
+                                }
+                                "image_url" => {
+                                    if let Some(url) = item.pointer("/image_url/url").and_then(Value::as_str) {
+                                        if let Ok(image) = parse_image_data_url(url) {
+                                            parts.push(json!({
+                                                "inlineData": {
+                                                    "mimeType": image.media_type,
+                                                    "data": image.data,
+                                                }
+                                            }));
+                                        }
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => {
+                        let text = message.get("content").and_then(Value::as_str).unwrap_or("");
+                        parts.push(json!({"text": text}));
+                    }
+                }
+                if parts.is_empty() {
+                    parts.push(json!({"text": ""}));
+                }
+                contents.push(json!({"role": "user", "parts": parts}));
             }
             _ => {}
         }
@@ -2831,9 +2914,85 @@ fn history_messages(conversation: &AiConversation) -> Vec<Value> {
     conversation.messages[start..]
         .iter()
         .filter(|message| message.role == "user" || message.role == "assistant")
-        .filter(|message| !message.content.trim().is_empty())
-        .map(|message| json!({"role": message.role, "content": message.content}))
+        .filter(|message| !message.content.trim().is_empty() || !message.images.is_empty())
+        .map(|message| {
+            if message.role == "user" && !message.images.is_empty() {
+                user_message_with_images(&message.content, &message.images)
+            } else {
+                json!({"role": message.role, "content": message.content})
+            }
+        })
         .collect()
+}
+
+const MAX_IMAGES_PER_MESSAGE: usize = 4;
+const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+
+/// 解析前端发来的图片 data URL（`data:image/png;base64,...`）并校验格式、大小与 base64。
+fn parse_image_data_url(input: &str) -> AppResult<AiImageAttachment> {
+    let trimmed = input.trim();
+    let Some(rest) = trimmed.strip_prefix("data:") else {
+        return Err(AppError::msg(crate::tr!("图片数据无效")));
+    };
+    let Some((meta, data)) = rest.split_once(',') else {
+        return Err(AppError::msg(crate::tr!("图片数据无效")));
+    };
+    let Some(media_type) = meta.trim().strip_suffix(";base64") else {
+        return Err(AppError::msg(crate::tr!("图片数据无效")));
+    };
+    let media_type = match media_type.trim().to_ascii_lowercase().as_str() {
+        "image/png" => "image/png",
+        "image/jpeg" | "image/jpg" => "image/jpeg",
+        "image/webp" => "image/webp",
+        "image/gif" => "image/gif",
+        other => {
+            return Err(AppError::msg(crate::tr!("不支持的图片格式：{}", other)));
+        }
+    };
+    let data: String = data.chars().filter(|ch| !ch.is_whitespace()).collect();
+    if data.is_empty() {
+        return Err(AppError::msg(crate::tr!("图片数据无效")));
+    }
+    if data.len() > MAX_IMAGE_BYTES.div_ceil(3) * 4 {
+        return Err(AppError::msg(crate::tr!(
+            "图片过大，单张图片不能超过 {} MB",
+            MAX_IMAGE_BYTES / (1024 * 1024)
+        )));
+    }
+    use base64::Engine as _;
+    if base64::engine::general_purpose::STANDARD
+        .decode(data.as_bytes())
+        .is_err()
+    {
+        return Err(AppError::msg(crate::tr!("图片数据无效")));
+    }
+    Ok(AiImageAttachment {
+        media_type: media_type.to_string(),
+        data,
+    })
+}
+
+fn image_data_url(image: &AiImageAttachment) -> String {
+    format!("data:{};base64,{}", image.media_type, image.data)
+}
+
+/// 内部统一使用 OpenAI 多模态格式表示带图片的用户消息，Anthropic / Gemini
+/// 在各自转换函数里再改写成对应的图片块。
+fn user_message_with_images(text: &str, images: &[AiImageAttachment]) -> Value {
+    if images.is_empty() {
+        return json!({"role": "user", "content": text});
+    }
+    let mut parts: Vec<Value> = Vec::new();
+    if !text.trim().is_empty() {
+        parts.push(json!({"type": "text", "text": text}));
+    }
+    for image in images {
+        parts.push(json!({
+            "type": "image_url",
+            "image_url": {"url": image_data_url(image)}
+        }));
+    }
+    json!({"role": "user", "content": parts})
 }
 
 fn system_message() -> Value {
@@ -2846,11 +3005,22 @@ fn send_message_inner(
     conversation_id: Option<&str>,
     reference: &str,
     text: &str,
+    images: &[String],
     stream: bool,
     mut on_event: Option<&mut dyn FnMut(AiStreamEvent)>,
 ) -> AppResult<AiChatResult> {
     let message = text.trim();
-    if message.is_empty() {
+    if images.len() > MAX_IMAGES_PER_MESSAGE {
+        return Err(AppError::msg(crate::tr!(
+            "最多只能附加 {} 张图片",
+            MAX_IMAGES_PER_MESSAGE
+        )));
+    }
+    let attachments: Vec<AiImageAttachment> = images
+        .iter()
+        .map(|input| parse_image_data_url(input))
+        .collect::<AppResult<Vec<_>>>()?;
+    if message.is_empty() && attachments.is_empty() {
         return Err(AppError::msg(crate::tr!("请输入要发送给 AI 的内容")));
     }
     let config = load_config(root);
@@ -2871,7 +3041,7 @@ fn send_message_inner(
         Some(index) => conversations[index].clone(),
         None => AiConversation {
             id: new_id("c"),
-            title: conversation_title(message),
+            title: conversation_title(if message.is_empty() { "图片" } else { message }),
             created_at: now,
             updated_at: now,
             model: reference.to_string(),
@@ -2880,7 +3050,7 @@ fn send_message_inner(
     };
     let mut working = vec![system_message()];
     working.extend(history_messages(&conversation));
-    working.push(json!({"role": "user", "content": message}));
+    working.push(user_message_with_images(message, &attachments));
     let mut found = BTreeMap::new();
     let callback: Option<&mut dyn FnMut(AiStreamEvent)> = if stream { on_event } else { None };
     let (reply, tool_summaries, usage, reasoning) = run_tool_loop(
@@ -2904,6 +3074,7 @@ fn send_message_inner(
         tool_summary: Vec::new(),
         reasoning: String::new(),
         usage: None,
+        images: attachments.clone(),
     });
     conversation.messages.push(AiChatMessage {
         id: new_id("m"),
@@ -2914,6 +3085,7 @@ fn send_message_inner(
         tool_summary: tool_summaries.clone(),
         reasoning: reasoning.clone(),
         usage: usage.clone(),
+        images: Vec::new(),
     });
     conversation.model = reference.to_string();
     conversation.updated_at = finished;
@@ -2935,8 +3107,9 @@ pub fn send_message(
     conversation_id: Option<&str>,
     reference: &str,
     text: &str,
+    images: &[String],
 ) -> AppResult<AiChatResult> {
-    send_message_inner(root, conversation_id, reference, text, false, None)
+    send_message_inner(root, conversation_id, reference, text, images, false, None)
 }
 
 /// Same as `send_message`, but streams content and reasoning through `on_event`.
@@ -2945,9 +3118,18 @@ pub fn send_message_stream(
     conversation_id: Option<&str>,
     reference: &str,
     text: &str,
+    images: &[String],
     on_event: &mut dyn FnMut(AiStreamEvent),
 ) -> AppResult<AiChatResult> {
-    send_message_inner(root, conversation_id, reference, text, true, Some(on_event))
+    send_message_inner(
+        root,
+        conversation_id,
+        reference,
+        text,
+        images,
+        true,
+        Some(on_event),
+    )
 }
 
 fn strip_code_fences(text: &str) -> String {
@@ -3999,6 +4181,58 @@ mod tests {
     }
 
     #[test]
+    fn sends_user_images_in_all_protocols() {
+        let png = "data:image/png;base64,iVBORw0KGgo=";
+        let attachment = parse_image_data_url(png).unwrap();
+        assert_eq!(attachment.media_type, "image/png");
+        assert_eq!(attachment.data, "iVBORw0KGgo=");
+        assert_eq!(parse_image_data_url("data:image/jpg;base64,AAAA").unwrap().media_type, "image/jpeg");
+        assert!(parse_image_data_url("data:image/bmp;base64,AAAA").is_err());
+        assert!(parse_image_data_url("data:image/png;base64,@@@").is_err());
+        assert!(parse_image_data_url("https://example.com/a.png").is_err());
+
+        let message = user_message_with_images("看这张图", &[attachment.clone()]);
+        assert_eq!(message["content"][0]["text"], "看这张图");
+        assert_eq!(message["content"][1]["type"], "image_url");
+        assert_eq!(message["content"][1]["image_url"]["url"], png);
+
+        let messages = vec![message];
+        let (_, anthropic) = anthropic_messages(&messages);
+        assert_eq!(anthropic[0]["content"][0]["type"], "text");
+        assert_eq!(anthropic[0]["content"][1]["type"], "image");
+        assert_eq!(anthropic[0]["content"][1]["source"]["type"], "base64");
+        assert_eq!(anthropic[0]["content"][1]["source"]["media_type"], "image/png");
+        assert_eq!(anthropic[0]["content"][1]["source"]["data"], "iVBORw0KGgo=");
+
+        let (_, gemini) = gemini_contents(&messages);
+        assert_eq!(gemini[0]["parts"][0]["text"], "看这张图");
+        assert_eq!(gemini[0]["parts"][1]["inlineData"]["mimeType"], "image/png");
+        assert_eq!(gemini[0]["parts"][1]["inlineData"]["data"], "iVBORw0KGgo=");
+
+        let conversation = AiConversation {
+            id: "c_img".to_string(),
+            title: "图片".to_string(),
+            created_at: 1,
+            updated_at: 1,
+            model: "manual::m".to_string(),
+            messages: vec![AiChatMessage {
+                id: "m_1".to_string(),
+                role: "user".to_string(),
+                content: String::new(),
+                created_at: 1,
+                model: None,
+                tool_summary: Vec::new(),
+                reasoning: String::new(),
+                usage: None,
+                images: vec![attachment],
+            }],
+        };
+        let history = history_messages(&conversation);
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0]["content"][0]["type"], "image_url");
+    }
+
+    #[test]
     fn aggregates_all_instances_and_reads_recommend_model() {
         let (_temp, store) = setup_store();
         setup_instance(&store, "i_a", "实例甲");
@@ -4097,6 +4331,7 @@ mod tests {
             None,
             &reference,
             "请调用工具读取启动器概览，然后只回复：完成",
+            &[],
             &mut |event| match event {
                 AiStreamEvent::Content(delta) => content.push_str(&delta),
                 AiStreamEvent::Reasoning(delta) => reasoning.push_str(&delta),
@@ -4159,6 +4394,7 @@ mod tests {
             None,
             &reference,
             "请调用工具读取我的实例列表，然后只告诉我实例名称和 Mod 数量。",
+            &[],
         )
         .unwrap();
         assert!(!result.reply.trim().is_empty());
