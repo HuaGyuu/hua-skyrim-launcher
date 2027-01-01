@@ -1299,5 +1299,13 @@
   "确认导入": "Confirm import",
   "已导入配置：匹配 {0} 个 Mod，导入 {1} 个预设": "Configuration imported: {0} Mods matched, {1} presets imported",
   "配置": "Config",
-  "Mod": "Mod"
+  "Mod": "Mod",
+  "实例导入导出": "Instance import / export",
+  "导出配置保存 Mod 列表、启用状态、排序、预设与 INI 设置（不含 Mod 文件和存档）；导出全部内容会把实例目录中除存档与存档备份外的文件（含 Mod 文件、配置、覆盖层、工具、快照与日志）打包成 ZIP，用于完整备份或迁移。": "Export configuration saves the Mod list, enabled states, order, presets, and INI settings (Mod files and saves are not included); Export everything packs every file in the instance folder except saves and save backups (including Mod files, config, overwrite, tools, snapshots, and logs) into a ZIP archive for a full backup or migration.",
+  "导出全部内容": "Export everything",
+  "导出进度": "Export progress",
+  "正在打包 {0} / {1} 个文件 · {2} / {3}": "Packing files {0} / {1} · {2} / {3}",
+  "正在统计要导出的文件…": "Collecting files to export…",
+  "已导出全部内容到 {0}（{1}，{2} 个文件）": "Exported everything to {0} ({1}, {2} files)",
+  "导出全部内容失败": "Failed to export everything"
 }

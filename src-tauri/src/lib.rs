@@ -14,6 +14,7 @@ mod launch;
 mod manifest;
 mod model;
 mod nexus;
+mod package;
 mod playstats;
 mod plugins;
 mod presets;
@@ -177,6 +178,8 @@ pub fn run() {
             commands::export_instance_config,
             commands::pick_instance_config,
             commands::import_instance_config,
+            commands::pick_instance_package,
+            commands::export_instance_package,
             commands::get_storage_usage,
             commands::clear_temp_files,
             commands::clear_translation_cache_usage,

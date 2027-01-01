@@ -401,5 +401,9 @@
   "导出实例配置": "Export instance configuration",
   "实例配置": "Instance configuration",
   "选择实例配置文件": "Choose an instance configuration file",
-  "无法生成配置内容：{}": "Failed to generate configuration content: {}"
+  "无法生成配置内容：{}": "Failed to generate configuration content: {}",
+  "ZIP 压缩包": "ZIP archive",
+  "导出全部内容": "Export everything",
+  "无法写入导出压缩包：{}": "Failed to write the export archive: {}",
+  "无法写入 {}：{}": "Failed to write {}: {}"
 }

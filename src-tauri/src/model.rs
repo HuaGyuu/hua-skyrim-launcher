@@ -1136,3 +1136,45 @@ pub struct StorageCleanupResult {
     pub removed_files: u64,
     pub usage: StorageUsage,
 }
+
+/// Format marker of a full instance export (`hsl-package.json` in the archive).
+pub const INSTANCE_PACKAGE_FORMAT: &str = "hsl-instance-package";
+/// Current version of the full instance export archive.
+pub const INSTANCE_PACKAGE_VERSION: u32 = 1;
+
+/// Metadata written as `hsl-package.json` at the root of a full instance export.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstancePackageMeta {
+    pub format: String,
+    pub version: u32,
+    pub app_version: String,
+    pub exported_at: i64,
+    pub instance_id: String,
+    pub instance_name: String,
+    /// Top-level entries that are deliberately not part of the archive.
+    pub excluded: Vec<String>,
+}
+
+/// Result of a finished full instance export.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstancePackageExport {
+    pub path: String,
+    pub archive_bytes: u64,
+    /// Instance files written into the archive (excluding the marker file).
+    pub file_count: usize,
+    /// Total size of those files before compression.
+    pub source_bytes: u64,
+}
+
+/// Emitted as `instance-export-progress` while a full export is written.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceExportProgress {
+    pub archive_path: String,
+    pub done_bytes: u64,
+    pub total_bytes: u64,
+    pub done_files: usize,
+    pub total_files: usize,
+}

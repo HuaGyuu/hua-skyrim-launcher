@@ -1,8 +1,10 @@
 <script lang="ts">
-  import type { Accent, InstanceConfigPick, InstanceDetail } from "../types";
+  import { onDestroy, onMount } from "svelte";
+  import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+  import type { Accent, InstanceConfigPick, InstanceDetail, InstanceExportProgress } from "../types";
   import { ACCENTS } from "../types";
   import { api, errorText } from "../api";
-  import { formatDateTime } from "../format";
+  import { formatBytes, formatDateTime } from "../format";
   import { accentLabel, t } from "../i18n.svelte";
   import { toast } from "../toast.svelte";
   import Icon from "./Icon.svelte";
@@ -31,10 +33,39 @@
   let importPreview = $derived(importPick?.preview ?? null);
   let importing = $state(false);
   let importIni = $state(true);
+  let exportingAll = $state(false);
+  let exportProgress = $state<InstanceExportProgress | null>(null);
+  let unlistenExport: UnlistenFn | null = null;
+  let disposed = false;
   let savingSnapshotKeep = $state(false);
   let snapshotKeep = $state("");
   let lastKeepSyncId = "";
   let lastKeepSyncValue = "";
+
+  const exportPercent = $derived(
+    exportProgress && exportProgress.totalBytes > 0
+      ? Math.min(100, Math.round((exportProgress.doneBytes / exportProgress.totalBytes) * 100))
+      : 0
+  );
+
+  onMount(() => {
+    void listen<InstanceExportProgress>("instance-export-progress", (event) => {
+      if (exportingAll) exportProgress = event.payload;
+    })
+      .then((unlisten) => {
+        if (disposed) unlisten();
+        else unlistenExport = unlisten;
+      })
+      .catch(() => {
+        // 进度事件监听失败不影响导出本身；完成后仍会弹出结果提示。
+      });
+  });
+
+  onDestroy(() => {
+    disposed = true;
+    unlistenExport?.();
+    unlistenExport = null;
+  });
 
   $effect(() => {
     const id = detail.summary.id;
@@ -192,6 +223,30 @@
       importing = false;
     }
   }
+
+  async function exportAll() {
+    if (exportingAll) return;
+    try {
+      const path = await api.pickInstancePackage(detail.summary.id);
+      if (!path) return;
+      exportingAll = true;
+      exportProgress = null;
+      const result = await api.exportInstancePackage(detail.summary.id, path);
+      toast.success(
+        t("已导出全部内容到 {0}（{1}，{2} 个文件）", [
+          result.path,
+          formatBytes(result.archiveBytes),
+          result.fileCount
+        ]),
+        t("导出完成")
+      );
+    } catch (error) {
+      toast.error(errorText(error), t("导出全部内容失败"));
+    } finally {
+      exportingAll = false;
+      exportProgress = null;
+    }
+  }
 </script>
 
 <div class="settings-grid">
@@ -318,24 +373,55 @@
 </section>
 
 <section class="panel panel-pad" style="margin-top:16px;">
-  <div class="section-title"><h3>{t("配置导入导出")}</h3></div>
+  <div class="section-title"><h3>{t("实例导入导出")}</h3></div>
   <p class="modal-copy">
-    {t("导出当前实例的 Mod 列表、启用状态、排序、预设与 INI 设置（不含 Mod 文件和存档），在另一个实例或其他电脑上导入还原。")}
+    {t("导出配置保存 Mod 列表、启用状态、排序、预设与 INI 设置（不含 Mod 文件和存档）；导出全部内容会把实例目录中除存档与存档备份外的文件（含 Mod 文件、配置、覆盖层、工具、快照与日志）打包成 ZIP，用于完整备份或迁移。")}
   </p>
   <div class="form-actions config-actions">
-    <button class="btn" onclick={() => void exportConfig()} disabled={exporting}>
+    <button class="btn" onclick={() => void exportConfig()} disabled={exporting || exportingAll}>
       {#if exporting}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
       <Icon name="download" size={14} />{t("导出配置")}
     </button>
     <button
       class="btn"
       onclick={() => void pickImport()}
-      disabled={locked}
+      disabled={locked || exportingAll}
       title={locked ? t("游戏运行中，退出后可修改") : undefined}
     >
       <Icon name="upload" size={14} />{t("导入配置")}
     </button>
+    <button
+      class="btn"
+      onclick={() => void exportAll()}
+      disabled={exportingAll || locked}
+      title={locked ? t("游戏运行中，退出后可修改") : undefined}
+    >
+      {#if exportingAll}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
+      <Icon name="download" size={14} />{t("导出全部内容")}
+    </button>
   </div>
+  {#if exportingAll}
+    <div class="export-progress" aria-label={t("导出进度")}>
+      <div class="export-progress-track">
+        <span
+          class={`export-progress-fill${exportProgress && exportProgress.totalBytes > 0 ? "" : " indeterminate"}`}
+          style={exportProgress && exportProgress.totalBytes > 0 ? `width: ${exportPercent}%;` : ""}
+        ></span>
+      </div>
+      <span class="export-progress-copy">
+        {#if exportProgress}
+          {t("正在打包 {0} / {1} 个文件 · {2} / {3}", [
+            exportProgress.doneFiles,
+            exportProgress.totalFiles,
+            formatBytes(exportProgress.doneBytes),
+            formatBytes(exportProgress.totalBytes)
+          ])}
+        {:else}
+          {t("正在统计要导出的文件…")}
+        {/if}
+      </span>
+    </div>
+  {/if}
 </section>
 
 <div class="danger-zone">
@@ -475,6 +561,49 @@
   .config-actions {
     justify-content: flex-start;
     margin-top: 12px;
+  }
+
+  .export-progress {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 14px;
+  }
+
+  .export-progress-track {
+    height: 6px;
+    overflow: hidden;
+    border-radius: 99px;
+    background: rgba(var(--gold-rgb), 0.14);
+  }
+
+  .export-progress-fill {
+    display: block;
+    height: 100%;
+    width: 0;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--gold-strong), var(--gold));
+    transition: width 0.25s ease;
+  }
+
+  .export-progress-fill.indeterminate {
+    width: 36% !important;
+    animation: export-indeterminate 1.2s ease-in-out infinite;
+  }
+
+  @keyframes export-indeterminate {
+    0% {
+      transform: translateX(-110%);
+    }
+    100% {
+      transform: translateX(310%);
+    }
+  }
+
+  .export-progress-copy {
+    color: var(--muted-2);
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
   }
 
   .import-meta {

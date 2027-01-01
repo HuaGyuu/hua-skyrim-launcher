@@ -78,9 +78,9 @@ pub fn export(store: &Store, id: &str) -> AppResult<InstanceManifest> {
     })
 }
 
-/// Default file name offered when exporting an instance: the instance name
-/// with characters that are invalid in Windows file names replaced.
-pub fn default_file_name(name: &str) -> String {
+/// File-name-safe prefix derived from an instance name: invalid Windows file
+/// name characters are replaced and the length is bounded.
+pub fn file_prefix(name: &str) -> String {
     let cleaned: String = name
         .trim()
         .chars()
@@ -94,8 +94,16 @@ pub fn default_file_name(name: &str) -> String {
         .take(60)
         .collect();
     let cleaned = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace());
-    let prefix = if cleaned.is_empty() { "instance" } else { cleaned };
-    format!("{prefix}-hsl-config.json")
+    if cleaned.is_empty() {
+        "instance".to_string()
+    } else {
+        cleaned.to_string()
+    }
+}
+
+/// Default file name offered when exporting an instance configuration.
+pub fn default_file_name(name: &str) -> String {
+    format!("{}-hsl-config.json", file_prefix(name))
 }
 
 /// Parses and validates an exported configuration file.

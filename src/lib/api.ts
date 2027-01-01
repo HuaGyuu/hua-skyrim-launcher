@@ -13,6 +13,7 @@ import type {
   ImportSavesResult,
   InstanceConfigPick,
   InstanceDetail,
+  InstancePackageExport,
   InstanceImportResult,
   LaunchResult,
   ModBrowserSettings,
@@ -249,6 +250,9 @@ export const api = {
     call<InstanceConfigPick | null>("pick_instance_config", { id }),
   importInstanceConfig: (id: string, path: string, importIni: boolean) =>
     call<InstanceImportResult>("import_instance_config", { id, path, importIni }),
+  pickInstancePackage: (id: string) => call<string | null>("pick_instance_package", { id }),
+  exportInstancePackage: (id: string, path: string) =>
+    call<InstancePackageExport>("export_instance_package", { id, path }),
   getStorageUsage: () => call<StorageUsage>("get_storage_usage"),
   clearTempFiles: () => call<StorageCleanupResult>("clear_temp_files"),
   clearStorageTranslationCache: () =>

@@ -712,6 +712,21 @@ export type InstanceImportResult = {
   detail: InstanceDetail;
 };
 
+export type InstancePackageExport = {
+  path: string;
+  archiveBytes: number;
+  fileCount: number;
+  sourceBytes: number;
+};
+
+export type InstanceExportProgress = {
+  archivePath: string;
+  doneBytes: number;
+  totalBytes: number;
+  doneFiles: number;
+  totalFiles: number;
+};
+
 export type StorageModSize = {
   id: string;
   name: string;

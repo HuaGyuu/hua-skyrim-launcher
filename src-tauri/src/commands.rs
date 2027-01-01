@@ -1183,6 +1183,74 @@ pub fn import_instance_config(
     ))
 }
 
+/// Opens the save dialog for a full instance export and returns the chosen
+/// destination. The actual packaging happens in `export_instance_package`.
+#[tauri::command]
+pub fn pick_instance_package(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<String>, String> {
+    let store = store(&state);
+    let meta = cmd(store.load_meta(&id))?;
+    cmd(store.ensure_mutable(&id))?;
+    let default_name = crate::package::default_file_name(&meta.name);
+    let Some(mut path) = rfd::FileDialog::new()
+        .set_title(crate::tr!("导出全部内容"))
+        .set_file_name(default_name.as_str())
+        .add_filter(crate::tr!("ZIP 压缩包"), &["zip"])
+        .save_file()
+    else {
+        return Ok(None);
+    };
+    if path.extension().is_none() {
+        path.set_extension("zip");
+    }
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+/// Emits `instance-export-progress` for the full-export progress bar. Events
+/// are throttled to one per 120 ms (plus the final one).
+fn instance_export_progress(
+    app: tauri::AppHandle,
+    archive_path: String,
+) -> impl FnMut(u64, u64, usize, usize) {
+    let last = std::cell::Cell::new(0i64);
+    move |done: u64, total: u64, done_files: usize, total_files: usize| {
+        let now = crate::util::now_ms();
+        if done < total && now.saturating_sub(last.get()) < 120 {
+            return;
+        }
+        last.set(now);
+        let _ = app.emit(
+            "instance-export-progress",
+            crate::model::InstanceExportProgress {
+                archive_path: archive_path.clone(),
+                done_bytes: done,
+                total_bytes: total,
+                done_files,
+                total_files,
+            },
+        );
+    }
+}
+
+#[tauri::command(async)]
+pub fn export_instance_package(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+) -> Result<crate::model::InstancePackageExport, String> {
+    let store = store(&state);
+    let progress = instance_export_progress(app, path.clone());
+    cmd(crate::package::export(
+        &store,
+        &id,
+        Path::new(&path),
+        Some(progress),
+    ))
+}
+
 #[tauri::command(async)]
 pub fn get_storage_usage(state: State<'_, AppState>) -> Result<crate::model::StorageUsage, String> {
     Ok(crate::storage::usage(&store(&state)))
