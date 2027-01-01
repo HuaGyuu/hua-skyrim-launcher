@@ -7,6 +7,7 @@
   import Icon from "./Icon.svelte";
   import PlayTimeChart from "./PlayTimeChart.svelte";
   import DailyPlayTable from "./DailyPlayTable.svelte";
+  import PlayHeatmap from "./PlayHeatmap.svelte";
 
   type Props = {
     dashboard: Dashboard;
@@ -162,6 +163,12 @@
       </div>
     {/if}
   </section>
+
+  {#if stats && stats.days.length > 0}
+    <section class="panel panel-pad stats-heatmap-panel">
+      <PlayHeatmap days={stats.days} />
+    </section>
+  {/if}
 
   <section class="panel panel-pad stats-list-panel">
     <div class="section-title">

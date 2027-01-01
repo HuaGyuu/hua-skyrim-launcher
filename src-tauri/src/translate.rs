@@ -18,6 +18,8 @@ pub struct TranslationUsage {
     pub month: String,
     pub microsoft: u64,
     pub deepl: u64,
+    #[serde(default)]
+    pub ai: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -33,6 +35,8 @@ struct UsageEntry {
     microsoft: u64,
     #[serde(default)]
     deepl: u64,
+    #[serde(default)]
+    ai: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -98,6 +102,7 @@ pub fn usage(root: &Path) -> TranslationUsage {
         month,
         microsoft: entry.microsoft,
         deepl: entry.deepl,
+        ai: entry.ai,
     }
 }
 
@@ -404,7 +409,23 @@ fn engine_keys(root: &Path, engine: &str) -> AppResult<(String, String, String)>
     }
 }
 
+fn ai_translation_model(root: &Path) -> AppResult<String> {
+    let config = crate::store::Store::new(root.to_path_buf()).mod_browser_config()?;
+    let reference = config
+        .translation_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string);
+    match reference {
+        Some(reference) => Ok(reference),
+        None => crate::ai::resolve_model(root, None)
+            .map_err(|_| AppError::msg(crate::tr!("请先在 Mod 浏览设置中选择 AI 翻译模型"))),
+    }
+}
+
 fn call_engine(
+    root: &Path,
     engine: &str,
     key: &str,
     region: &str,
@@ -422,6 +443,10 @@ fn call_engine(
                 }
             }
             "deepl" => call_deepl(key, target, chunk)?,
+            "ai" => {
+                let reference = ai_translation_model(root)?;
+                crate::ai::translate_texts(root, &reference, target, chunk)?
+            }
             _ => return Err(AppError::msg(crate::tr!("不支持的翻译引擎：{}", engine))),
         };
         results.extend(part);
@@ -437,7 +462,11 @@ pub fn translate_texts(
 ) -> AppResult<TranslateResult> {
     let engine = engine.trim().to_ascii_lowercase();
     let target = canonical_target(target)?;
-    let (key, region, _) = engine_keys(root, &engine)?;
+    let (key, region, _) = if engine == "ai" {
+        (String::new(), String::new(), String::new())
+    } else {
+        engine_keys(root, &engine)?
+    };
     let mut cache = load_cache(root);
     let mut outputs: Vec<Option<String>> = vec![None; texts.len()];
     let mut pending_texts: Vec<String> = Vec::new();
@@ -465,7 +494,7 @@ pub fn translate_texts(
     }
     let mut used_chars = 0u64;
     if !pending_texts.is_empty() {
-        let translated = call_engine(&engine, &key, &region, target, &pending_texts)?;
+        let translated = call_engine(root, &engine, &key, &region, target, &pending_texts)?;
         if translated.len() != pending_texts.len() {
             return Err(AppError::msg(crate::tr!("翻译结果数量不匹配")));
         }
@@ -494,6 +523,7 @@ pub fn translate_texts(
         match engine.as_str() {
             "microsoft" => usage_entry.microsoft += used_chars,
             "deepl" => usage_entry.deepl += used_chars,
+            "ai" => usage_entry.ai += used_chars,
             _ => {}
         }
         save_cache(root, &mut cache)?;
@@ -516,9 +546,13 @@ pub fn translate_texts(
 pub fn test_engine(root: &Path, engine: &str, target: &str) -> AppResult<String> {
     let engine = engine.trim().to_ascii_lowercase();
     let target = canonical_target(target)?;
-    let (key, region, _) = engine_keys(root, &engine)?;
+    let (key, region, _) = if engine == "ai" {
+        (String::new(), String::new(), String::new())
+    } else {
+        engine_keys(root, &engine)?
+    };
     let sample = vec!["Hello, Dragonborn.".to_string()];
-    let result = call_engine(&engine, &key, &region, target, &sample)?;
+    let result = call_engine(root, &engine, &key, &region, target, &sample)?;
     Ok(result.into_iter().next().unwrap_or_default())
 }
 
@@ -560,6 +594,7 @@ mod tests {
             UsageEntry {
                 microsoft: 12,
                 deepl: 3,
+                ai: 0,
             },
         );
         save_cache(temp.path(), &mut cache).unwrap();

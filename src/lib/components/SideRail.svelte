@@ -2,6 +2,7 @@
   import BrandMark from "./BrandMark.svelte";
   import Icon from "./Icon.svelte";
   import { t } from "../i18n.svelte";
+  import { aiAssistant } from "../ai.svelte";
 
   type View = "dashboard" | "home" | "settings" | "instance" | "save" | "stats" | "browse" | "storage";
   let {
@@ -51,6 +52,14 @@
     >
       <Icon name="chart" size={21} />
       <span>{t("统计")}</span>
+    </button>
+    <button
+      class={`rail-item${aiAssistant.open ? " active" : ""}`}
+      onclick={() => (aiAssistant.open ? aiAssistant.close() : aiAssistant.openDrawer("chat"))}
+      title={t("AI 助手")}
+    >
+      <Icon name="spark" size={21} />
+      <span>{t("AI")}</span>
     </button>
     <button
       class={`rail-item${active === "storage" ? " active" : ""}`}

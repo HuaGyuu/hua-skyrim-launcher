@@ -28,6 +28,8 @@
   import PreflightModal from "./lib/components/PreflightModal.svelte";
   import TooltipLayer from "./lib/components/TooltipLayer.svelte";
   import LaunchOverlay from "./lib/components/LaunchOverlay.svelte";
+  import AiAssistant from "./lib/components/AiAssistant.svelte";
+  import { aiAssistant } from "./lib/ai.svelte";
 
   type View = "dashboard" | "home" | "settings" | "instance" | "save" | "stats" | "browse" | "storage";
   type InstanceTab = "overview" | "mods" | "tools" | "saves" | "settings";
@@ -57,6 +59,7 @@
   let preflightReport = $state<PreflightReport | null>(null);
   let pendingLaunchId = $state<string | null>(null);
   let lastFinishedTick = 0;
+  let lastAiMutationTick = 0;
   let windowShown = false;
 
   const statsInstanceSummary = $derived(
@@ -141,6 +144,27 @@
           })
           .catch(() => {
             // 游戏已经结束；读取失败只影响刷新后的显示，无需打断用户。
+          });
+      }
+    });
+  });
+
+  // AI 助手可能通过工具修改了实例、Mod 或设置；每次回答结束后重新拉取数据。
+  $effect(() => {
+    const tick = aiAssistant.mutationTick;
+    if (tick === lastAiMutationTick) return;
+    lastAiMutationTick = tick;
+    untrack(() => {
+      void loadDashboard();
+      if (view === "instance" && detail) {
+        const id = detail.summary.id;
+        api
+          .getInstance(id)
+          .then((fresh) => {
+            if (view === "instance" && detail?.summary.id === id) detail = fresh;
+          })
+          .catch(() => {
+            // 读取失败只影响刷新后的显示，不打断当前 AI 对话。
           });
       }
     });
@@ -639,6 +663,7 @@
 </div>
 
 <LaunchOverlay />
+<AiAssistant />
 <Toasts />
 <ErrorDialog />
 <TooltipLayer />

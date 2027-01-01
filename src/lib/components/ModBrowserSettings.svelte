@@ -1,7 +1,9 @@
 <script lang="ts">
-  import type { ModBrowserSettings } from "../types";
+  import { onMount } from "svelte";
+  import type { AiSettingsView, ModBrowserSettings } from "../types";
   import { api, errorText } from "../api";
   import { i18n, t } from "../i18n.svelte";
+  import { aiAssistant } from "../ai.svelte";
   import { toast } from "../toast.svelte";
   import Icon from "./Icon.svelte";
   import Select from "./Select.svelte";
@@ -15,6 +17,7 @@
   let translationEnabled = $state(true);
   let translationEngine = $state("microsoft");
   let translationTarget = $state("app");
+  let translationModel = $state("");
   let autoTranslateList = $state(false);
   let autoTranslateDetail = $state(false);
   let microsoftRegion = $state("");
@@ -25,16 +28,57 @@
   let testingTranslation = $state(false);
   let clearingCache = $state(false);
   let current = $state<ModBrowserSettings>(settings);
+  let aiSettings = $state<AiSettingsView | null>(null);
+  let aiSettingsError = $state("");
+  let seenAiSettingsTick = 0;
+
+  const aiModelOptions = $derived.by(() => {
+    const options: Array<{ value: string; label: string }> = [
+      { value: "", label: t("跟随 AI 助手当前模型") }
+    ];
+    for (const provider of aiSettings?.providers ?? []) {
+      for (const model of provider.models) {
+        options.push({
+          value: `${provider.id}::${model.id}`,
+          label: `${model.name || model.id} · ${provider.name}`
+        });
+      }
+    }
+    return options;
+  });
+
+  const hasAiModels = $derived(aiModelOptions.length > 1);
 
   $effect(() => {
     current = settings;
     translationEnabled = settings.translationEnabled;
     translationEngine = settings.translationEngine;
     translationTarget = settings.translationTarget;
+    translationModel = settings.translationModel ?? "";
     autoTranslateList = settings.autoTranslateList;
     autoTranslateDetail = settings.autoTranslateDetail;
     microsoftRegion = settings.microsoftRegion;
   });
+
+  onMount(() => {
+    void loadAiSettings();
+  });
+
+  $effect(() => {
+    const tick = aiAssistant.settingsTick;
+    if (tick === seenAiSettingsTick) return;
+    seenAiSettingsTick = tick;
+    void loadAiSettings();
+  });
+
+  async function loadAiSettings() {
+    try {
+      aiSettings = await api.aiGetSettings();
+      aiSettingsError = "";
+    } catch (error) {
+      aiSettingsError = errorText(error);
+    }
+  }
 
   function effectiveTarget(): string {
     if (translationTarget !== "app") return translationTarget;
@@ -44,6 +88,9 @@
   async function save(showToast = true): Promise<boolean> {
     if (saving) return false;
     saving = true;
+    const chosenModel = translationModel.trim();
+    const modelKnown =
+      !chosenModel || aiModelOptions.some((option) => option.value === chosenModel);
     try {
       const updated = await api.saveModBrowserSettings({
         downloadDir: current.downloadDir ?? null,
@@ -51,6 +98,7 @@
         translationEnabled,
         translationEngine,
         translationTarget,
+        translationModel: modelKnown ? chosenModel : "",
         autoTranslateList,
         autoTranslateDetail,
         nexusApiKey: nexusKey.trim() || null,
@@ -170,9 +218,9 @@
   <section class="panel panel-pad">
     <div class="section-title">
       <h3>{t("翻译")}</h3>
-      <span class="tag" class:success={current.translationUsage.microsoft + current.translationUsage.deepl > 0}>
+      <span class="tag" class:success={current.translationUsage.microsoft + current.translationUsage.deepl + (current.translationUsage.ai ?? 0) > 0}>
         {t("本月已翻译 {0} 字符", [
-          (current.translationUsage.microsoft + current.translationUsage.deepl).toLocaleString()
+          (current.translationUsage.microsoft + current.translationUsage.deepl + (current.translationUsage.ai ?? 0)).toLocaleString()
         ])}
       </span>
     </div>
@@ -190,7 +238,8 @@
           bind:value={translationEngine}
           options={[
             { value: "microsoft", label: t("Microsoft 翻译（免登录免费，推荐）") },
-            { value: "deepl", label: t("DeepL API（Free 50 万字符/月）") }
+            { value: "deepl", label: t("DeepL API（Free 50 万字符/月）") },
+            { value: "ai", label: t("AI 模型（使用 AI 助手配置的模型）") }
           ]}
         />
       </div>
@@ -241,7 +290,7 @@
       <p class="hint">
         {t("Microsoft 翻译免登录即可使用（使用 Microsoft Edge 的网页翻译端点，免费但不保证额度）；填写了 Azure Translator 的 API Key 和 Region 时会优先使用 Azure 官方 F0 免费档（200 万字符/月）。也可以改用 DeepL API Free。")}
       </p>
-    {:else}
+    {:else if translationEngine === "deepl"}
       <div class="form-row">
         <label class="field-label" for="deepl-key">{t("DeepL API Key")}</label>
         <input
@@ -257,6 +306,35 @@
       </div>
       <p class="hint">
         {t("DeepL API Free 每月可免费翻译 50 万字符，注册账号后即可在 DeepL 控制台生成 API Key，不需要绑定信用卡。")}
+      </p>
+    {:else}
+      <div class="form-row">
+        <label class="field-label" for="translate-ai-model">{t("AI 翻译模型")}</label>
+        {#if hasAiModels}
+          <Select
+            id="translate-ai-model"
+            variant="input"
+            ariaLabel={t("AI 翻译模型")}
+            bind:value={translationModel}
+            options={aiModelOptions}
+          />
+        {:else}
+          <div class="row-actions">
+            <span class="hint">
+              {aiSettingsError || t("还没有保存任何 AI 模型。请先在 AI 助手中配置供应商并拉取模型。")}
+            </span>
+            <button
+              class="btn btn-sm btn-primary"
+              type="button"
+              onclick={() => aiAssistant.openDrawer("settings")}
+            >
+              <Icon name="spark" size={14} />{t("配置 AI 模型")}
+            </button>
+          </div>
+        {/if}
+      </div>
+      <p class="hint">
+        {t("AI 翻译会调用所选模型批量翻译 Mod 名称与简介；未指定模型时跟随 AI 助手当前模型。译文仍会写入本地翻译缓存。")}
       </p>
     {/if}
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { api, errorText } from "../api";
   import { errorDialog } from "../errorDialog.svelte";
+  import { aiAssistant } from "../ai.svelte";
   import { t } from "../i18n.svelte";
   import { toast } from "../toast.svelte";
   import Icon from "./Icon.svelte";
@@ -68,6 +69,13 @@
       opening = false;
     }
   }
+
+  function askAi() {
+    const instance = errorDialog.instanceId ? `\n实例 ID：${errorDialog.instanceId}` : "";
+    const question = `启动器报错了，请帮我分析原因并给出解决步骤。\n\n错误标题：${errorDialog.title}${instance}\n\n错误信息：\n${errorDialog.message}`;
+    errorDialog.close();
+    aiAssistant.ask(question);
+  }
 </script>
 
 <Modal
@@ -107,6 +115,10 @@
   {/if}
 
   <div class="error-actions">
+    <button class="btn" onclick={askAi}>
+      <Icon name="spark" size={15} />
+      {t("询问 AI")}
+    </button>
     <button class="btn" onclick={copyMessage}>
       <Icon name="copy" size={15} />
       {copied ? t("已复制") : t("复制错误信息")}

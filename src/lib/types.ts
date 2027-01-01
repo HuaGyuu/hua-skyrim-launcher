@@ -639,6 +639,7 @@ export type TranslationUsage = {
   month: string;
   microsoft: number;
   deepl: number;
+  ai: number;
 };
 
 export type ModBrowserSettings = {
@@ -647,6 +648,7 @@ export type ModBrowserSettings = {
   translationEnabled: boolean;
   translationEngine: string;
   translationTarget: string;
+  translationModel: string | null;
   autoTranslateList: boolean;
   autoTranslateDetail: boolean;
   hasNexusKey: boolean;
@@ -665,6 +667,7 @@ export type ModBrowserSettingsInput = {
   translationEnabled: boolean;
   translationEngine: string;
   translationTarget: string;
+  translationModel?: string | null;
   autoTranslateList: boolean;
   autoTranslateDetail: boolean;
   nexusApiKey?: string | null;
@@ -804,4 +807,78 @@ export type StorageCleanupResult = {
   freedBytes: number;
   removedFiles: number;
   usage: StorageUsage;
+};
+
+export type AiModelInfo = {
+  id: string;
+  name: string;
+  contextLength: number | null;
+  maxOutput: number | null;
+};
+
+export type AiProviderView = {
+  id: string;
+  name: string;
+  baseUrl: string;
+  hasKey: boolean;
+  keyHint: string | null;
+  models: AiModelInfo[];
+};
+
+export type AiSettingsView = {
+  providers: AiProviderView[];
+  activeModel: string | null;
+};
+
+export type AiProviderInput = {
+  id?: string | null;
+  name: string;
+  baseUrl: string;
+  apiKey?: string | null;
+};
+
+export type AiChatMessage = {
+  id: string;
+  role: string;
+  content: string;
+  createdAt: number;
+  model?: string | null;
+  toolSummary: string[];
+};
+
+export type AiConversation = {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  model: string;
+  messages: AiChatMessage[];
+};
+
+export type AiConversationSummary = {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  model: string;
+  messageCount: number;
+};
+
+export type AiChatResult = {
+  conversation: AiConversation;
+  reply: string;
+  toolCalls: string[];
+};
+
+export type AiRecommendedMod = {
+  mod: NexusModSummary;
+  reason: string;
+};
+
+export type AiRecommendationResult = {
+  profile: string;
+  summary: string;
+  request: string;
+  model: string;
+  items: AiRecommendedMod[];
 };

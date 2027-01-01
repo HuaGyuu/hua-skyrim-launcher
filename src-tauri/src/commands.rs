@@ -798,6 +798,7 @@ pub fn save_mod_browser_settings(
     let engine = match input.translation_engine.trim() {
         "microsoft" => "microsoft".to_string(),
         "deepl" => "deepl".to_string(),
+        "ai" => "ai".to_string(),
         other => return Err(crate::tr!("不支持的翻译引擎：{}", other)),
     };
     let target = match input.translation_target.trim() {
@@ -820,12 +821,28 @@ pub fn save_mod_browser_settings(
             Some(path.to_string_lossy().to_string())
         }
     };
+    let translation_model = match input.translation_model.as_deref() {
+        None => Store::new(root.clone())
+            .mod_browser_config()
+            .ok()
+            .and_then(|config| config.translation_model),
+        Some(value) => {
+            let value = value.trim();
+            if value.is_empty() {
+                None
+            } else {
+                crate::ai::ensure_model(&root, value).map_err(|error| error.to_string())?;
+                Some(value.to_string())
+            }
+        }
+    };
     let config = crate::model::ModBrowserConfig {
         download_dir,
         auto_enable: input.auto_enable,
         translation_enabled: input.translation_enabled,
         translation_engine: engine,
         translation_target: target,
+        translation_model,
         auto_translate_list: input.auto_translate_list,
         auto_translate_detail: input.auto_translate_detail,
     };
@@ -1361,4 +1378,108 @@ pub fn clear_conflict_cache(
     id: String,
 ) -> Result<crate::model::StorageCleanupResult, String> {
     cmd(crate::storage::clear_conflict_cache(&store(&state), &id))
+}
+
+// ---------- AI 助手 ----------
+
+#[tauri::command(async)]
+pub fn ai_get_settings(state: State<'_, AppState>) -> Result<crate::ai::AiSettingsView, String> {
+    Ok(crate::ai::settings_view(&state.root()))
+}
+
+#[tauri::command(async)]
+pub fn ai_save_provider(
+    state: State<'_, AppState>,
+    input: crate::ai::AiProviderInput,
+) -> Result<crate::ai::AiSettingsView, String> {
+    cmd(crate::ai::save_provider(&state.root(), input))
+}
+
+#[tauri::command(async)]
+pub fn ai_delete_provider(
+    state: State<'_, AppState>,
+    provider_id: String,
+) -> Result<crate::ai::AiSettingsView, String> {
+    cmd(crate::ai::delete_provider(&state.root(), &provider_id))
+}
+
+#[tauri::command(async)]
+pub fn ai_fetch_models(
+    state: State<'_, AppState>,
+    provider_id: String,
+) -> Result<Vec<crate::ai::AiModelInfo>, String> {
+    cmd(crate::ai::fetch_models(&state.root(), &provider_id))
+}
+
+#[tauri::command(async)]
+pub fn ai_save_models(
+    state: State<'_, AppState>,
+    provider_id: String,
+    models: Vec<crate::ai::AiModelInfo>,
+) -> Result<crate::ai::AiSettingsView, String> {
+    cmd(crate::ai::save_models(&state.root(), &provider_id, models))
+}
+
+#[tauri::command(async)]
+pub fn ai_set_active_model(
+    state: State<'_, AppState>,
+    model: Option<String>,
+) -> Result<crate::ai::AiSettingsView, String> {
+    cmd(crate::ai::set_active_model(&state.root(), model))
+}
+
+#[tauri::command(async)]
+pub fn ai_list_conversations(
+    state: State<'_, AppState>,
+) -> Result<Vec<crate::ai::AiConversationSummary>, String> {
+    Ok(crate::ai::list_conversations(&state.root()))
+}
+
+#[tauri::command(async)]
+pub fn ai_get_conversation(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<crate::ai::AiConversation, String> {
+    cmd(crate::ai::get_conversation(&state.root(), &id))
+}
+
+#[tauri::command(async)]
+pub fn ai_delete_conversation(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<(), String> {
+    cmd(crate::ai::delete_conversation(&state.root(), &id))
+}
+
+#[tauri::command(async)]
+pub fn ai_send_message(
+    state: State<'_, AppState>,
+    conversation_id: Option<String>,
+    model: Option<String>,
+    text: String,
+) -> Result<crate::ai::AiChatResult, String> {
+    let root = state.root();
+    cmd((|| {
+        let reference = crate::ai::resolve_model(&root, model.as_deref())?;
+        crate::ai::send_message(&root, conversation_id.as_deref(), &reference, &text)
+    })())
+}
+
+#[tauri::command(async)]
+pub fn ai_recommend_mods(
+    state: State<'_, AppState>,
+    instance_id: String,
+    request: Option<String>,
+    model: Option<String>,
+) -> Result<crate::ai::AiRecommendationResult, String> {
+    let root = state.root();
+    cmd((|| {
+        let reference = crate::ai::resolve_model(&root, model.as_deref())?;
+        crate::ai::recommend_mods(
+            &root,
+            &instance_id,
+            request.as_deref().unwrap_or(""),
+            &reference,
+        )
+    })())
 }

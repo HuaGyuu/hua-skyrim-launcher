@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import type {
+    AiRecommendationResult,
+    AiSettingsView,
     Dashboard,
     FavoriteCollection,
     FavoriteMod,
@@ -17,6 +19,7 @@
   import { api, errorText } from "../api";
   import { formatBytes, formatDateTime } from "../format";
   import { i18n, t } from "../i18n.svelte";
+  import { aiAssistant } from "../ai.svelte";
   import { nexusCategoryLabel } from "../nexusCategories";
   import { toast } from "../toast.svelte";
   import Icon from "./Icon.svelte";
@@ -38,7 +41,7 @@
     imported: boolean;
   };
 
-  let tab = $state<"browse" | "random" | "favorites" | "settings">("browse");
+  let tab = $state<"browse" | "random" | "favorites" | "recommend" | "settings">("browse");
   let settings = $state<ModBrowserSettings | null>(null);
   let settingsLoading = $state(true);
   let settingsError = $state("");
@@ -62,6 +65,18 @@
   let showOriginalList = $state<Record<string, boolean>>({});
   let translatingList = $state(false);
   let translatingIds = $state<Record<string, boolean>>({});
+
+  // ---------- AI 推荐 ----------
+  let aiSettings = $state<AiSettingsView | null>(null);
+  let aiSettingsLoading = $state(false);
+  let recommendModel = $state("");
+  let recommendRequest = $state("");
+  let recommendLoading = $state(false);
+  let recommendError = $state("");
+  let recommendResult = $state<AiRecommendationResult | null>(null);
+  let recommendTicket = 0;
+  let seenAiSettingsTick = 0;
+  let seenAiMutationTick = 0;
 
   // ---------- 随机 ----------
   let randomResults = $state<NexusSearchResult | null>(null);
@@ -250,6 +265,8 @@
       ? t("Mod 浏览设置")
       : tab === "random"
         ? t("随机 Mod")
+        : tab === "recommend"
+          ? t("AI 推荐")
         : tab === "favorites"
           ? t("已收藏")
           : detailModId
@@ -261,6 +278,8 @@
       ? t("配置 Nexus API Key、下载目录与翻译选项。")
       : tab === "random"
         ? t("每次随机挑选 12 个 Mod，换一批看看有没有新发现。")
+        : tab === "recommend"
+          ? t("根据所选实例已装的 Mod，让 AI 分析偏好并推荐真实可用的 Nexus Mod。")
         : tab === "favorites"
           ? t("查看收藏到各个收藏夹的 Mod，点击卡片查看详情。")
           : detailModId
@@ -271,6 +290,23 @@
     { value: "", label: t("选择实例以检测") },
     ...dashboard.instances.map((item) => ({ value: item.id, label: item.name }))
   ]);
+  const recommendInstanceOptions = $derived([
+    { value: "", label: t("选择要分析的实例") },
+    ...dashboard.instances.map((item) => ({ value: item.id, label: item.name }))
+  ]);
+  function modelOptionsFrom(settings: AiSettingsView | null) {
+    const options: Array<{ value: string; label: string }> = [];
+    for (const provider of settings?.providers ?? []) {
+      for (const model of provider.models) {
+        options.push({
+          value: `${provider.id}::${model.id}`,
+          label: `${model.name || model.id} · ${provider.name}`
+        });
+      }
+    }
+    return options;
+  }
+  const recommendModelOptions = $derived(modelOptionsFrom(aiSettings));
   const totalPages = $derived.by(() => {
     if (!results) return 0;
     if (results.total !== null) {
@@ -430,12 +466,14 @@
     if (!settings || !settings.translationEnabled) return false;
     // Microsoft translation works without an Azure account: without a key
     // (or region) the backend falls back to the anonymous Edge endpoint.
-    return settings.translationEngine === "microsoft" ? true : settings.hasDeeplKey;
+    if (settings.translationEngine === "microsoft") return true;
+    if (settings.translationEngine === "ai") return true;
+    return settings.hasDeeplKey;
   }
 
   function promptTranslationSettings() {
     toast.error(
-      t("请先在「Mod 浏览 → 设置」中启用翻译（DeepL 还需要填写 API Key）"),
+      t("请先在「Mod 浏览 → 设置」中启用翻译（DeepL 需填写 API Key，AI 翻译需选择模型）"),
       t("翻译尚未配置")
     );
     tab = "settings";
@@ -462,6 +500,60 @@
     }
   }
 
+  async function loadAiSettings() {
+    aiSettingsLoading = true;
+    try {
+      const next = await api.aiGetSettings();
+      aiSettings = next;
+      const options = modelOptionsFrom(next);
+      if (!options.some((option) => option.value === recommendModel)) {
+        recommendModel =
+          next.activeModel && options.some((option) => option.value === next.activeModel)
+            ? next.activeModel
+            : (options[0]?.value ?? "");
+      }
+    } catch {
+      // 推荐面板会在没有模型时给出配置入口。
+    } finally {
+      aiSettingsLoading = false;
+    }
+  }
+
+  async function generateRecommendations() {
+    if (recommendLoading) return;
+    if (!instanceId) {
+      toast.error(t("请先选择要分析的实例"), t("无法生成推荐"));
+      return;
+    }
+    const model = recommendModel || aiSettings?.activeModel || "";
+    if (!model) {
+      toast.error(
+        t("请先在 AI 助手中配置供应商、保存模型并选择当前模型"),
+        t("尚未配置 AI 模型")
+      );
+      aiAssistant.openDrawer("settings");
+      return;
+    }
+    recommendTicket += 1;
+    const ticket = recommendTicket;
+    recommendLoading = true;
+    recommendError = "";
+    try {
+      const result = await api.aiRecommendMods({
+        instanceId,
+        request: recommendRequest.trim() || null,
+        model: model || null
+      });
+      if (ticket !== recommendTicket) return;
+      recommendResult = result;
+    } catch (error) {
+      if (ticket !== recommendTicket) return;
+      recommendError = errorText(error);
+    } finally {
+      if (ticket === recommendTicket) recommendLoading = false;
+    }
+  }
+
   async function loadFilters() {
     try {
       const [nextCategories, nextTags, nextLanguages] = await Promise.all([
@@ -483,7 +575,8 @@
   function handleSettingsSaved(next: ModBrowserSettings) {
     const engineChanged =
       settings?.translationEngine !== next.translationEngine ||
-      settings?.translationTarget !== next.translationTarget;
+      settings?.translationTarget !== next.translationTarget ||
+      settings?.translationModel !== next.translationModel;
     const wasAutoList = Boolean(settings?.translationEnabled && settings.autoTranslateList);
     settings = next;
     if (engineChanged) {
@@ -595,7 +688,7 @@
     }
   }
 
-  function switchTab(next: "browse" | "random" | "favorites" | "settings") {
+  function switchTab(next: "browse" | "random" | "favorites" | "recommend" | "settings") {
     if (next === tab) {
       if (detailModId) backToList();
       return;
@@ -611,7 +704,27 @@
     if (next === "browse" && !results && !searching) void search(1);
     if (next === "random" && !randomResults) void loadRandom();
     if (next === "favorites") void loadFavorites();
+    if (next === "recommend" && !aiSettings && !aiSettingsLoading) void loadAiSettings();
   }
+
+  $effect(() => {
+    const tick = aiAssistant.settingsTick;
+    if (tick === seenAiSettingsTick) return;
+    seenAiSettingsTick = tick;
+    untrack(() => {
+      void loadAiSettings();
+    });
+  });
+
+  $effect(() => {
+    const tick = aiAssistant.mutationTick;
+    if (tick === seenAiMutationTick) return;
+    seenAiMutationTick = tick;
+    untrack(() => {
+      void loadSettings();
+      void loadAiSettings();
+    });
+  });
 
   function openFavoriteDialog() {
     if (!detail) return;
@@ -1281,6 +1394,8 @@
           ? "NEXUS MODS · SETTINGS"
           : tab === "random"
             ? "NEXUS MODS · RANDOM"
+            : tab === "recommend"
+              ? "NEXUS MODS · AI RECOMMEND"
             : tab === "favorites"
               ? "NEXUS MODS · FAVORITES"
               : detailModId
@@ -1306,6 +1421,14 @@
         onclick={() => switchTab("random")}
       >
         <Icon name="shuffle" size={15} />{t("随机 Mod")}
+      </button>
+      <button
+        class={`browser-tab${tab === "recommend" ? " active" : ""}`}
+        role="tab"
+        aria-selected={tab === "recommend"}
+        onclick={() => switchTab("recommend")}
+      >
+        <Icon name="spark" size={15} />{t("AI 推荐")}
       </button>
       <button
         class={`browser-tab${tab === "favorites" ? " active" : ""}`}
@@ -1747,6 +1870,170 @@
       </div>
       {@render modCards(randomResults.mods)}
     {/if}
+  {:else if tab === "recommend"}
+    <section class="panel panel-pad recommend-panel">
+      <div class="section-title">
+        <h3>{t("AI Mod 推荐")}</h3>
+        <span class="tag"><Icon name="spark" size={12} />{t("基于已装 Mod 分析")}</span>
+      </div>
+      <p class="hint recommend-hint">
+        {t("AI 会先读取所选实例的 Mod 列表与插件，分析你的偏好，再通过工具搜索真实的 Nexus Mods 候选并给出推荐理由；不会推荐已安装的 Mod。")}
+      </p>
+      <div class="recommend-form">
+        <div class="recommend-field">
+          <span class="field-label">{t("分析实例")}</span>
+          <Select
+            variant="input"
+            ariaLabel={t("分析实例")}
+            bind:value={instanceId}
+            options={recommendInstanceOptions}
+          />
+        </div>
+        <div class="recommend-field">
+          <span class="field-label">{t("推荐模型")}</span>
+          {#if recommendModelOptions.length > 0}
+            <Select
+              variant="input"
+              ariaLabel={t("推荐模型")}
+              bind:value={recommendModel}
+              options={recommendModelOptions}
+            />
+          {:else}
+            <div class="recommend-model-empty">
+              <span class="hint">
+                {aiSettingsLoading ? t("正在读取 AI 模型…") : t("还没有可用的 AI 模型。")}
+              </span>
+              <button
+                class="btn btn-sm"
+                type="button"
+                onclick={() => aiAssistant.openDrawer("settings")}
+              >
+                <Icon name="spark" size={13} />{t("配置 AI 模型")}
+              </button>
+            </div>
+          {/if}
+        </div>
+      </div>
+      <div class="form-row recommend-request">
+        <label class="field-label" for="recommend-request">{t("补充需求（可选）")}</label>
+        <textarea
+          id="recommend-request"
+          class="input recommend-textarea"
+          rows="2"
+          placeholder={t("例如：想找画质提升、战斗手感或 UI 类 Mod；留空则完全由 AI 根据已装 Mod 自动判断。")}
+          bind:value={recommendRequest}
+          disabled={recommendLoading}
+        ></textarea>
+      </div>
+      <div class="recommend-actions">
+        <button
+          class="btn btn-primary"
+          type="button"
+          onclick={() => void generateRecommendations()}
+          disabled={recommendLoading}
+        >
+          {#if recommendLoading}
+            <span class="spinner" style="width:14px;height:14px;"></span>
+          {:else}
+            <Icon name="spark" size={15} />
+          {/if}
+          {recommendLoading ? t("正在分析并搜索…") : t("生成推荐")}
+        </button>
+        {#if recommendResult}
+          <span class="muted recommend-meta">
+            {t("模型：{0}", [recommendResult.model.split("::").pop() ?? recommendResult.model])}
+          </span>
+        {/if}
+      </div>
+
+      {#if recommendError}
+        <div class="notice-strip danger" style="margin-top:12px;">
+          <Icon name="alert" size={16} /><span>{recommendError}</span>
+          <button class="btn btn-sm" onclick={() => void generateRecommendations()}>{t("重试")}</button>
+        </div>
+      {:else if recommendLoading && !recommendResult}
+        <div class="browser-status">
+          <span class="spinner" style="width:16px;height:16px;"></span>
+          {t("AI 正在分析已装 Mod 并搜索 Nexus Mods，这一步可能需要几十秒…")}
+        </div>
+      {:else if recommendResult}
+        {#if recommendResult.profile || recommendResult.summary}
+          <div class="recommend-analysis">
+            {#if recommendResult.profile}
+              <div class="recommend-analysis-block">
+                <strong><Icon name="spark" size={13} />{t("偏好分析")}</strong>
+                <p>{recommendResult.profile}</p>
+              </div>
+            {/if}
+            {#if recommendResult.summary}
+              <div class="recommend-analysis-block">
+                <strong><Icon name="check" size={13} />{t("推荐思路")}</strong>
+                <p>{recommendResult.summary}</p>
+              </div>
+            {/if}
+          </div>
+        {/if}
+        {#if recommendResult.items.length === 0}
+          <div class="empty-browser">
+            <div class="empty-icon"><Icon name="spark" size={24} /></div>
+            <h3>{t("这次没有拿到有效的推荐")}</h3>
+            <p>{t("可以换一个模型或补充具体需求后重试。")}</p>
+          </div>
+        {:else}
+          <div class="recommend-results-head">
+            <span class="muted">{t("为你推荐 {0} 个 Mod", [recommendResult.items.length])}</span>
+          </div>
+          <div class="mod-grid recommend-grid">
+            {#each recommendResult.items as item (item.mod.id)}
+              <div class="mod-card recommend-card">
+                <div class="mod-card-top">
+                  {#if item.mod.thumbnailUrl}
+                    <img class="mod-thumb" src={item.mod.thumbnailUrl} alt="" loading="lazy" />
+                  {:else}
+                    <div class="mod-thumb placeholder"><Icon name="package" size={22} /></div>
+                  {/if}
+                  <div class="mod-card-copy">
+                    <div class="mod-title" title={item.mod.name}>{item.mod.name}</div>
+                    <div class="mod-card-meta">
+                      <span>{item.mod.author || t("未知作者")}</span>
+                      {#if item.mod.version}<span>v{item.mod.version}</span>{/if}
+                      {#if item.mod.category}
+                        <span class="tag category-tag">{nexusCategoryLabel(item.mod.category)}</span>
+                      {/if}
+                    </div>
+                  </div>
+                </div>
+                <p class="mod-summary">{item.mod.summary || t("暂无简介")}</p>
+                <div class="recommend-reason">
+                  <strong>{t("推荐理由")}</strong>
+                  <p>{item.reason}</p>
+                </div>
+                <div class="mod-card-foot">
+                  <div class="mod-stats">
+                    <span><Icon name="download" size={12} />{formatCount(item.mod.downloads)}</span>
+                    <span><Icon name="spark" size={12} />{formatCount(item.mod.endorsements)}</span>
+                    {#if item.mod.adult}<span class="tag gold">{t("成人内容")}</span>{/if}
+                  </div>
+                  <div class="mod-card-actions">
+                    <button class="btn btn-sm btn-primary" onclick={() => void openMod(item.mod)}>
+                      {t("查看详情")}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            {/each}
+          </div>
+        {/if}
+      {:else}
+        <div class="empty-browser recommend-empty">
+          <div class="empty-icon"><Icon name="spark" size={24} /></div>
+          <h3>{t("让 AI 帮你挑下一批 Mod")}</h3>
+          <p>
+            {t("选择一个实例，AI 会读取其中已装的 Mod 与插件来分析你的偏好，再搜索真实的 Nexus Mods 给出推荐与理由。")}
+          </p>
+        </div>
+      {/if}
+    </section>
   {:else if tab === "favorites"}
     <section class="panel panel-pad favorites-panel">
       <div class="section-title favorites-title">
@@ -3157,6 +3444,138 @@
     }
     .detail-hero {
       flex-direction: column;
+    }
+  }
+
+  .recommend-panel {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .recommend-hint {
+    margin: 0 0 14px;
+  }
+
+  .recommend-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .recommend-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .recommend-field .field-label {
+    margin-bottom: 0;
+  }
+
+  .recommend-model-empty {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 42px;
+    padding: 0 4px;
+  }
+
+  .recommend-request {
+    margin: 12px 0 0;
+  }
+
+  .recommend-textarea {
+    min-height: 70px;
+    padding: 10px 12px;
+    resize: vertical;
+    font-size: 12.5px;
+    line-height: 1.55;
+  }
+
+  .recommend-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 12px;
+  }
+
+  .recommend-meta {
+    font-size: 11px;
+  }
+
+  .recommend-analysis {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin-top: 16px;
+  }
+
+  .recommend-analysis-block {
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface-soft);
+  }
+
+  .recommend-analysis-block strong {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 620;
+  }
+
+  .recommend-analysis-block p {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.65;
+    white-space: pre-wrap;
+  }
+
+  .recommend-results-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 16px 0 10px;
+    font-size: 11.5px;
+  }
+
+  .recommend-reason {
+    margin: 2px 0 8px;
+    padding: 9px 11px;
+    border: 1px solid rgba(var(--accent-rgb), 0.26);
+    border-radius: 10px;
+    background: rgba(var(--accent-rgb), 0.07);
+  }
+
+  .recommend-reason strong {
+    display: block;
+    margin-bottom: 3px;
+    color: var(--accent);
+    font-size: 10.5px;
+    font-weight: 650;
+    letter-spacing: 0.04em;
+  }
+
+  .recommend-reason p {
+    margin: 0;
+    color: var(--text);
+    font-size: 12px;
+    line-height: 1.6;
+  }
+
+  .recommend-empty {
+    margin-top: 8px;
+  }
+
+  @media (max-width: 760px) {
+    .recommend-form,
+    .recommend-analysis {
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

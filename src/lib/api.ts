@@ -1,6 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { t } from "./i18n.svelte";
 import type {
+  AiChatResult,
+  AiConversation,
+  AiConversationSummary,
+  AiModelInfo,
+  AiProviderInput,
+  AiRecommendationResult,
+  AiSettingsView,
   ArchiveGroupChoice,
   ArchivePreview,
   BaseInfo,
@@ -268,7 +275,32 @@ export const api = {
   clearAutoBackups: (id: string) =>
     call<StorageCleanupResult>("clear_auto_backups", { id }),
   clearConflictCache: (id: string) =>
-    call<StorageCleanupResult>("clear_conflict_cache", { id })
+    call<StorageCleanupResult>("clear_conflict_cache", { id }),
+  aiGetSettings: () => call<AiSettingsView>("ai_get_settings"),
+  aiSaveProvider: (input: AiProviderInput) =>
+    call<AiSettingsView>("ai_save_provider", { input }),
+  aiDeleteProvider: (providerId: string) =>
+    call<AiSettingsView>("ai_delete_provider", { providerId }),
+  aiFetchModels: (providerId: string) =>
+    call<AiModelInfo[]>("ai_fetch_models", { providerId }),
+  aiSaveModels: (providerId: string, models: AiModelInfo[]) =>
+    call<AiSettingsView>("ai_save_models", { providerId, models }),
+  aiSetActiveModel: (model: string | null) =>
+    call<AiSettingsView>("ai_set_active_model", { model }),
+  aiListConversations: () => call<AiConversationSummary[]>("ai_list_conversations"),
+  aiGetConversation: (id: string) =>
+    call<AiConversation>("ai_get_conversation", { id }),
+  aiDeleteConversation: (id: string) => call<void>("ai_delete_conversation", { id }),
+  aiSendMessage: (params: {
+    conversationId?: string | null;
+    model?: string | null;
+    text: string;
+  }) => call<AiChatResult>("ai_send_message", params),
+  aiRecommendMods: (params: {
+    instanceId: string;
+    request?: string | null;
+    model?: string | null;
+  }) => call<AiRecommendationResult>("ai_recommend_mods", params)
 };
 
 export function errorText(error: unknown): string {

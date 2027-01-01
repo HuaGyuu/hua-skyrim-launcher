@@ -1,4 +1,5 @@
-mod archive;
+    mod ai;
+    mod archive;
 mod base;
 mod commands;
 mod conflicts;
@@ -188,6 +189,17 @@ pub fn run() {
             commands::clear_instance_logs,
             commands::clear_auto_backups,
             commands::clear_conflict_cache,
+            commands::ai_get_settings,
+            commands::ai_save_provider,
+            commands::ai_delete_provider,
+            commands::ai_fetch_models,
+            commands::ai_save_models,
+            commands::ai_set_active_model,
+            commands::ai_list_conversations,
+            commands::ai_get_conversation,
+            commands::ai_delete_conversation,
+            commands::ai_send_message,
+            commands::ai_recommend_mods,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
