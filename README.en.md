@@ -22,19 +22,19 @@ are never shared with other instances.
 
 The default look is a white base with a Skyrim blue accent. In Settings you can switch between the "Clear Sky" (light) and "Nightfall" (dark) themes, as well as five accent colors: blue, cyan, purple, gold, and rose. The interface is available in Simplified Chinese and English, and switching languages takes effect immediately.
 
-![Light home screen: latest save](docs/screenshots/home-light.png)
+![Light home screen: latest save](docs/screenshots/home.png)
 
-![Instance Mods page: Mod panel and file conflicts](docs/screenshots/instance-mods-light.png)
+![Instance Mods page: Mod panel and file conflicts](docs/screenshots/instance-mods.png)
 
-![Mod browser (Nexus Mods)](docs/screenshots/mod-browser-light.png)
+![Mod browser (Nexus Mods)](docs/screenshots/mod-browser.png)
 
-![AI assistant: conversation and tool calls](docs/screenshots/ai-chat-light.png)
+![AI assistant: conversation and tool calls](docs/screenshots/ai-chat.png)
 
-![Playtime statistics: daily playtime chart](docs/screenshots/play-stats-light.png)
+![Playtime statistics: daily playtime chart](docs/screenshots/play-stats.png)
 
-![Save details: character stats (Misc Stats)](docs/screenshots/save-stats-light.png)
+![Save details: character stats (Misc Stats)](docs/screenshots/save-stats.png)
 
-![Storage: disk usage and breakdown](docs/screenshots/storage-light.png)
+![Storage: disk usage and breakdown](docs/screenshots/storage.png)
 
 ## Features
 
