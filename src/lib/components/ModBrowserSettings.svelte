@@ -18,6 +18,7 @@
   let translationEngine = $state("microsoft");
   let translationTarget = $state("app");
   let translationModel = $state("");
+  let recommendModel = $state("");
   let autoTranslateList = $state(false);
   let autoTranslateDetail = $state(false);
   let microsoftRegion = $state("");
@@ -29,8 +30,10 @@
   let clearingCache = $state(false);
   let current = $state<ModBrowserSettings>(settings);
   let aiSettings = $state<AiSettingsView | null>(null);
+  let thinkingEffort = $state("auto");
   let aiSettingsError = $state("");
   let seenAiSettingsTick = 0;
+  const refreshedProviders = new Set<string>();
 
   const aiModelOptions = $derived.by(() => {
     const options: Array<{ value: string; label: string }> = [
@@ -48,6 +51,57 @@
   });
 
   const hasAiModels = $derived(aiModelOptions.length > 1);
+  const recommendModelOptions = $derived([
+    { value: "", label: t("选择推荐模型") },
+    ...aiModelOptions.filter((option) => option.value !== "")
+  ]);
+  const effortModel = $derived.by(() => {
+    const target = recommendModel || aiSettings?.activeModel || "";
+    if (!target) return null;
+    for (const provider of aiSettings?.providers ?? []) {
+      for (const model of provider.models) {
+        if (`${provider.id}::${model.id}` === target) return model;
+      }
+    }
+    return null;
+  });
+
+  const reasoningLevels = $derived.by(() => {
+    const declared = effortModel?.reasoningEfforts ?? [];
+    return declared.length > 0 ? declared : ["low", "medium", "high"];
+  });
+
+  const hasDeclaredReasoning = $derived((effortModel?.reasoningEfforts?.length ?? 0) > 0);
+
+  const thinkingOptions = $derived([
+    { value: "auto", label: t("自动") },
+    ...reasoningLevels.map((level) => ({ value: level, label: effortLabel(level) }))
+  ]);
+
+  const effectiveThinkingEffort = $derived(
+    thinkingOptions.some((option) => option.value === thinkingEffort) ? thinkingEffort : "auto"
+  );
+
+  function effortLabel(level: string): string {
+    switch (level) {
+      case "none":
+        return t("关闭");
+      case "minimal":
+        return t("最低");
+      case "low":
+        return t("低");
+      case "medium":
+        return t("中");
+      case "high":
+        return t("高");
+      case "xhigh":
+        return t("超高");
+      case "max":
+        return t("最高");
+      default:
+        return level;
+    }
+  }
 
   $effect(() => {
     current = settings;
@@ -55,6 +109,7 @@
     translationEngine = settings.translationEngine;
     translationTarget = settings.translationTarget;
     translationModel = settings.translationModel ?? "";
+    recommendModel = settings.recommendModel ?? "";
     autoTranslateList = settings.autoTranslateList;
     autoTranslateDetail = settings.autoTranslateDetail;
     microsoftRegion = settings.microsoftRegion;
@@ -74,9 +129,41 @@
   async function loadAiSettings() {
     try {
       aiSettings = await api.aiGetSettings();
+      thinkingEffort = aiSettings.thinkingEffort || "auto";
       aiSettingsError = "";
+      void refreshMissingModelMetadata();
     } catch (error) {
       aiSettingsError = errorText(error);
+    }
+  }
+
+  /** 旧配置没有保存模型档位；从供应商模型列表补拉一次并写回。 */
+  async function refreshMissingModelMetadata() {
+    const current = aiSettings;
+    if (!current) return;
+    const pending = current.providers.filter(
+      (provider) =>
+        !refreshedProviders.has(provider.id) &&
+        provider.models.some((model) => (model.reasoningEfforts?.length ?? 0) === 0)
+    );
+    for (const provider of pending) {
+      refreshedProviders.add(provider.id);
+      try {
+        await api.aiFetchModels(provider.id);
+        aiSettings = await api.aiGetSettings();
+      } catch {
+        // 离线或供应商未提供档位信息时保留通用档位。
+      }
+    }
+  }
+
+  async function changeThinkingEffort(value: string) {
+    try {
+      aiSettings = await api.aiSetThinkingEffort(value || "auto");
+      thinkingEffort = aiSettings.thinkingEffort || "auto";
+      aiAssistant.notifySettingsChanged();
+    } catch (error) {
+      toast.error(errorText(error), t("设置思考强度失败"));
     }
   }
 
@@ -90,7 +177,14 @@
     saving = true;
     const chosenModel = translationModel.trim();
     const modelKnown =
-      !chosenModel || aiModelOptions.some((option) => option.value === chosenModel);
+      !chosenModel ||
+      !aiSettings ||
+      aiModelOptions.some((option) => option.value === chosenModel);
+    const chosenRecommend = recommendModel.trim();
+    const recommendKnown =
+      !chosenRecommend ||
+      !aiSettings ||
+      recommendModelOptions.some((option) => option.value === chosenRecommend);
     try {
       const updated = await api.saveModBrowserSettings({
         downloadDir: current.downloadDir ?? null,
@@ -99,6 +193,7 @@
         translationEngine,
         translationTarget,
         translationModel: modelKnown ? chosenModel : "",
+        recommendModel: recommendKnown ? chosenRecommend : "",
         autoTranslateList,
         autoTranslateDetail,
         nexusApiKey: nexusKey.trim() || null,
@@ -217,6 +312,53 @@
 
   <section class="panel panel-pad">
     <div class="section-title">
+      <h3>{t("AI 调用")}</h3>
+    </div>
+    <div class="form-row">
+      <label class="field-label" for="ai-thinking-effort">{t("思考强度")}</label>
+      <Select
+        id="ai-thinking-effort"
+        variant="input"
+        ariaLabel={t("思考强度")}
+        value={effectiveThinkingEffort}
+        options={thinkingOptions}
+        onValueChange={(value) => void changeThinkingEffort(value)}
+      />
+    </div>
+    <p class="hint">
+      {t("聊天、AI 推荐与 AI 翻译共用此设置。")}
+      {hasDeclaredReasoning
+        ? t("档位来自供应商返回的模型信息。")
+        : t("当前模型未声明可选档位，暂用通用档位。")}
+    </p>
+    <div class="form-row">
+      <label class="field-label" for="recommend-ai-model">{t("推荐模型")}</label>
+      {#if hasAiModels}
+        <Select
+          id="recommend-ai-model"
+          variant="input"
+          ariaLabel={t("推荐模型")}
+          bind:value={recommendModel}
+          options={recommendModelOptions}
+        />
+      {:else}
+        <div class="row-actions">
+          <span class="hint">{aiSettingsError || t("还没有可用的 AI 模型。")}</span>
+          <button
+            class="btn btn-sm btn-primary"
+            type="button"
+            onclick={() => aiAssistant.openSettings()}
+          >
+            <Icon name="spark" size={14} />{t("配置 AI 模型")}
+          </button>
+        </div>
+      {/if}
+    </div>
+    <p class="hint">{t("Mod 浏览的「AI 推荐」页会使用这个模型。")}</p>
+  </section>
+
+  <section class="panel panel-pad">
+    <div class="section-title">
       <h3>{t("翻译")}</h3>
       <span class="tag" class:success={current.translationUsage.microsoft + current.translationUsage.deepl + (current.translationUsage.ai ?? 0) > 0}>
         {t("本月已翻译 {0} 字符", [
@@ -326,7 +468,7 @@
             <button
               class="btn btn-sm btn-primary"
               type="button"
-              onclick={() => aiAssistant.openDrawer("settings")}
+              onclick={() => aiAssistant.openSettings()}
             >
               <Icon name="spark" size={14} />{t("配置 AI 模型")}
             </button>

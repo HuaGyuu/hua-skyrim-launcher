@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { t } from "./i18n.svelte";
 import type {
   AiChatResult,
@@ -8,6 +8,7 @@ import type {
   AiProviderInput,
   AiRecommendationResult,
   AiSettingsView,
+  AiStreamPayload,
   ArchiveGroupChoice,
   ArchivePreview,
   BaseInfo,
@@ -283,10 +284,14 @@ export const api = {
     call<AiSettingsView>("ai_delete_provider", { providerId }),
   aiFetchModels: (providerId: string) =>
     call<AiModelInfo[]>("ai_fetch_models", { providerId }),
+  aiFetchModelsPreview: (input: AiProviderInput) =>
+    call<AiModelInfo[]>("ai_fetch_models_preview", { input }),
   aiSaveModels: (providerId: string, models: AiModelInfo[]) =>
     call<AiSettingsView>("ai_save_models", { providerId, models }),
   aiSetActiveModel: (model: string | null) =>
     call<AiSettingsView>("ai_set_active_model", { model }),
+  aiSetThinkingEffort: (effort: string | null) =>
+    call<AiSettingsView>("ai_set_thinking_effort", { effort }),
   aiListConversations: () => call<AiConversationSummary[]>("ai_list_conversations"),
   aiGetConversation: (id: string) =>
     call<AiConversation>("ai_get_conversation", { id }),
@@ -296,11 +301,19 @@ export const api = {
     model?: string | null;
     text: string;
   }) => call<AiChatResult>("ai_send_message", params),
-  aiRecommendMods: (params: {
-    instanceId: string;
-    request?: string | null;
+  aiSendMessageStream: (params: {
+    conversationId?: string | null;
     model?: string | null;
-  }) => call<AiRecommendationResult>("ai_recommend_mods", params)
+    text: string;
+    onEvent: (event: AiStreamPayload) => void;
+  }) => {
+    const { onEvent, ...args } = params;
+    const channel = new Channel<AiStreamPayload>();
+    channel.onmessage = onEvent;
+    return call<AiChatResult>("ai_send_message_stream", { ...args, onEvent: channel });
+  },
+  aiRecommendMods: (params: { request?: string | null }) =>
+    call<AiRecommendationResult>("ai_recommend_mods", params)
 };
 
 export function errorText(error: unknown): string {

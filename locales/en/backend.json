@@ -456,5 +456,17 @@
   "AI 模型引用格式不正确": "Incorrect AI model reference format",
   "AI 推荐": "AI Recommendations",
   "AI 未返回可用的 Mod 推荐": "AI did not return any usable Mod recommendations",
-  "AI 响应格式异常：{}": "AI response format error: {}"
+  "AI 响应格式异常：{}": "AI response format error: {}",
+  "不支持的 API 协议：{}": "Unsupported API protocol: {}",
+  "供应商接口地址需要以 http:// 或 https:// 开头": "The provider endpoint URL must start with http:// or https://",
+  "请先在 Mod 浏览设置中选择 AI 推荐模型": "Please select an AI recommendation model in the Mod browser settings first",
+  "AI 返回的翻译结果数量不匹配": "The AI translation result count does not match",
+  "AI 请求失败（{}）：{}": "AI request failed ({}): {}",
+  "Provider ID 需以小写字母开头，只能包含小写字母、数字、- 和 _，且不超过 40 个字符": "Provider ID must start with a lowercase letter and contain only lowercase letters, digits, - and _, up to 40 characters",
+  "Provider ID「{}」已存在": "Provider ID \"{}\" already exists",
+  "不支持的思考强度：{}": "Unsupported thinking effort: {}",
+  "搜索线程异常": "Search worker failed",
+  "AI 返回了空响应": "The AI returned an empty response",
+  "AI 请求失败：{}": "AI request failed: {}",
+  "Nexus 搜索没有返回候选 Mod": "Nexus search returned no candidate mods"
 }

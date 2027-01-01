@@ -649,6 +649,7 @@ export type ModBrowserSettings = {
   translationEngine: string;
   translationTarget: string;
   translationModel: string | null;
+  recommendModel: string | null;
   autoTranslateList: boolean;
   autoTranslateDetail: boolean;
   hasNexusKey: boolean;
@@ -668,6 +669,7 @@ export type ModBrowserSettingsInput = {
   translationEngine: string;
   translationTarget: string;
   translationModel?: string | null;
+  recommendModel?: string | null;
   autoTranslateList: boolean;
   autoTranslateDetail: boolean;
   nexusApiKey?: string | null;
@@ -814,12 +816,15 @@ export type AiModelInfo = {
   name: string;
   contextLength: number | null;
   maxOutput: number | null;
+  /** 供应商模型信息中声明的思考强度档位；为空时前端使用通用 low/medium/high。 */
+  reasoningEfforts?: string[];
 };
 
 export type AiProviderView = {
   id: string;
   name: string;
   baseUrl: string;
+  protocol: string;
   hasKey: boolean;
   keyHint: string | null;
   models: AiModelInfo[];
@@ -828,13 +833,24 @@ export type AiProviderView = {
 export type AiSettingsView = {
   providers: AiProviderView[];
   activeModel: string | null;
+  thinkingEffort: string;
 };
 
 export type AiProviderInput = {
   id?: string | null;
+  providerId?: string | null;
   name: string;
   baseUrl: string;
+  protocol?: string | null;
+  models?: AiModelInfo[] | null;
   apiKey?: string | null;
+};
+
+export type AiUsage = {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+  cachedTokens: number;
 };
 
 export type AiChatMessage = {
@@ -844,6 +860,14 @@ export type AiChatMessage = {
   createdAt: number;
   model?: string | null;
   toolSummary: string[];
+  reasoning?: string;
+  usage?: AiUsage | null;
+};
+
+export type AiStreamPayload = {
+  kind: "content" | "reasoning" | "reset" | "tool";
+  delta?: string;
+  label?: string;
 };
 
 export type AiConversation = {
@@ -868,6 +892,7 @@ export type AiChatResult = {
   conversation: AiConversation;
   reply: string;
   toolCalls: string[];
+  usage?: AiUsage | null;
 };
 
 export type AiRecommendedMod = {
@@ -876,6 +901,9 @@ export type AiRecommendedMod = {
 };
 
 export type AiRecommendationResult = {
+  mode: "auto" | "request" | string;
+  instances: string[];
+  favoriteCount?: number;
   profile: string;
   summary: string;
   request: string;

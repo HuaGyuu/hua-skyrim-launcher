@@ -13,7 +13,7 @@ use crate::store::Store;
 use crate::util::{new_id, now_ms, read_json, write_json};
 
 const CONFIG_FILE: &str = "ai.json";
-const SYSTEM_PROMPT: &str = "你是「花际启动器」内置的 AI 助手，服务于《上古卷轴5：天际特别版》的 Mod 管理与启动器使用。你可以调用工具读取启动器的真实数据（实例、Mod、存档、统计、存储占用、错误日志、Mod 浏览设置），并在用户明确要求时修改启动器配置（实例名称与主题色、存档备份设置、Mod 启用状态与顺序、Mod 浏览与翻译设置）。回答默认使用简体中文，也可跟随用户使用的语言。涉及实例、Mod、存档或统计数据时必须先调用工具，不要编造。执行修改前先用一句话说明将要做什么；不要执行破坏性操作。工具返回错误时向用户解释原因并给出可行建议。回答应简洁、具体、可操作。";
+const SYSTEM_PROMPT: &str = "你是「花际启动器」内置的 AI 助手，服务于《上古卷轴5：天际特别版》的 Mod 管理与启动器使用。你可以调用工具读取启动器的真实数据（实例、Mod、存档、统计、存储占用、错误日志、Mod 浏览设置），并在用户明确要求时修改启动器配置（实例名称与主题色、存档备份设置、Mod 启用状态与顺序、Mod 浏览与翻译设置）。回答默认使用简体中文，也可跟随用户使用的语言。涉及实例、Mod、存档或统计数据时必须先调用工具，不要编造。执行修改前先用一句话说明将要做什么；不要执行破坏性操作。工具返回错误时向用户解释原因并给出可行建议。用户明确要求成人/NSFW 类 Mod 时，调用 search_nexus_mods 要传 includeAdult=true，并优先选择真正的成人内容，不要用普通随从或剧情 Mod 充数。回答应简洁、具体、可操作。";
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -22,6 +22,72 @@ struct AiConfig {
     providers: Vec<AiProvider>,
     #[serde(default)]
     active_model: Option<String>,
+    /// 思考强度：auto / none / minimal / low / medium / high / xhigh / max，
+    /// 聊天、推荐与翻译共用；具体模型支持哪些档位由供应商的模型信息决定。
+    #[serde(default)]
+    thinking_effort: Option<String>,
+}
+
+fn normalize_thinking_effort(input: Option<&str>) -> AppResult<String> {
+    let value = input.map(str::trim).filter(|value| !value.is_empty()).unwrap_or("auto");
+    if value.eq_ignore_ascii_case("auto") {
+        return Ok("auto".to_string());
+    }
+    normalize_effort_token(value)
+        .map(str::to_string)
+        .ok_or_else(|| AppError::msg(crate::tr!("不支持的思考强度：{}", value)))
+}
+
+fn thinking_effort_of(config: &AiConfig) -> String {
+    normalize_thinking_effort(config.thinking_effort.as_deref()).unwrap_or_else(|_| "auto".to_string())
+}
+
+/// Canonical reasoning-effort tokens. Providers may name the levels slightly
+/// differently, so aliases are folded into these values.
+fn normalize_effort_token(input: &str) -> Option<&'static str> {
+    match input.trim().to_ascii_lowercase().as_str() {
+        "none" | "off" | "disabled" => Some("none"),
+        "minimal" | "min" => Some("minimal"),
+        "low" => Some("low"),
+        "medium" | "med" => Some("medium"),
+        "high" => Some("high"),
+        "xhigh" | "x-high" | "extra-high" | "extra_high" => Some("xhigh"),
+        "max" | "maximum" => Some("max"),
+        _ => None,
+    }
+}
+
+/// Levels used when a provider's model list does not declare any. Keeping the
+/// previous low/medium/high fallback avoids taking effort control away from
+/// OpenAI/Anthropic/Gemini endpoints that omit this metadata.
+fn fallback_reasoning_efforts() -> Vec<String> {
+    vec!["low".to_string(), "medium".to_string(), "high".to_string()]
+}
+
+fn supported_reasoning_efforts(model: &AiModelInfo) -> Vec<String> {
+    if model.reasoning_efforts.is_empty() {
+        fallback_reasoning_efforts()
+    } else {
+        model.reasoning_efforts.clone()
+    }
+}
+
+/// The configured effort only applies when the selected model supports it;
+/// otherwise the request falls back to "auto" instead of sending an invalid
+/// value to the provider.
+fn thinking_effort_for_model(model: &AiModelInfo, configured: &str) -> String {
+    if configured == "auto" {
+        return "auto".to_string();
+    }
+    if supported_reasoning_efforts(model).iter().any(|level| level == configured) {
+        configured.to_string()
+    } else {
+        "auto".to_string()
+    }
+}
+
+fn default_protocol() -> String {
+    "openai".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -33,6 +99,9 @@ struct AiProvider {
     name: String,
     #[serde(default)]
     base_url: String,
+    /// `openai`, `anthropic` or `gemini`.
+    #[serde(default = "default_protocol")]
+    protocol: String,
     #[serde(default)]
     models: Vec<AiModelInfo>,
 }
@@ -47,6 +116,27 @@ pub struct AiModelInfo {
     pub context_length: Option<u64>,
     #[serde(default)]
     pub max_output: Option<u64>,
+    /// Reasoning-effort levels declared by the provider's model list (for
+    /// example `reasoning_levels` or `supported_reasoning_levels`). Empty means
+    /// the provider did not declare any; the UI and backend then use the
+    /// legacy low/medium/high fallback.
+    #[serde(default)]
+    pub reasoning_efforts: Vec<String>,
+}
+
+/// Token usage reported by the last model response. `cached_tokens` is the
+/// part of `prompt_tokens` served from the provider's prompt cache.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct AiUsage {
+    #[serde(default)]
+    pub prompt_tokens: u64,
+    #[serde(default)]
+    pub completion_tokens: u64,
+    #[serde(default)]
+    pub total_tokens: u64,
+    #[serde(default)]
+    pub cached_tokens: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -55,6 +145,7 @@ pub struct AiProviderView {
     pub id: String,
     pub name: String,
     pub base_url: String,
+    pub protocol: String,
     pub has_key: bool,
     pub key_hint: Option<String>,
     pub models: Vec<AiModelInfo>,
@@ -65,14 +156,23 @@ pub struct AiProviderView {
 pub struct AiSettingsView {
     pub providers: Vec<AiProviderView>,
     pub active_model: Option<String>,
+    pub thinking_effort: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AiProviderInput {
     pub id: Option<String>,
+    /// Provider ID chosen when creating a provider. Empty lets the backend
+    /// generate one; editing keeps the existing ID.
+    #[serde(default)]
+    pub provider_id: Option<String>,
     pub name: String,
     pub base_url: String,
+    #[serde(default)]
+    pub protocol: Option<String>,
+    #[serde(default)]
+    pub models: Option<Vec<AiModelInfo>>,
     /// None = keep the existing key, Some("") = clear, Some(value) = replace.
     pub api_key: Option<String>,
 }
@@ -88,6 +188,11 @@ pub struct AiChatMessage {
     pub model: Option<String>,
     #[serde(default)]
     pub tool_summary: Vec<String>,
+    /// 模型在回答前输出的思考过程，仅用于界面展示。
+    #[serde(default)]
+    pub reasoning: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<AiUsage>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -119,6 +224,8 @@ pub struct AiChatResult {
     pub conversation: AiConversation,
     pub reply: String,
     pub tool_calls: Vec<String>,
+    #[serde(default)]
+    pub usage: Option<AiUsage>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -132,11 +239,26 @@ pub struct AiRecommendedMod {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiRecommendationResult {
+    /// `auto` analyzes every instance; `request` follows only the user's text.
+    pub mode: String,
+    pub instances: Vec<String>,
     pub profile: String,
     pub summary: String,
     pub request: String,
     pub model: String,
+    /// Number of distinct favorite Mods included in auto analysis.
+    #[serde(default)]
+    pub favorite_count: usize,
     pub items: Vec<AiRecommendedMod>,
+}
+
+/// Events emitted while a chat reply is streaming to the UI.
+pub enum AiStreamEvent {
+    Content(String),
+    Reasoning(String),
+    /// A tool round finished; the pending answer restarts with the final reply.
+    Reset,
+    Tool(String),
 }
 
 fn config_path(root: &Path) -> PathBuf {
@@ -186,15 +308,30 @@ pub fn settings_view(root: &Path) -> AiSettingsView {
             id: provider.id.clone(),
             name: provider.name.clone(),
             base_url: provider.base_url.clone(),
+            protocol: if provider.protocol.is_empty() {
+                default_protocol()
+            } else {
+                provider.protocol.clone()
+            },
             has_key: provider_key(root, &provider.id).is_some(),
             key_hint: secrets::mask_secret(root, &key_name(&provider.id)),
             models: provider.models.clone(),
         })
         .collect();
+    let thinking_effort = thinking_effort_of(&config);
     AiSettingsView {
         providers,
         active_model: config.active_model,
+        thinking_effort,
     }
+}
+
+pub fn set_thinking_effort(root: &Path, effort: Option<&str>) -> AppResult<AiSettingsView> {
+    let value = normalize_thinking_effort(effort)?;
+    let mut config = load_config(root);
+    config.thinking_effort = Some(value);
+    save_config(root, &config)?;
+    Ok(settings_view(root))
 }
 
 fn find_model<'a>(config: &'a AiConfig, reference: &str) -> AppResult<(&'a AiProvider, &'a AiModelInfo)> {
@@ -214,8 +351,73 @@ fn find_model<'a>(config: &'a AiConfig, reference: &str) -> AppResult<(&'a AiPro
     Ok((provider, model))
 }
 
+#[cfg(test)]
 fn model_reference(provider_id: &str, model_id: &str) -> String {
     format!("{provider_id}::{model_id}")
+}
+
+fn normalize_protocol(input: Option<&str>) -> AppResult<String> {
+    match input.map(str::trim).filter(|value| !value.is_empty()).unwrap_or("openai") {
+        "openai" => Ok("openai".to_string()),
+        "anthropic" => Ok("anthropic".to_string()),
+        "gemini" => Ok("gemini".to_string()),
+        other => Err(AppError::msg(crate::tr!("不支持的 API 协议：{}", other))),
+    }
+}
+
+fn normalize_provider_id(input: &str) -> AppResult<String> {
+    let value = input.trim();
+    let mut chars = value.chars();
+    let valid_start = chars.next().is_some_and(|ch| ch.is_ascii_lowercase());
+    let valid_rest = chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-' || ch == '_');
+    if !valid_start || !valid_rest || value.len() > 40 {
+        return Err(AppError::msg(crate::tr!(
+            "Provider ID 需以小写字母开头，只能包含小写字母、数字、- 和 _，且不超过 40 个字符"
+        )));
+    }
+    Ok(value.to_string())
+}
+
+fn normalize_models(models: Vec<AiModelInfo>) -> AppResult<Vec<AiModelInfo>> {
+    let mut seen: BTreeMap<String, AiModelInfo> = BTreeMap::new();
+    for model in models {
+        let id = model.id.trim();
+        if id.is_empty() {
+            return Err(AppError::msg(crate::tr!("请填写模型 ID")));
+        }
+        if id.len() > 300 {
+            return Err(AppError::msg(crate::tr!("模型 ID 过长")));
+        }
+        let name = if model.name.trim().is_empty() {
+            id.to_string()
+        } else {
+            model.name.trim().to_string()
+        };
+        seen.insert(
+            id.to_string(),
+            AiModelInfo {
+                id: id.to_string(),
+                name,
+                context_length: model.context_length.filter(|value| *value > 0),
+                max_output: model.max_output.filter(|value| *value > 0),
+                reasoning_efforts: normalize_effort_list(model.reasoning_efforts),
+            },
+        );
+    }
+    Ok(seen.into_values().collect())
+}
+
+fn normalize_effort_list(values: Vec<String>) -> Vec<String> {
+    let mut result: Vec<String> = Vec::new();
+    for raw in values {
+        let Some(token) = normalize_effort_token(&raw) else {
+            continue;
+        };
+        if !result.iter().any(|existing| existing == token) {
+            result.push(token.to_string());
+        }
+    }
+    result
 }
 
 pub fn save_provider(root: &Path, input: AiProviderInput) -> AppResult<AiSettingsView> {
@@ -227,6 +429,11 @@ pub fn save_provider(root: &Path, input: AiProviderInput) -> AppResult<AiSetting
         return Err(AppError::msg(crate::tr!("供应商名称不能超过 60 个字符")));
     }
     let base_url = normalize_base_url(&input.base_url)?;
+    let protocol = normalize_protocol(input.protocol.as_deref())?;
+    let models = match input.models {
+        Some(models) => Some(normalize_models(models)?),
+        None => None,
+    };
     let mut config = load_config(root);
     let existing = input
         .id
@@ -237,15 +444,29 @@ pub fn save_provider(root: &Path, input: AiProviderInput) -> AppResult<AiSetting
             let provider = &mut config.providers[index];
             provider.name = name.to_string();
             provider.base_url = base_url;
+            provider.protocol = protocol;
+            if let Some(models) = models.clone() {
+                provider.models = models;
+            }
             provider.id.clone()
         }
         None => {
-            let id = new_id("p");
+            let id = match input.provider_id.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+                Some(value) => {
+                    let id = normalize_provider_id(value)?;
+                    if config.providers.iter().any(|provider| provider.id == id) {
+                        return Err(AppError::msg(crate::tr!("Provider ID「{}」已存在", id)));
+                    }
+                    id
+                }
+                None => new_id("p"),
+            };
             config.providers.push(AiProvider {
                 id: id.clone(),
                 name: name.to_string(),
                 base_url,
-                models: Vec::new(),
+                protocol,
+                models: models.unwrap_or_default(),
             });
             id
         }
@@ -257,6 +478,14 @@ pub fn save_provider(root: &Path, input: AiProviderInput) -> AppResult<AiSetting
             &key_name(&provider_id),
             if trimmed.is_empty() { None } else { Some(trimmed) },
         )?;
+    }
+    let valid_active = config
+        .active_model
+        .as_deref()
+        .map(|reference| find_model(&config, reference).is_ok())
+        .unwrap_or(false);
+    if !valid_active {
+        config.active_model = None;
     }
     save_config(root, &config)?;
     Ok(settings_view(root))
@@ -272,6 +501,22 @@ pub fn delete_provider(root: &Path, provider_id: &str) -> AppResult<AiSettingsVi
     if let Some(active) = config.active_model.clone() {
         if active.starts_with(&format!("{provider_id}::")) {
             config.active_model = None;
+        }
+    }
+    let store = Store::new(root.to_path_buf());
+    if let Ok(mut mod_config) = store.mod_browser_config() {
+        let prefix = format!("{provider_id}::");
+        let mut changed = false;
+        if mod_config.translation_model.as_deref().is_some_and(|value| value.starts_with(&prefix)) {
+            mod_config.translation_model = None;
+            changed = true;
+        }
+        if mod_config.recommend_model.as_deref().is_some_and(|value| value.starts_with(&prefix)) {
+            mod_config.recommend_model = None;
+            changed = true;
+        }
+        if changed {
+            let _ = store.save_mod_browser_config(mod_config);
         }
     }
     let _ = secrets::set_secret(root, &key_name(provider_id), None);
@@ -331,7 +576,99 @@ fn model_info_from_value(item: &Value) -> Option<AiModelInfo> {
         name,
         context_length,
         max_output,
+        reasoning_efforts: reasoning_efforts_from_value(item),
     })
+}
+
+fn push_effort(out: &mut Vec<String>, raw: &str) {
+    let Some(token) = normalize_effort_token(raw) else {
+        return;
+    };
+    if !out.iter().any(|existing| existing == token) {
+        out.push(token.to_string());
+    }
+}
+
+fn collect_effort_values(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::Array(items) => {
+            for item in items {
+                match item {
+                    Value::String(raw) => push_effort(out, raw),
+                    Value::Object(_) => {
+                        let mut found = false;
+                        for key in ["effort", "level", "value", "name", "id"] {
+                            if let Some(raw) = item.get(key).and_then(Value::as_str) {
+                                push_effort(out, raw);
+                                found = true;
+                                break;
+                            }
+                            if let Some(nested) = item.get(key).filter(|value| !value.is_string()) {
+                                let before = out.len();
+                                collect_effort_values(nested, out);
+                                if out.len() > before {
+                                    found = true;
+                                    break;
+                                }
+                            }
+                        }
+                        let _ = found;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Value::String(raw) => {
+            for token in raw.split([',', ';', '/', ' ']) {
+                push_effort(out, token);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Reads declared reasoning-effort levels from the many shapes providers use:
+/// top-level lists (strings or objects such as `{ "effort": "high" }`) and
+/// nested capability objects. Unknown tokens are ignored.
+fn reasoning_efforts_from_value(item: &Value) -> Vec<String> {
+    let mut efforts: Vec<String> = Vec::new();
+    for key in [
+        "reasoning_levels",
+        "supported_reasoning_levels",
+        "reasoning_efforts",
+        "supported_reasoning_efforts",
+        "thinking_levels",
+        "supported_thinking_levels",
+        "thinking_efforts",
+        "effort_levels",
+        "supported_effort_levels",
+    ] {
+        if let Some(value) = item.get(key) {
+            collect_effort_values(value, &mut efforts);
+        }
+    }
+    if efforts.is_empty() {
+        for pointer in [
+            "/capabilities/effort/levels",
+            "/capabilities/effort/supported",
+            "/capabilities/reasoning/efforts",
+            "/capabilities/reasoning/levels",
+            "/capabilities/thinking/efforts",
+            "/capabilities/thinking/levels",
+            "/capabilities/thinking/effort/levels",
+            "/reasoning/efforts",
+            "/reasoning/levels",
+            "/thinking/efforts",
+            "/thinking/levels",
+            "/thinking/effort/levels",
+        ] {
+            if let Some(value) = item.pointer(pointer) {
+                collect_effort_values(value, &mut efforts);
+            }
+        }
+    }
+    efforts.truncate(12);
+    efforts
 }
 
 fn parse_models_response(value: &Value) -> Vec<AiModelInfo> {
@@ -350,18 +687,90 @@ fn parse_models_response(value: &Value) -> Vec<AiModelInfo> {
     seen.into_values().collect()
 }
 
-pub fn fetch_models(root: &Path, provider_id: &str) -> AppResult<Vec<AiModelInfo>> {
-    let config = load_config(root);
-    let provider = config
-        .providers
-        .iter()
-        .find(|provider| provider.id == provider_id)
-        .ok_or_else(|| AppError::msg(crate::tr!("AI 供应商不存在，可能已被删除")))?;
-    let url = format!("{}/models", provider.base_url.trim_end_matches('/'));
-    let mut headers: Vec<(String, String)> = vec![("Accept".into(), "application/json".into())];
-    if let Some(key) = provider_key(root, provider_id) {
-        headers.push(("Authorization".into(), format!("Bearer {key}")));
+fn parse_gemini_models_response(value: &Value) -> Vec<AiModelInfo> {
+    let items = value
+        .get("models")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut seen: BTreeMap<String, AiModelInfo> = BTreeMap::new();
+    for item in items {
+        let raw = item.get("name").and_then(Value::as_str).unwrap_or("").trim();
+        let id = raw.strip_prefix("models/").unwrap_or(raw);
+        if id.is_empty() {
+            continue;
+        }
+        let name = item
+            .get("displayName")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(id)
+            .to_string();
+        seen.entry(id.to_string()).or_insert(AiModelInfo {
+            id: id.to_string(),
+            name,
+            context_length: num_field(&item, &["inputTokenLimit", "contextLength"]),
+            max_output: num_field(&item, &["outputTokenLimit", "maxOutputTokens"]),
+            reasoning_efforts: reasoning_efforts_from_value(&item),
+        });
     }
+    seen.into_values().collect()
+}
+
+fn anthropic_base(base_url: &str) -> String {
+    let trimmed = base_url.trim_end_matches('/');
+    let trimmed = trimmed.strip_suffix("/messages").unwrap_or(trimmed);
+    if trimmed.ends_with("/v1") {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}/v1")
+    }
+}
+
+fn gemini_base(base_url: &str) -> String {
+    let trimmed = base_url.trim_end_matches('/');
+    let trimmed = trimmed.strip_suffix("/models").unwrap_or(trimmed);
+    if trimmed.ends_with("/v1beta") || trimmed.ends_with("/v1") || trimmed.ends_with("/v1alpha") {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}/v1beta")
+    }
+}
+
+fn list_models_for(provider: &AiProvider, key: Option<&str>) -> AppResult<Vec<AiModelInfo>> {
+    let base = provider.base_url.trim_end_matches('/');
+    let protocol = if provider.protocol.is_empty() {
+        "openai"
+    } else {
+        provider.protocol.as_str()
+    };
+    let (url, headers) = match protocol {
+        "anthropic" => {
+            let mut headers: Vec<(String, String)> = vec![
+                ("Accept".into(), "application/json".into()),
+                ("anthropic-version".into(), "2023-06-01".into()),
+            ];
+            if let Some(key) = key {
+                headers.push(("x-api-key".into(), key.to_string()));
+            }
+            (format!("{}/models?limit=1000", anthropic_base(base)), headers)
+        }
+        "gemini" => {
+            let mut headers: Vec<(String, String)> = vec![("Accept".into(), "application/json".into())];
+            if let Some(key) = key {
+                headers.push(("x-goog-api-key".into(), key.to_string()));
+            }
+            (format!("{}/models?pageSize=1000", gemini_base(base)), headers)
+        }
+        _ => {
+            let mut headers: Vec<(String, String)> = vec![("Accept".into(), "application/json".into())];
+            if let Some(key) = key {
+                headers.push(("Authorization".into(), format!("Bearer {key}")));
+            }
+            (format!("{base}/models"), headers)
+        }
+    };
     let response = http::request("GET", &url, &headers, None, 40)?;
     let text = response.text();
     if !(200..300).contains(&response.status) {
@@ -374,11 +783,84 @@ pub fn fetch_models(root: &Path, provider_id: &str) -> AppResult<Vec<AiModelInfo
     let value: Value = serde_json::from_str(&text).map_err(|_| {
         AppError::msg(crate::tr!("AI 响应格式异常：{}", error_excerpt(&text)))
     })?;
-    let models = parse_models_response(&value);
+    let models = if protocol == "gemini" {
+        let parsed = parse_gemini_models_response(&value);
+        if parsed.is_empty() {
+            parse_models_response(&value)
+        } else {
+            parsed
+        }
+    } else {
+        parse_models_response(&value)
+    };
     if models.is_empty() {
         return Err(AppError::msg(crate::tr!("供应商没有返回任何模型")));
     }
     Ok(models)
+}
+
+pub fn fetch_models(root: &Path, provider_id: &str) -> AppResult<Vec<AiModelInfo>> {
+    let mut config = load_config(root);
+    let provider = config
+        .providers
+        .iter()
+        .find(|provider| provider.id == provider_id)
+        .ok_or_else(|| AppError::msg(crate::tr!("AI 供应商不存在，可能已被删除")))?
+        .clone();
+    let key = provider_key(root, provider_id);
+    let models = list_models_for(&provider, key.as_deref())?;
+    // Refresh stored capability metadata (context window, output limit,
+    // reasoning levels) from the provider's model list so effort presets are
+    // read from real capabilities instead of staying at old hard-coded values.
+    if let Some(stored) = config.providers.iter_mut().find(|item| item.id == provider_id) {
+        let mut changed = false;
+        for model in &mut stored.models {
+            let Some(fetched) = models.iter().find(|item| item.id == model.id) else {
+                continue;
+            };
+            if fetched.context_length.is_some() && fetched.context_length != model.context_length {
+                model.context_length = fetched.context_length;
+                changed = true;
+            }
+            if fetched.max_output.is_some() && fetched.max_output != model.max_output {
+                model.max_output = fetched.max_output;
+                changed = true;
+            }
+            if !fetched.reasoning_efforts.is_empty()
+                && fetched.reasoning_efforts != model.reasoning_efforts
+            {
+                model.reasoning_efforts = fetched.reasoning_efforts.clone();
+                changed = true;
+            }
+        }
+        if changed {
+            save_config(root, &config)?;
+        }
+    }
+    Ok(models)
+}
+
+/// Fetches models for a provider form before it is saved. An empty API key
+/// falls back to the stored key when editing an existing provider.
+pub fn fetch_models_preview(root: &Path, input: AiProviderInput) -> AppResult<Vec<AiModelInfo>> {
+    let base_url = normalize_base_url(&input.base_url)?;
+    let protocol = normalize_protocol(input.protocol.as_deref())?;
+    let key = match input.api_key.as_deref() {
+        Some(value) if !value.trim().is_empty() => Some(value.trim().to_string()),
+        Some(_) => None,
+        None => input
+            .id
+            .as_deref()
+            .and_then(|id| provider_key(root, id)),
+    };
+    let provider = AiProvider {
+        id: String::new(),
+        name: input.name,
+        base_url,
+        protocol,
+        models: Vec::new(),
+    };
+    list_models_for(&provider, key.as_deref())
 }
 
 pub fn save_models(
@@ -394,31 +876,7 @@ pub fn save_models(
     else {
         return Err(AppError::msg(crate::tr!("AI 供应商不存在，可能已被删除")));
     };
-    let mut seen: BTreeMap<String, AiModelInfo> = BTreeMap::new();
-    for model in models {
-        let id = model.id.trim();
-        if id.is_empty() {
-            return Err(AppError::msg(crate::tr!("请填写模型 ID")));
-        }
-        if id.len() > 300 {
-            return Err(AppError::msg(crate::tr!("模型 ID 过长")));
-        }
-        let name = if model.name.trim().is_empty() {
-            id.to_string()
-        } else {
-            model.name.trim().to_string()
-        };
-        seen.insert(
-            id.to_string(),
-            AiModelInfo {
-                id: id.to_string(),
-                name,
-                context_length: model.context_length.filter(|value| *value > 0),
-                max_output: model.max_output.filter(|value| *value > 0),
-            },
-        );
-    }
-    provider.models = seen.into_values().collect();
+    provider.models = normalize_models(models)?;
     let valid_active = config
         .active_model
         .as_deref()
@@ -462,7 +920,7 @@ pub fn resolve_model(root: &Path, requested: Option<&str>) -> AppResult<String> 
     }
 }
 
-fn error_excerpt(body: &str) -> String {
+pub(crate) fn error_excerpt(body: &str) -> String {
     if let Ok(value) = serde_json::from_str::<Value>(body) {
         let message = value
             .get("error")
@@ -500,36 +958,20 @@ fn tail_chars(text: &str, max: usize) -> String {
     }
 }
 
-fn chat_completion(
-    root: &Path,
-    reference: &str,
-    messages: &[Value],
-    tools: Option<&[Value]>,
-    temperature: Option<f64>,
+struct ChatReply {
+    message: Value,
+    usage: Option<AiUsage>,
+    reasoning: String,
+}
+
+fn post_json(
+    url: &str,
+    headers: &[(String, String)],
+    body: &Value,
+    timeout_secs: u64,
 ) -> AppResult<Value> {
-    let config = load_config(root);
-    let (provider, model) = find_model(&config, reference)?;
-    let url = format!("{}/chat/completions", provider.base_url.trim_end_matches('/'));
-    let mut body = json!({
-        "model": model.id,
-        "messages": messages,
-        "stream": false,
-    });
-    if let Some(tools) = tools {
-        if !tools.is_empty() {
-            body["tools"] = json!(tools);
-            body["tool_choice"] = json!("auto");
-        }
-    }
-    if let Some(temperature) = temperature {
-        body["temperature"] = json!(temperature);
-    }
-    let mut headers: Vec<(String, String)> = vec![("Content-Type".into(), "application/json".into())];
-    if let Some(key) = provider_key(root, &provider.id) {
-        headers.push(("Authorization".into(), format!("Bearer {key}")));
-    }
-    let payload = serde_json::to_vec(&body)?;
-    let response = http::request("POST", &url, &headers, Some(&payload), 180)?;
+    let payload = serde_json::to_vec(body)?;
+    let response = http::request("POST", url, headers, Some(&payload), timeout_secs)?;
     let text = response.text();
     if !(200..300).contains(&response.status) {
         return Err(AppError::msg(crate::tr!(
@@ -538,24 +980,1089 @@ fn chat_completion(
             error_excerpt(&text)
         )));
     }
-    let value: Value = serde_json::from_str(&text).map_err(|_| {
+    serde_json::from_str(&text).map_err(|_| {
         AppError::msg(crate::tr!("AI 响应格式异常：{}", error_excerpt(&text)))
-    })?;
+    })
+}
+
+fn openai_usage(value: Option<&Value>) -> Option<AiUsage> {
+    let usage = value?;
+    let prompt = usage
+        .get("prompt_tokens")
+        .or_else(|| usage.get("input_tokens"))
+        .and_then(Value::as_u64)?;
+    let completion = usage
+        .get("completion_tokens")
+        .or_else(|| usage.get("output_tokens"))
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let total = usage
+        .get("total_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(prompt + completion);
+    let cached = usage
+        .pointer("/prompt_tokens_details/cached_tokens")
+        .and_then(Value::as_u64)
+        .or_else(|| usage.get("prompt_cache_hit_tokens").and_then(Value::as_u64))
+        .or_else(|| usage.get("cached_tokens").and_then(Value::as_u64))
+        .unwrap_or(0);
+    Some(AiUsage {
+        prompt_tokens: prompt,
+        completion_tokens: completion,
+        total_tokens: total,
+        cached_tokens: cached.min(prompt),
+    })
+}
+
+fn anthropic_usage(value: Option<&Value>) -> Option<AiUsage> {
+    let usage = value?;
+    let input = usage.get("input_tokens").and_then(Value::as_u64)?;
+    let output = usage.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
+    let cache_read = usage.get("cache_read_input_tokens").and_then(Value::as_u64).unwrap_or(0);
+    let cache_created = usage
+        .get("cache_creation_input_tokens")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let prompt = input + cache_read + cache_created;
+    Some(AiUsage {
+        prompt_tokens: prompt,
+        completion_tokens: output,
+        total_tokens: prompt + output,
+        cached_tokens: cache_read.min(prompt),
+    })
+}
+
+fn gemini_usage(value: Option<&Value>) -> Option<AiUsage> {
+    let usage = value?;
+    let prompt = usage.get("promptTokenCount").and_then(Value::as_u64)?;
+    let completion = usage
+        .get("candidatesTokenCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    let total = usage
+        .get("totalTokenCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(prompt + completion);
+    let cached = usage
+        .get("cachedContentTokenCount")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
+    Some(AiUsage {
+        prompt_tokens: prompt,
+        completion_tokens: completion,
+        total_tokens: total,
+        cached_tokens: cached.min(prompt),
+    })
+}
+
+fn openai_chat_completion(
+    provider: &AiProvider,
+    model: &AiModelInfo,
+    key: Option<&str>,
+    messages: &[Value],
+    tools: Option<&[Value]>,
+    temperature: Option<f64>,
+    effort: &str,
+) -> AppResult<ChatReply> {
+    let url = format!("{}/chat/completions", provider.base_url.trim_end_matches('/'));
+    let mut body = json!({
+        "model": model.id,
+        "messages": messages,
+        "stream": false,
+    });
+    if let Some(tools) = tools.filter(|tools| !tools.is_empty()) {
+        body["tools"] = json!(tools);
+        body["tool_choice"] = json!("auto");
+    }
+    if let Some(temperature) = temperature.filter(|_| effort == "auto") {
+        body["temperature"] = json!(temperature);
+    }
+    if effort != "auto" {
+        body["reasoning_effort"] = json!(effort);
+    }
+    let mut headers: Vec<(String, String)> = vec![("Content-Type".into(), "application/json".into())];
+    if let Some(key) = key {
+        headers.push(("Authorization".into(), format!("Bearer {key}")));
+    }
+    let value = post_json(&url, &headers, &body, 180)?;
     let message = value
-        .get("choices")
-        .and_then(Value::as_array)
-        .and_then(|choices| choices.first())
-        .and_then(|choice| choice.get("message"))
-        .cloned();
-    if let Some(message) = message {
-        if message.get("content").is_some() || message.get("tool_calls").is_some() {
-            return Ok(message);
+        .pointer("/choices/0/message")
+        .cloned()
+        .filter(|message| message.get("content").is_some() || message.get("tool_calls").is_some())
+        .ok_or_else(|| {
+            AppError::msg(crate::tr!("AI 响应格式异常：{}", error_excerpt(&value.to_string())))
+        })?;
+    let reasoning = message
+        .get("reasoning_content")
+        .or_else(|| message.get("reasoning"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    Ok(ChatReply {
+        message,
+        usage: openai_usage(value.get("usage")),
+        reasoning,
+    })
+}
+
+fn anthropic_thinking_budget(effort: &str) -> Option<u64> {
+    match effort {
+        "minimal" => Some(1024),
+        "low" => Some(1024),
+        "medium" => Some(4096),
+        "high" => Some(8192),
+        "xhigh" => Some(16384),
+        "max" => Some(24576),
+        _ => None,
+    }
+}
+
+fn gemini_thinking_budget(effort: &str) -> Option<u64> {
+    match effort {
+        "none" => Some(0),
+        "minimal" => Some(512),
+        "low" => Some(1024),
+        "medium" => Some(8192),
+        "high" => Some(24576),
+        "xhigh" | "max" => Some(32768),
+        _ => None,
+    }
+}
+
+fn anthropic_messages(messages: &[Value]) -> (String, Vec<Value>) {
+    let mut system = String::new();
+    let mut out: Vec<Value> = Vec::new();
+    let mut tool_results: Vec<Value> = Vec::new();
+    for message in messages {
+        let role = message.get("role").and_then(Value::as_str).unwrap_or("");
+        match role {
+            "system" => {
+                if let Some(text) = message.get("content").and_then(Value::as_str) {
+                    if !text.trim().is_empty() {
+                        if !system.is_empty() {
+                            system.push_str("\n\n");
+                        }
+                        system.push_str(text);
+                    }
+                }
+            }
+            "tool" => {
+                let id = message.get("tool_call_id").and_then(Value::as_str).unwrap_or("");
+                let content = message.get("content").and_then(Value::as_str).unwrap_or("");
+                tool_results.push(json!({
+                    "type": "tool_result",
+                    "tool_use_id": id,
+                    "content": content,
+                }));
+            }
+            "assistant" => {
+                if !tool_results.is_empty() {
+                    out.push(json!({"role": "user", "content": std::mem::take(&mut tool_results)}));
+                }
+                let mut blocks: Vec<Value> = Vec::new();
+                if let Some(text) = message.get("content").and_then(Value::as_str) {
+                    if !text.trim().is_empty() {
+                        blocks.push(json!({"type": "text", "text": text}));
+                    }
+                }
+                if let Some(calls) = message.get("tool_calls").and_then(Value::as_array) {
+                    for call in calls {
+                        let function = call.get("function").cloned().unwrap_or(Value::Null);
+                        let name = function.get("name").and_then(Value::as_str).unwrap_or("");
+                        let id = call.get("id").and_then(Value::as_str).unwrap_or("");
+                        let arguments = function
+                            .get("arguments")
+                            .and_then(Value::as_str)
+                            .unwrap_or("{}");
+                        let input: Value = serde_json::from_str(arguments).unwrap_or_else(|_| json!({}));
+                        blocks.push(json!({
+                            "type": "tool_use",
+                            "id": id,
+                            "name": name,
+                            "input": input,
+                        }));
+                    }
+                }
+                if blocks.is_empty() {
+                    blocks.push(json!({"type": "text", "text": ""}));
+                }
+                out.push(json!({"role": "assistant", "content": blocks}));
+            }
+            "user" => {
+                if !tool_results.is_empty() {
+                    out.push(json!({"role": "user", "content": std::mem::take(&mut tool_results)}));
+                }
+                let content = message.get("content").cloned().unwrap_or_else(|| json!(""));
+                out.push(json!({"role": "user", "content": content}));
+            }
+            _ => {}
         }
     }
-    Err(AppError::msg(crate::tr!(
-        "AI 响应格式异常：{}",
-        error_excerpt(&text)
-    )))
+    if !tool_results.is_empty() {
+        out.push(json!({"role": "user", "content": tool_results}));
+    }
+    (system, out)
+}
+
+fn anthropic_tools(tools: &[Value]) -> Vec<Value> {
+    tools
+        .iter()
+        .filter_map(|tool| {
+            let function = tool.get("function")?;
+            let name = function.get("name").and_then(Value::as_str)?;
+            let mut input_schema = function
+                .get("parameters")
+                .cloned()
+                .unwrap_or_else(|| json!({"type": "object"}));
+            if input_schema.get("type").is_none() {
+                input_schema["type"] = json!("object");
+            }
+            Some(json!({
+                "name": name,
+                "description": function.get("description").cloned().unwrap_or_else(|| json!("")),
+                "input_schema": input_schema,
+            }))
+        })
+        .collect()
+}
+
+fn anthropic_chat_completion(
+    provider: &AiProvider,
+    model: &AiModelInfo,
+    key: Option<&str>,
+    messages: &[Value],
+    tools: Option<&[Value]>,
+    temperature: Option<f64>,
+    effort: &str,
+) -> AppResult<ChatReply> {
+    let (system, converted) = anthropic_messages(messages);
+    let budget = anthropic_thinking_budget(effort);
+    let mut max_tokens = model
+        .max_output
+        .map(|value| value.clamp(256, 16_000))
+        .unwrap_or(8192);
+    if let Some(budget) = budget {
+        max_tokens = max_tokens.max(budget + 2048).min(32_000);
+    }
+    let mut body = json!({
+        "model": model.id,
+        "max_tokens": max_tokens,
+        "messages": converted,
+    });
+    if !system.is_empty() {
+        body["system"] = json!(system);
+    }
+    if let Some(budget) = budget {
+        body["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
+    }
+    if let Some(tools) = tools.filter(|tools| !tools.is_empty()) {
+        body["tools"] = json!(anthropic_tools(tools));
+    }
+    if let Some(temperature) = temperature.filter(|_| budget.is_none()) {
+        body["temperature"] = json!(temperature);
+    }
+    let url = format!("{}/messages", anthropic_base(&provider.base_url));
+    let mut headers: Vec<(String, String)> = vec![
+        ("Content-Type".into(), "application/json".into()),
+        ("anthropic-version".into(), "2023-06-01".into()),
+    ];
+    if let Some(key) = key {
+        headers.push(("x-api-key".into(), key.to_string()));
+    }
+    let value = post_json(&url, &headers, &body, 180)?;
+    let mut texts: Vec<String> = Vec::new();
+    let mut thinking: Vec<String> = Vec::new();
+    let mut tool_calls: Vec<Value> = Vec::new();
+    if let Some(blocks) = value.get("content").and_then(Value::as_array) {
+        for (index, block) in blocks.iter().enumerate() {
+            match block.get("type").and_then(Value::as_str) {
+                Some("text") => {
+                    if let Some(text) = block.get("text").and_then(Value::as_str) {
+                        texts.push(text.to_string());
+                    }
+                }
+                Some("thinking") => {
+                    if let Some(text) = block.get("thinking").and_then(Value::as_str) {
+                        if !text.is_empty() {
+                            thinking.push(text.to_string());
+                        }
+                    }
+                }
+                Some("tool_use") => {
+                    let name = block.get("name").and_then(Value::as_str).unwrap_or("");
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let id = block
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| format!("call_{index}"));
+                    let input = block.get("input").cloned().unwrap_or_else(|| json!({}));
+                    tool_calls.push(json!({
+                        "id": id,
+                        "type": "function",
+                        "function": {"name": name, "arguments": input.to_string()},
+                    }));
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut message = json!({"role": "assistant", "content": texts.join("")});
+    if !tool_calls.is_empty() {
+        message["tool_calls"] = json!(tool_calls);
+    }
+    Ok(ChatReply {
+        message,
+        usage: anthropic_usage(value.get("usage")),
+        reasoning: thinking.join("\n\n"),
+    })
+}
+
+fn sanitize_gemini_schema(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            map.remove("additionalProperties");
+            for item in map.values_mut() {
+                sanitize_gemini_schema(item);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                sanitize_gemini_schema(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn gemini_tools(tools: &[Value]) -> Value {
+    let declarations: Vec<Value> = tools
+        .iter()
+        .filter_map(|tool| {
+            let function = tool.get("function")?;
+            let name = function.get("name").and_then(Value::as_str)?;
+            let mut parameters = function
+                .get("parameters")
+                .cloned()
+                .unwrap_or_else(|| json!({"type": "object"}));
+            sanitize_gemini_schema(&mut parameters);
+            Some(json!({
+                "name": name,
+                "description": function.get("description").cloned().unwrap_or_else(|| json!("")),
+                "parameters": parameters,
+            }))
+        })
+        .collect();
+    json!([{ "functionDeclarations": declarations }])
+}
+
+fn gemini_contents(messages: &[Value]) -> (String, Vec<Value>) {
+    let mut system = String::new();
+    let mut contents: Vec<Value> = Vec::new();
+    let mut pending_parts: Vec<Value> = Vec::new();
+    let mut tool_names: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+    for message in messages {
+        let role = message.get("role").and_then(Value::as_str).unwrap_or("");
+        match role {
+            "system" => {
+                if let Some(text) = message.get("content").and_then(Value::as_str) {
+                    if !text.trim().is_empty() {
+                        if !system.is_empty() {
+                            system.push_str("\n\n");
+                        }
+                        system.push_str(text);
+                    }
+                }
+            }
+            "tool" => {
+                let id = message.get("tool_call_id").and_then(Value::as_str).unwrap_or("");
+                let name = tool_names
+                    .get(id)
+                    .cloned()
+                    .unwrap_or_else(|| id.to_string());
+                let content = message.get("content").and_then(Value::as_str).unwrap_or("");
+                let parsed: Value = serde_json::from_str(content)
+                    .unwrap_or_else(|_| json!({"result": content}));
+                let response = if parsed.is_object() {
+                    parsed
+                } else {
+                    json!({"result": parsed})
+                };
+                pending_parts.push(json!({
+                    "functionResponse": {"name": name, "response": response}
+                }));
+            }
+            "assistant" => {
+                if !pending_parts.is_empty() {
+                    contents.push(json!({"role": "user", "parts": std::mem::take(&mut pending_parts)}));
+                }
+                let mut parts: Vec<Value> = Vec::new();
+                if let Some(text) = message.get("content").and_then(Value::as_str) {
+                    if !text.trim().is_empty() {
+                        parts.push(json!({"text": text}));
+                    }
+                }
+                if let Some(calls) = message.get("tool_calls").and_then(Value::as_array) {
+                    for call in calls {
+                        let function = call.get("function").cloned().unwrap_or(Value::Null);
+                        let name = function.get("name").and_then(Value::as_str).unwrap_or("");
+                        let id = call.get("id").and_then(Value::as_str).unwrap_or("");
+                        let arguments = function
+                            .get("arguments")
+                            .and_then(Value::as_str)
+                            .unwrap_or("{}");
+                        let args: Value = serde_json::from_str(arguments).unwrap_or_else(|_| json!({}));
+                        tool_names.insert(id.to_string(), name.to_string());
+                        parts.push(json!({"functionCall": {"name": name, "args": args}}));
+                    }
+                }
+                if parts.is_empty() {
+                    parts.push(json!({"text": ""}));
+                }
+                contents.push(json!({"role": "model", "parts": parts}));
+            }
+            "user" => {
+                if !pending_parts.is_empty() {
+                    contents.push(json!({"role": "user", "parts": std::mem::take(&mut pending_parts)}));
+                }
+                let text = message.get("content").and_then(Value::as_str).unwrap_or("");
+                contents.push(json!({"role": "user", "parts": [{"text": text}]}));
+            }
+            _ => {}
+        }
+    }
+    if !pending_parts.is_empty() {
+        contents.push(json!({"role": "user", "parts": pending_parts}));
+    }
+    (system, contents)
+}
+
+fn gemini_chat_completion(
+    provider: &AiProvider,
+    model: &AiModelInfo,
+    key: Option<&str>,
+    messages: &[Value],
+    tools: Option<&[Value]>,
+    temperature: Option<f64>,
+    effort: &str,
+) -> AppResult<ChatReply> {
+    let (system, contents) = gemini_contents(messages);
+    let mut body = json!({"contents": contents});
+    if !system.is_empty() {
+        body["systemInstruction"] = json!({"parts": [{"text": system}]});
+    }
+    let mut generation = serde_json::Map::new();
+    if let Some(temperature) = temperature {
+        generation.insert("temperature".into(), json!(temperature));
+    }
+    if let Some(budget) = gemini_thinking_budget(effort) {
+        generation.insert(
+            "thinkingConfig".into(),
+            json!({"thinkingBudget": budget, "includeThoughts": true}),
+        );
+    }
+    if !generation.is_empty() {
+        body["generationConfig"] = Value::Object(generation);
+    }
+    if let Some(tools) = tools.filter(|tools| !tools.is_empty()) {
+        body["tools"] = gemini_tools(tools);
+        body["toolConfig"] = json!({"functionCallingConfig": {"mode": "AUTO"}});
+    }
+    let url = format!(
+        "{}/models/{}:generateContent",
+        gemini_base(&provider.base_url),
+        model.id
+    );
+    let mut headers: Vec<(String, String)> = vec![("Content-Type".into(), "application/json".into())];
+    if let Some(key) = key {
+        headers.push(("x-goog-api-key".into(), key.to_string()));
+    }
+    let value = post_json(&url, &headers, &body, 180)?;
+    let parts = value
+        .pointer("/candidates/0/content/parts")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut texts: Vec<String> = Vec::new();
+    let mut thinking: Vec<String> = Vec::new();
+    let mut tool_calls: Vec<Value> = Vec::new();
+    for (index, part) in parts.iter().enumerate() {
+        if let Some(text) = part.get("text").and_then(Value::as_str) {
+            if part.get("thought").and_then(Value::as_bool).unwrap_or(false) {
+                if !text.is_empty() {
+                    thinking.push(text.to_string());
+                }
+            } else {
+                texts.push(text.to_string());
+            }
+        }
+        if let Some(call) = part.get("functionCall") {
+            let name = call.get("name").and_then(Value::as_str).unwrap_or("");
+            if name.is_empty() {
+                continue;
+            }
+            let args = call.get("args").cloned().unwrap_or_else(|| json!({}));
+            tool_calls.push(json!({
+                "id": format!("call_{index}"),
+                "type": "function",
+                "function": {"name": name, "arguments": args.to_string()},
+            }));
+        }
+    }
+    let mut message = json!({"role": "assistant", "content": texts.join("")});
+    if !tool_calls.is_empty() {
+        message["tool_calls"] = json!(tool_calls);
+    }
+    Ok(ChatReply {
+        message,
+        usage: gemini_usage(value.get("usageMetadata")),
+        reasoning: thinking.join("\n\n"),
+    })
+}
+
+fn chat_completion(
+    root: &Path,
+    reference: &str,
+    messages: &[Value],
+    tools: Option<&[Value]>,
+    temperature: Option<f64>,
+) -> AppResult<ChatReply> {
+    let config = load_config(root);
+    let (provider, model) = find_model(&config, reference)?;
+    let key = provider_key(root, &provider.id);
+    let protocol = if provider.protocol.is_empty() {
+        "openai"
+    } else {
+        provider.protocol.as_str()
+    };
+    let configured_effort = thinking_effort_of(&config);
+    let effort = thinking_effort_for_model(model, &configured_effort);
+    match protocol {
+        "anthropic" => anthropic_chat_completion(
+            provider,
+            model,
+            key.as_deref(),
+            messages,
+            tools,
+            temperature,
+            &effort,
+        ),
+        "gemini" => gemini_chat_completion(
+            provider,
+            model,
+            key.as_deref(),
+            messages,
+            tools,
+            temperature,
+            &effort,
+        ),
+        _ => openai_chat_completion(
+            provider,
+            model,
+            key.as_deref(),
+            messages,
+            tools,
+            temperature,
+            &effort,
+        ),
+    }
+}
+
+fn openai_chat_completion_stream(
+    provider: &AiProvider,
+    model: &AiModelInfo,
+    key: Option<&str>,
+    messages: &[Value],
+    tools: Option<&[Value]>,
+    temperature: Option<f64>,
+    effort: &str,
+    on_event: &mut dyn FnMut(AiStreamEvent),
+) -> AppResult<ChatReply> {
+    let url = format!("{}/chat/completions", provider.base_url.trim_end_matches('/'));
+    let mut headers: Vec<(String, String)> = vec![("Content-Type".into(), "application/json".into())];
+    if let Some(key) = key {
+        headers.push(("Authorization".into(), format!("Bearer {key}")));
+    }
+    let mut attempt = 0;
+    loop {
+        attempt += 1;
+        let mut body = json!({
+            "model": model.id,
+            "messages": messages,
+            "stream": true,
+        });
+        if attempt == 1 {
+            body["stream_options"] = json!({"include_usage": true});
+        }
+        if let Some(tools) = tools.filter(|tools| !tools.is_empty()) {
+            body["tools"] = json!(tools);
+            body["tool_choice"] = json!("auto");
+        }
+        if let Some(temperature) = temperature.filter(|_| effort == "auto") {
+            body["temperature"] = json!(temperature);
+        }
+        if effort != "auto" {
+            body["reasoning_effort"] = json!(effort);
+        }
+        let payload = serde_json::to_vec(&body)?;
+        let mut content = String::new();
+        let mut reasoning = String::new();
+        let mut calls: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
+        let mut usage: Option<AiUsage> = None;
+        let mut stream_error: Option<String> = None;
+        let mut emitted = false;
+        let result = http::stream_sse(&url, &headers, &payload, 180, |line| {
+            let Some(data) = line.trim().strip_prefix("data:") else {
+                return;
+            };
+            let data = data.trim();
+            if data.is_empty() || data == "[DONE]" {
+                return;
+            }
+            let Ok(value) = serde_json::from_str::<Value>(data) else {
+                return;
+            };
+            if let Some(error) = value.get("error") {
+                stream_error = Some(error_excerpt(&error.to_string()));
+                return;
+            }
+            if let Some(chunk_usage) = value.get("usage").filter(|value| value.is_object()) {
+                if let Some(parsed) = openai_usage(Some(chunk_usage)) {
+                    usage = Some(parsed);
+                }
+            }
+            let Some(delta) = value.pointer("/choices/0/delta") else {
+                return;
+            };
+            if let Some(text) = delta
+                .get("content")
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+            {
+                content.push_str(text);
+                emitted = true;
+                on_event(AiStreamEvent::Content(text.to_string()));
+            }
+            if let Some(text) = delta
+                .get("reasoning_content")
+                .or_else(|| delta.get("reasoning"))
+                .and_then(Value::as_str)
+                .filter(|text| !text.is_empty())
+            {
+                reasoning.push_str(text);
+                emitted = true;
+                on_event(AiStreamEvent::Reasoning(text.to_string()));
+            }
+            if let Some(items) = delta.get("tool_calls").and_then(Value::as_array) {
+                for item in items {
+                    let index = item.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                    let entry = calls
+                        .entry(index)
+                        .or_insert_with(|| (String::new(), String::new(), String::new()));
+                    if let Some(id) = item.get("id").and_then(Value::as_str).filter(|value| !value.is_empty()) {
+                        entry.0 = id.to_string();
+                    }
+                    if let Some(function) = item.get("function") {
+                        if let Some(name) = function.get("name").and_then(Value::as_str).filter(|value| !value.is_empty()) {
+                            entry.1.push_str(name);
+                        }
+                        if let Some(arguments) = function.get("arguments").and_then(Value::as_str) {
+                            entry.2.push_str(arguments);
+                        }
+                    }
+                }
+            }
+        });
+        if let Err(error) = result {
+            // 部分兼容端点不接受 stream_options：在尚未输出任何内容时去掉它重试一次。
+            if attempt == 1 && !emitted {
+                continue;
+            }
+            return Err(error);
+        }
+        if let Some(message) = stream_error {
+            return Err(AppError::msg(crate::tr!("AI 请求失败：{}", message)));
+        }
+        let tool_calls: Vec<Value> = calls
+            .into_values()
+            .enumerate()
+            .filter(|(_, (_, name, _))| !name.is_empty())
+            .map(|(index, (id, name, arguments))| {
+                json!({
+                    "id": if id.is_empty() { format!("call_{index}") } else { id },
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "arguments": if arguments.is_empty() { "{}".to_string() } else { arguments },
+                    },
+                })
+            })
+            .collect();
+        if content.is_empty() && tool_calls.is_empty() {
+            if attempt == 1 {
+                continue;
+            }
+            return openai_chat_completion(
+                provider,
+                model,
+                key,
+                messages,
+                tools,
+                temperature,
+                effort,
+            );
+        }
+        let mut message = json!({"role": "assistant", "content": content});
+        if !tool_calls.is_empty() {
+            message["tool_calls"] = json!(tool_calls);
+        }
+        return Ok(ChatReply {
+            message,
+            usage,
+            reasoning,
+        });
+    }
+}
+
+fn anthropic_chat_completion_stream(
+    provider: &AiProvider,
+    model: &AiModelInfo,
+    key: Option<&str>,
+    messages: &[Value],
+    tools: Option<&[Value]>,
+    temperature: Option<f64>,
+    effort: &str,
+    on_event: &mut dyn FnMut(AiStreamEvent),
+) -> AppResult<ChatReply> {
+    let (system, converted) = anthropic_messages(messages);
+    let budget = anthropic_thinking_budget(effort);
+    let mut max_tokens = model
+        .max_output
+        .map(|value| value.clamp(256, 16_000))
+        .unwrap_or(8192);
+    if let Some(budget) = budget {
+        max_tokens = max_tokens.max(budget + 2048).min(32_000);
+    }
+    let mut body = json!({
+        "model": model.id,
+        "max_tokens": max_tokens,
+        "messages": converted,
+        "stream": true,
+    });
+    if !system.is_empty() {
+        body["system"] = json!(system);
+    }
+    if let Some(budget) = budget {
+        body["thinking"] = json!({"type": "enabled", "budget_tokens": budget});
+    }
+    if let Some(tools) = tools.filter(|tools| !tools.is_empty()) {
+        body["tools"] = json!(anthropic_tools(tools));
+    }
+    if let Some(temperature) = temperature.filter(|_| budget.is_none()) {
+        body["temperature"] = json!(temperature);
+    }
+    let url = format!("{}/messages", anthropic_base(&provider.base_url));
+    let mut headers: Vec<(String, String)> = vec![
+        ("Content-Type".into(), "application/json".into()),
+        ("anthropic-version".into(), "2023-06-01".into()),
+    ];
+    if let Some(key) = key {
+        headers.push(("x-api-key".into(), key.to_string()));
+    }
+    let payload = serde_json::to_vec(&body)?;
+    let mut content = String::new();
+    let mut reasoning = String::new();
+    let mut tool_blocks: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
+    let mut start_usage: Option<Value> = None;
+    let mut output_tokens: u64 = 0;
+    let mut stream_error: Option<String> = None;
+    http::stream_sse(&url, &headers, &payload, 180, |line| {
+        let Some(data) = line.trim().strip_prefix("data:") else {
+            return;
+        };
+        let Ok(value) = serde_json::from_str::<Value>(data.trim()) else {
+            return;
+        };
+        match value.get("type").and_then(Value::as_str).unwrap_or("") {
+            "message_start" => {
+                start_usage = value.pointer("/message/usage").cloned();
+            }
+            "content_block_start" => {
+                let index = value.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let block = value.get("content_block").cloned().unwrap_or(Value::Null);
+                match block.get("type").and_then(Value::as_str).unwrap_or("") {
+                    "tool_use" => {
+                        let id = block.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                        let name = block.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+                        tool_blocks.insert(index, (id, name, String::new()));
+                    }
+                    "text" => {
+                        if let Some(text) = block.get("text").and_then(Value::as_str).filter(|text| !text.is_empty()) {
+                            content.push_str(text);
+                            on_event(AiStreamEvent::Content(text.to_string()));
+                        }
+                    }
+                    "thinking" => {
+                        if let Some(text) = block.get("thinking").and_then(Value::as_str).filter(|text| !text.is_empty()) {
+                            reasoning.push_str(text);
+                            on_event(AiStreamEvent::Reasoning(text.to_string()));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "content_block_delta" => {
+                let index = value.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
+                let delta = value.get("delta").cloned().unwrap_or(Value::Null);
+                match delta.get("type").and_then(Value::as_str).unwrap_or("") {
+                    "text_delta" => {
+                        if let Some(text) = delta.get("text").and_then(Value::as_str).filter(|text| !text.is_empty()) {
+                            content.push_str(text);
+                            on_event(AiStreamEvent::Content(text.to_string()));
+                        }
+                    }
+                    "thinking_delta" => {
+                        if let Some(text) = delta.get("thinking").and_then(Value::as_str).filter(|text| !text.is_empty()) {
+                            reasoning.push_str(text);
+                            on_event(AiStreamEvent::Reasoning(text.to_string()));
+                        }
+                    }
+                    "input_json_delta" => {
+                        if let Some(fragment) = delta.get("partial_json").and_then(Value::as_str) {
+                            if let Some(entry) = tool_blocks.get_mut(&index) {
+                                entry.2.push_str(fragment);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            "message_delta" => {
+                if let Some(tokens) = value.pointer("/usage/output_tokens").and_then(Value::as_u64) {
+                    output_tokens = tokens;
+                }
+            }
+            "error" => {
+                let message = value
+                    .pointer("/error/message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("Anthropic stream error");
+                stream_error = Some(message.to_string());
+            }
+            _ => {}
+        }
+    })?;
+    if let Some(message) = stream_error {
+        return Err(AppError::msg(crate::tr!("AI 请求失败：{}", message)));
+    }
+    let usage = start_usage.as_ref().and_then(|usage| {
+        let input = usage.get("input_tokens").and_then(Value::as_u64)?;
+        let cache_read = usage.get("cache_read_input_tokens").and_then(Value::as_u64).unwrap_or(0);
+        let cache_created = usage.get("cache_creation_input_tokens").and_then(Value::as_u64).unwrap_or(0);
+        let prompt = input + cache_read + cache_created;
+        Some(AiUsage {
+            prompt_tokens: prompt,
+            completion_tokens: output_tokens,
+            total_tokens: prompt + output_tokens,
+            cached_tokens: cache_read.min(prompt),
+        })
+    });
+    let tool_calls: Vec<Value> = tool_blocks
+        .into_values()
+        .enumerate()
+        .filter(|(_, (_, name, _))| !name.is_empty())
+        .map(|(index, (id, name, arguments))| {
+            json!({
+                "id": if id.is_empty() { format!("call_{index}") } else { id },
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "arguments": if arguments.is_empty() { "{}".to_string() } else { arguments },
+                },
+            })
+        })
+        .collect();
+    if content.is_empty() && tool_calls.is_empty() {
+        return Err(AppError::msg(crate::tr!("AI 返回了空响应")));
+    }
+    let mut message = json!({"role": "assistant", "content": content});
+    if !tool_calls.is_empty() {
+        message["tool_calls"] = json!(tool_calls);
+    }
+    Ok(ChatReply {
+        message,
+        usage,
+        reasoning,
+    })
+}
+
+fn gemini_chat_completion_stream(
+    provider: &AiProvider,
+    model: &AiModelInfo,
+    key: Option<&str>,
+    messages: &[Value],
+    tools: Option<&[Value]>,
+    temperature: Option<f64>,
+    effort: &str,
+    on_event: &mut dyn FnMut(AiStreamEvent),
+) -> AppResult<ChatReply> {
+    let (system, contents) = gemini_contents(messages);
+    let mut body = json!({"contents": contents});
+    if !system.is_empty() {
+        body["systemInstruction"] = json!({"parts": [{"text": system}]});
+    }
+    let mut generation = serde_json::Map::new();
+    if let Some(temperature) = temperature {
+        generation.insert("temperature".into(), json!(temperature));
+    }
+    if let Some(budget) = gemini_thinking_budget(effort) {
+        generation.insert(
+            "thinkingConfig".into(),
+            json!({"thinkingBudget": budget, "includeThoughts": true}),
+        );
+    }
+    if !generation.is_empty() {
+        body["generationConfig"] = Value::Object(generation);
+    }
+    if let Some(tools) = tools.filter(|tools| !tools.is_empty()) {
+        body["tools"] = gemini_tools(tools);
+        body["toolConfig"] = json!({"functionCallingConfig": {"mode": "AUTO"}});
+    }
+    let url = format!(
+        "{}/models/{}:streamGenerateContent?alt=sse",
+        gemini_base(&provider.base_url),
+        model.id
+    );
+    let mut headers: Vec<(String, String)> = vec![("Content-Type".into(), "application/json".into())];
+    if let Some(key) = key {
+        headers.push(("x-goog-api-key".into(), key.to_string()));
+    }
+    let payload = serde_json::to_vec(&body)?;
+    let mut content = String::new();
+    let mut reasoning = String::new();
+    let mut tool_calls: Vec<Value> = Vec::new();
+    let mut usage: Option<AiUsage> = None;
+    let mut stream_error: Option<String> = None;
+    http::stream_sse(&url, &headers, &payload, 180, |line| {
+        let Some(data) = line.trim().strip_prefix("data:") else {
+            return;
+        };
+        let data = data.trim();
+        if data.is_empty() || data == "[DONE]" {
+            return;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(data) else {
+            return;
+        };
+        if let Some(error) = value.get("error") {
+            stream_error = Some(error_excerpt(&error.to_string()));
+            return;
+        }
+        if let Some(chunk_usage) = value.get("usageMetadata") {
+            if let Some(parsed) = gemini_usage(Some(chunk_usage)) {
+                usage = Some(parsed);
+            }
+        }
+        let Some(parts) = value
+            .pointer("/candidates/0/content/parts")
+            .and_then(Value::as_array)
+        else {
+            return;
+        };
+        for part in parts {
+            if let Some(text) = part.get("text").and_then(Value::as_str).filter(|text| !text.is_empty()) {
+                if part.get("thought").and_then(Value::as_bool).unwrap_or(false) {
+                    reasoning.push_str(text);
+                    on_event(AiStreamEvent::Reasoning(text.to_string()));
+                } else {
+                    content.push_str(text);
+                    on_event(AiStreamEvent::Content(text.to_string()));
+                }
+            }
+            if let Some(call) = part.get("functionCall") {
+                let name = call.get("name").and_then(Value::as_str).unwrap_or("");
+                if name.is_empty() {
+                    continue;
+                }
+                let args = call.get("args").cloned().unwrap_or_else(|| json!({}));
+                tool_calls.push(json!({
+                    "id": format!("call_{}", tool_calls.len()),
+                    "type": "function",
+                    "function": {"name": name, "arguments": args.to_string()},
+                }));
+            }
+        }
+    })?;
+    if let Some(message) = stream_error {
+        return Err(AppError::msg(crate::tr!("AI 请求失败：{}", message)));
+    }
+    if content.is_empty() && tool_calls.is_empty() {
+        return Err(AppError::msg(crate::tr!("AI 返回了空响应")));
+    }
+    let mut message = json!({"role": "assistant", "content": content});
+    if !tool_calls.is_empty() {
+        message["tool_calls"] = json!(tool_calls);
+    }
+    Ok(ChatReply {
+        message,
+        usage,
+        reasoning,
+    })
+}
+
+fn chat_completion_stream(
+    root: &Path,
+    reference: &str,
+    messages: &[Value],
+    tools: Option<&[Value]>,
+    temperature: Option<f64>,
+    on_event: &mut dyn FnMut(AiStreamEvent),
+) -> AppResult<ChatReply> {
+    let config = load_config(root);
+    let (provider, model) = find_model(&config, reference)?;
+    let key = provider_key(root, &provider.id);
+    let protocol = if provider.protocol.is_empty() {
+        "openai"
+    } else {
+        provider.protocol.as_str()
+    };
+    let configured_effort = thinking_effort_of(&config);
+    let effort = thinking_effort_for_model(model, &configured_effort);
+    match protocol {
+        "anthropic" => anthropic_chat_completion_stream(
+            provider,
+            model,
+            key.as_deref(),
+            messages,
+            tools,
+            temperature,
+            &effort,
+            on_event,
+        ),
+        "gemini" => gemini_chat_completion_stream(
+            provider,
+            model,
+            key.as_deref(),
+            messages,
+            tools,
+            temperature,
+            &effort,
+            on_event,
+        ),
+        _ => openai_chat_completion_stream(
+            provider,
+            model,
+            key.as_deref(),
+            messages,
+            tools,
+            temperature,
+            &effort,
+            on_event,
+        ),
+    }
 }
 
 fn extract_text(content: &Value) -> String {
@@ -718,7 +2225,7 @@ fn tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "get_mod_browser_settings",
-                "description": "读取 Mod 浏览设置：翻译开关、翻译引擎、目标语言、AI 翻译模型、自动翻译等。",
+                "description": "读取 Mod 浏览设置：翻译开关、翻译引擎、目标语言、AI 翻译模型、AI 推荐模型、自动翻译等。",
                 "parameters": { "type": "object", "properties": {}, "additionalProperties": false }
             }
         }),
@@ -732,7 +2239,8 @@ fn tool_definitions() -> Vec<Value> {
                     "properties": {
                         "query": { "type": "string", "description": "搜索关键词" },
                         "limit": { "type": "integer", "description": "返回数量，1-12，默认 8" },
-                        "sort": { "type": "string", "enum": ["endorsements", "downloads", "updated", "new"], "description": "排序，默认 endorsements" }
+                        "sort": { "type": "string", "enum": ["endorsements", "downloads", "updated", "new"], "description": "排序，默认 endorsements" },
+                        "includeAdult": { "type": "boolean", "description": "是否包含成人内容；用户明确要求成人/NSFW Mod 时传 true" }
                     },
                     "required": ["query"],
                     "additionalProperties": false
@@ -818,7 +2326,7 @@ fn tool_definitions() -> Vec<Value> {
             "type": "function",
             "function": {
                 "name": "update_mod_browser_settings",
-                "description": "修改 Mod 浏览设置：翻译开关、翻译引擎（microsoft/deepl/ai）、目标语言（app/zh-Hans/en-US/ja/ko）、AI 翻译模型（模型引用）、自动翻译列表/详情、下载后自动启用。只传需要修改的字段。",
+                "description": "修改 Mod 浏览设置：翻译开关、翻译引擎（microsoft/deepl/ai）、目标语言（app/zh-Hans/en-US/ja/ko）、AI 翻译模型、AI 推荐模型（模型引用）、自动翻译列表/详情、下载后自动启用。只传需要修改的字段。",
                 "parameters": {
                     "type": "object",
                     "properties": {
@@ -826,6 +2334,7 @@ fn tool_definitions() -> Vec<Value> {
                         "translationEngine": { "type": "string", "enum": ["microsoft", "deepl", "ai"] },
                         "translationTarget": { "type": "string", "enum": ["app", "zh-Hans", "en-US", "ja", "ko"] },
                         "translationModel": { "type": "string", "description": "供应商ID::模型ID 形式的模型引用，空字符串表示清除" },
+                        "recommendModel": { "type": "string", "description": "AI 推荐使用的模型引用，供应商ID::模型ID，空字符串表示清除" },
                         "autoTranslateList": { "type": "boolean" },
                         "autoTranslateDetail": { "type": "boolean" },
                         "autoEnable": { "type": "boolean" }
@@ -835,21 +2344,6 @@ fn tool_definitions() -> Vec<Value> {
             }
         }),
     ]
-}
-
-fn recommendation_tools() -> Vec<Value> {
-    tool_definitions()
-        .into_iter()
-        .filter(|tool| {
-            matches!(
-                tool.pointer("/function/name").and_then(Value::as_str),
-                Some("get_launcher_overview")
-                    | Some("get_instance_detail")
-                    | Some("search_nexus_mods")
-                    | Some("get_nexus_mod")
-            )
-        })
-        .collect()
 }
 
 struct ToolContext<'a> {
@@ -986,13 +2480,14 @@ impl<'a> ToolContext<'a> {
                     "downloads" | "updated" | "new" | "endorsements" => sort,
                     _ => "endorsements".to_string(),
                 };
+                let include_adult = arg_bool(args, "includeAdult").unwrap_or(false);
                 let result = crate::nexus::search_mods(
                     self.root,
                     &query,
                     &sort,
                     1,
                     limit,
-                    false,
+                    include_adult,
                     false,
                     &[],
                     &[],
@@ -1162,6 +2657,16 @@ impl<'a> ToolContext<'a> {
                         _ => config.translation_model = None,
                     }
                 }
+                if args.get("recommendModel").is_some() {
+                    match arg_str(args, "recommendModel") {
+                        Some(reference) if !reference.trim().is_empty() => {
+                            let ai_config = load_config(self.root);
+                            find_model(&ai_config, reference.trim())?;
+                            config.recommend_model = Some(reference.trim().to_string());
+                        }
+                        _ => config.recommend_model = None,
+                    }
+                }
                 let saved = self.store.save_mod_browser_config(config)?;
                 Ok(serde_json::to_value(saved)?)
             }
@@ -1195,14 +2700,33 @@ fn run_tool_loop(
     mut working: Vec<Value>,
     tools: &[Value],
     found: &mut BTreeMap<String, NexusModSummary>,
-) -> AppResult<(String, Vec<String>)> {
+    mut on_event: Option<&mut dyn FnMut(AiStreamEvent)>,
+) -> AppResult<(String, Vec<String>, Option<AiUsage>, String)> {
     let mut summaries = Vec::new();
-    for _ in 0..8 {
-        let message = chat_completion(root, reference, &working, Some(tools), None)?;
+    let mut usage: Option<AiUsage> = None;
+    let mut reasoning_all = String::new();
+    for round in 0..8 {
+        if round > 0 {
+            if let Some(callback) = on_event.as_deref_mut() {
+                callback(AiStreamEvent::Reset);
+            }
+        }
+        let reply = match on_event.as_deref_mut() {
+            Some(callback) => chat_completion_stream(root, reference, &working, Some(tools), None, callback)?,
+            None => chat_completion(root, reference, &working, Some(tools), None)?,
+        };
+        usage = reply.usage;
+        if !reply.reasoning.trim().is_empty() {
+            if !reasoning_all.is_empty() {
+                reasoning_all.push_str("\n\n");
+            }
+            reasoning_all.push_str(reply.reasoning.trim());
+        }
+        let message = reply.message;
         let content = extract_text(message.get("content").unwrap_or(&Value::Null));
         let calls = parse_tool_calls(&message);
         if calls.is_empty() {
-            return Ok((content, summaries));
+            return Ok((content, summaries, usage, reasoning_all));
         }
         let tool_calls: Vec<Value> = calls
             .iter()
@@ -1224,6 +2748,9 @@ fn run_tool_loop(
                 context.execute(&call.name, &args)
             };
             summaries.push(describe_tool(&call.name, &args));
+            if let Some(callback) = on_event.as_deref_mut() {
+                callback(AiStreamEvent::Tool(describe_tool(&call.name, &args)));
+            }
             working.push(json!({
                 "role": "tool",
                 "tool_call_id": call.id,
@@ -1314,11 +2841,13 @@ fn system_message() -> Value {
     json!({"role": "system", "content": format!("{SYSTEM_PROMPT}\n当前时间：{now}（本地时间）。")})
 }
 
-pub fn send_message(
+fn send_message_inner(
     root: &Path,
     conversation_id: Option<&str>,
     reference: &str,
     text: &str,
+    stream: bool,
+    mut on_event: Option<&mut dyn FnMut(AiStreamEvent)>,
 ) -> AppResult<AiChatResult> {
     let message = text.trim();
     if message.is_empty() {
@@ -1353,12 +2882,14 @@ pub fn send_message(
     working.extend(history_messages(&conversation));
     working.push(json!({"role": "user", "content": message}));
     let mut found = BTreeMap::new();
-    let (reply, tool_summaries) = run_tool_loop(
+    let callback: Option<&mut dyn FnMut(AiStreamEvent)> = if stream { on_event } else { None };
+    let (reply, tool_summaries, usage, reasoning) = run_tool_loop(
         root,
         reference,
         working,
         &tool_definitions(),
         &mut found,
+        callback,
     )?;
     if reply.trim().is_empty() {
         return Err(AppError::msg(crate::tr!("AI 模型没有返回内容")));
@@ -1371,6 +2902,8 @@ pub fn send_message(
         created_at: now,
         model: None,
         tool_summary: Vec::new(),
+        reasoning: String::new(),
+        usage: None,
     });
     conversation.messages.push(AiChatMessage {
         id: new_id("m"),
@@ -1379,6 +2912,8 @@ pub fn send_message(
         created_at: finished,
         model: Some(reference.to_string()),
         tool_summary: tool_summaries.clone(),
+        reasoning: reasoning.clone(),
+        usage: usage.clone(),
     });
     conversation.model = reference.to_string();
     conversation.updated_at = finished;
@@ -1391,7 +2926,28 @@ pub fn send_message(
         conversation,
         reply,
         tool_calls: tool_summaries,
+        usage,
     })
+}
+
+pub fn send_message(
+    root: &Path,
+    conversation_id: Option<&str>,
+    reference: &str,
+    text: &str,
+) -> AppResult<AiChatResult> {
+    send_message_inner(root, conversation_id, reference, text, false, None)
+}
+
+/// Same as `send_message`, but streams content and reasoning through `on_event`.
+pub fn send_message_stream(
+    root: &Path,
+    conversation_id: Option<&str>,
+    reference: &str,
+    text: &str,
+    on_event: &mut dyn FnMut(AiStreamEvent),
+) -> AppResult<AiChatResult> {
+    send_message_inner(root, conversation_id, reference, text, true, Some(on_event))
 }
 
 fn strip_code_fences(text: &str) -> String {
@@ -1481,8 +3037,8 @@ pub fn translate_texts(
                 "content": "上一次的回复无法解析或数量不一致。请只输出长度相同的 JSON 字符串数组，不要任何其他文字。"
             }));
         }
-        let message = chat_completion(root, reference, &messages, None, Some(0.2))?;
-        let content = extract_text(message.get("content").unwrap_or(&Value::Null));
+        let reply = chat_completion(root, reference, &messages, None, Some(0.2))?;
+        let content = extract_text(reply.message.get("content").unwrap_or(&Value::Null));
         match parse_translation_array(&content, texts.len()) {
             Ok(values) if values.iter().any(|value| !value.trim().is_empty()) => return Ok(values),
             Ok(_) => last_error = crate::tr!("AI 返回的翻译结果为空"),
@@ -1562,8 +3118,46 @@ fn instance_profile(store: &Store, instance_id: &str) -> AppResult<(String, Vec<
     Ok((text, installed_ids))
 }
 
+fn all_instances_profile(store: &Store) -> AppResult<(String, Vec<String>, Vec<String>)> {
+    let dashboard = store.dashboard()?;
+    let mut text = String::new();
+    let mut installed: Vec<String> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+    for instance in &dashboard.instances {
+        let (profile, ids) = instance_profile(store, &instance.id)?;
+        if !text.is_empty() {
+            text.push('\n');
+        }
+        text.push_str(&profile);
+        names.push(instance.name.clone());
+        for id in ids {
+            if !installed.contains(&id) {
+                installed.push(id);
+            }
+        }
+    }
+    if names.is_empty() {
+        text = "当前没有任何实例。".to_string();
+    }
+    Ok((text, installed, names))
+}
+
+/// Reads the model chosen for AI recommendations in the Mod browser settings.
+pub fn recommend_model(root: &Path) -> AppResult<String> {
+    let store = Store::new(root.to_path_buf());
+    let config = store.mod_browser_config()?;
+    let reference = config
+        .recommend_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| AppError::msg(crate::tr!("请先在 Mod 浏览设置中选择 AI 推荐模型")))?;
+    let ai_config = load_config(root);
+    find_model(&ai_config, reference)?;
+    Ok(reference.to_string())
+}
+
 fn parse_recommendations(
-    root: &Path,
     found: &mut BTreeMap<String, NexusModSummary>,
     final_text: &str,
 ) -> AppResult<(String, String, Vec<AiRecommendedMod>)> {
@@ -1589,13 +3183,7 @@ fn parse_recommendations(
             continue;
         }
         let reason = item.get("reason").and_then(Value::as_str).unwrap_or("").trim().to_string();
-        let summary_value = if let Some(found) = found.get(&mod_id) {
-            Some(found.clone())
-        } else {
-            crate::nexus::get_mod(root, &mod_id)
-                .ok()
-                .map(|detail| summary_from_detail(&detail))
-        };
+        let summary_value = found.get(&mod_id).cloned();
         if let Some(summary_value) = summary_value {
             seen.push(mod_id);
             items.push(AiRecommendedMod {
@@ -1607,54 +3195,378 @@ fn parse_recommendations(
     Ok((profile, summary, items))
 }
 
-/// Asks the configured model to analyze the instance's Mods (and an optional
-/// user request) and recommend real Nexus Mods. Candidate Mods come from the
-/// `search_nexus_mods` / `get_nexus_mod` tools, never invented by the model.
+fn parse_search_queries(text: &str) -> Vec<String> {
+    let Some(value) = extract_json_value(text) else {
+        return Vec::new();
+    };
+    let items = value
+        .get("queries")
+        .and_then(Value::as_array)
+        .cloned()
+        .or_else(|| value.as_array().cloned())
+        .unwrap_or_default();
+    let mut queries: Vec<String> = Vec::new();
+    for item in items {
+        let query = item.as_str().unwrap_or("").trim();
+        if query.is_empty() || query.chars().count() > 80 {
+            continue;
+        }
+        if queries.iter().any(|existing| existing.eq_ignore_ascii_case(query)) {
+            continue;
+        }
+        queries.push(query.to_string());
+        if queries.len() >= 6 {
+            break;
+        }
+    }
+    queries
+}
+
+fn push_query(queries: &mut Vec<String>, query: &str) {
+    let query = query.trim();
+    if query.is_empty() || query.chars().count() > 80 {
+        return;
+    }
+    if queries.iter().any(|existing| existing.eq_ignore_ascii_case(query)) {
+        return;
+    }
+    queries.push(query.to_string());
+}
+
+/// Reads every favorite collection as part of the auto-analysis profile. The
+/// same entries are excluded from recommendations because the player already
+/// saved them. Returns the prompt text, the IDs and whether any favorite is
+/// adult content.
+fn favorites_profile(root: &Path) -> AppResult<(String, Vec<String>, bool)> {
+    let collections = crate::favorites::list(root)?;
+    let mut ids: Vec<String> = Vec::new();
+    let mut lines: Vec<String> = Vec::new();
+    let mut has_adult = false;
+    for collection in &collections {
+        for favorite in &collection.mods {
+            let summary = &favorite.summary;
+            let id = summary.game_scoped_id.trim();
+            if id.is_empty() {
+                continue;
+            }
+            if summary.adult {
+                has_adult = true;
+            }
+            if ids.iter().any(|existing| existing == id) {
+                continue;
+            }
+            ids.push(id.to_string());
+            lines.push(format!(
+                "{}. {} [Nexus ID {}] · 收藏夹「{}」{}",
+                lines.len() + 1,
+                summary.name,
+                id,
+                collection.name,
+                if summary.adult { " · 成人内容" } else { "" }
+            ));
+        }
+    }
+    if ids.is_empty() {
+        return Ok((String::new(), ids, has_adult));
+    }
+    let mut text = format!(
+        "玩家的收藏夹（共 {} 个收藏 Mod；这些是玩家主动收藏的 Mod，请纳入偏好分析，不要重复推荐）：\n",
+        ids.len()
+    );
+    for line in lines.iter().take(180) {
+        text.push_str(line);
+        text.push('\n');
+    }
+    if lines.len() > 180 {
+        text.push_str(&format!("……其余 {} 个收藏 Mod 未列出\n", lines.len() - 180));
+    }
+    Ok((text, ids, has_adult))
+}
+
+/// Detects an explicit request for adult/NSFW Mods so the Nexus search stops
+/// excluding adult content and the candidate selection only picks flagged Mods.
+fn wants_adult_content(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    [
+        "成人", "18+", "r18", "nsfw", "色情", "情色", "涩涩", "绅士", "性感", "裸露",
+        "adult", "sexual", "sex", "sexy", "nude", "naked", "erotic", "lewd", "horny",
+        "porn",
+    ]
+    .iter()
+    .any(|keyword| lower.contains(keyword))
+}
+
+/// Well-known classic Mod names for common requests, used as extra search
+/// keywords so acclaimed Mods are not lost to a purely generic query.
+fn classic_query_hints(request: &str) -> Vec<String> {
+    let lower = request.to_lowercase();
+    let mut hints: Vec<String> = Vec::new();
+    let face_terms = ["捏脸", "捏人", "面部", "脸型", "face", "character creation"];
+    if face_terms.iter().any(|term| lower.contains(term)) {
+        hints.push("RaceMenu".to_string());
+        hints.push("Expressive Facegen Morphs".to_string());
+        hints.push("face".to_string());
+    }
+    hints
+}
+
+/// Recommends real Nexus Mods in two model calls: first the model picks a few
+/// search keywords, then the backend searches Nexus in parallel and the model
+/// picks from those real candidates. No multi-round tool loop is involved.
+/// With an empty request it analyzes every instance; otherwise it follows only
+/// the user's text.
 pub fn recommend_mods(
     root: &Path,
-    instance_id: &str,
     request: &str,
     reference: &str,
 ) -> AppResult<AiRecommendationResult> {
     let config = load_config(root);
     find_model(&config, reference)?;
     let store = Store::new(root.to_path_buf());
-    let (profile_text, installed) = instance_profile(&store, instance_id)?;
     let request = request.trim();
-    let instruction = if request.is_empty() {
-        "玩家没有指定额外需求。请根据实例中已安装的 Mod 与插件，自动分析玩家喜欢的类型、玩法与风格，然后推荐契合的新 Mod。".to_string()
+    let auto = request.is_empty();
+    let adult_intent = !auto && wants_adult_content(request);
+    let mut favorites_adult = false;
+    let mut favorite_count = 0usize;
+    let (mode, profile_text, installed, excluded, instances, instruction) = if auto {
+        let (mut text, installed, names) = all_instances_profile(&store)?;
+        let (favorite_text, favorite_ids, favorite_adult) = favorites_profile(root)?;
+        favorites_adult = favorite_adult;
+        favorite_count = favorite_ids.len();
+        let mut excluded = installed.clone();
+        for id in &favorite_ids {
+            if !excluded.contains(id) {
+                excluded.push(id.clone());
+            }
+        }
+        if !favorite_text.is_empty() {
+            text.push('\n');
+            text.push_str(&favorite_text);
+        }
+        let instruction = if favorite_ids.is_empty() {
+            "玩家没有指定额外需求。请根据下面所有实例的已安装 Mod 与插件，综合总结玩家偏好，并推荐契合的新 Mod。"
+                .to_string()
+        } else {
+            "玩家没有指定额外需求。请根据下面所有实例的已安装 Mod、插件，以及收藏夹里的 Mod，综合总结玩家偏好，并推荐契合的新 Mod。收藏夹是玩家主动收藏的内容，请纳入偏好分析；不要推荐已经安装或已经收藏的 Mod。"
+                .to_string()
+        };
+        ("auto", text, installed, excluded, names, instruction)
     } else {
-        format!("玩家额外需求：{request}\n请结合实例中已有的 Mod 与这条需求推荐新 Mod。")
+        (
+            "request",
+            String::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            format!("玩家需求：{request}\n请只根据这条需求推荐 Mod，不要参考或分析任何实例的已装 Mod。"),
+        )
     };
-    let installed_text = if installed.is_empty() {
-        "当前实例没有登记 Nexus Mod ID。".to_string()
+    let adult_interest = if auto {
+        favorites_adult || wants_adult_content(&profile_text)
     } else {
-        format!("已安装的 Nexus Mod ID（不要推荐）：{}", installed.join("、"))
+        adult_intent
     };
-    let prompt = format!(
-        "{profile_text}\n{instruction}\n{installed_text}\n\n工作步骤：\n1. 先调用 search_nexus_mods 搜索至少 2 组不同关键词（例如玩法、画质、UI、随从、任务等），也可以对候选调用 get_nexus_mod 查看详情。搜索结果只返回真实 Mod，不要推荐搜索结果以外的 Mod；不要推荐已经安装的 Mod（同 Nexus ID 或同名）。\n2. 推荐 4-8 个适合该玩家的 Skyrim Special Edition Mod。\n3. 最终只输出一个 JSON 对象，不要使用 Markdown 代码块，格式为：{{\"profile\":\"玩家偏好分析\",\"summary\":\"推荐思路总结\",\"recommendations\":[{{\"modId\":\"搜索结果里的 gameScopedId\",\"reason\":\"为什么适合这位玩家（简体中文，1-2 句）\"}}]}}。"
+    let mut prompt = String::new();
+    if !profile_text.is_empty() {
+        prompt.push_str(&profile_text);
+        prompt.push('\n');
+    }
+    prompt.push_str(&instruction);
+    prompt.push('\n');
+    if auto {
+        if installed.is_empty() {
+            prompt.push_str("所有实例都没有登记 Nexus Mod ID。\n");
+        } else {
+            prompt.push_str(&format!(
+                "所有实例已安装的 Nexus Mod ID（不要推荐）：{}\n",
+                installed.join("、")
+            ));
+        }
+    }
+    if adult_interest {
+        prompt.push_str("玩家明确想要成人（NSFW）内容，搜索会包含成人 Mod。\n");
+    }
+    let context = prompt.clone();
+    let adult_hint = if adult_interest {
+        "如果玩家明确要求成人内容，请重点给出成人/NSFW 相关的英文关键词（例如 adult、sexy、body、outfit、romance），并优先搜索真正标注为成人的 Mod。"
+    } else {
+        ""
+    };
+    let plan_prompt = format!(
+        "{context}\n\n请为上面的玩家情况拟定 4-6 组适合在 Nexus Mods 搜索 Skyrim Special Edition Mod 的英文关键词（例如 graphics、UI、combat、followers、quests）。每组关键词要尽量具体；除通用类别词外，还要包含该需求下最经典、最知名的 Mod 名称（例如捏脸/面部美化可包含 RaceMenu、Expressive Facegen Morphs），以便召回口碑作品。{adult_hint}只输出 JSON：{{\"queries\":[\"关键词1\",\"关键词2\"]}}，不要输出其他文字。"
     );
-    let working = vec![
-        json!({"role": "system", "content": "你是花际启动器的 Skyrim Mod 推荐专家。必须使用工具搜索真实的 Nexus Mods 候选，再根据玩家实例与需求推荐；不要编造 Mod 或 Mod ID。只输出要求的 JSON 对象。"}),
-        json!({"role": "user", "content": prompt}),
-    ];
-    let mut found = BTreeMap::new();
-    let (final_text, _summaries) = run_tool_loop(
+    let plan_reply = chat_completion(
         root,
         reference,
-        working,
-        &recommendation_tools(),
-        &mut found,
+        &[
+            json!({"role": "system", "content": "你是花际启动器的 Skyrim Mod 推荐专家。只输出要求的 JSON 对象。"}),
+            json!({"role": "user", "content": plan_prompt}),
+        ],
+        None,
+        Some(0.3),
     )?;
-    let (profile, summary, items) = parse_recommendations(root, &mut found, &final_text)?;
+    let plan_text = extract_text(plan_reply.message.get("content").unwrap_or(&Value::Null));
+    let planned_queries = parse_search_queries(&plan_text);
+    let mut queries: Vec<String> = Vec::new();
+    if adult_interest {
+        push_query(&mut queries, "adult");
+    }
+    if !auto {
+        for hint in classic_query_hints(request) {
+            push_query(&mut queries, &hint);
+        }
+    }
+    for query in planned_queries {
+        push_query(&mut queries, &query);
+    }
+    queries.truncate(8);
+    if queries.is_empty() {
+        queries = if auto {
+            vec!["UI".to_string(), "graphics".to_string(), "gameplay".to_string()]
+        } else {
+            vec![truncate_chars(request, 60)]
+        };
+    }
+    if auto {
+        // Top-endorsed pool: gives the model classic, widely used Mods to pick from.
+        queries.insert(0, String::new());
+    }
+    let search_results: Vec<AppResult<crate::nexus::NexusSearchResult>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = queries
+            .iter()
+            .map(|query| {
+                let query = query.clone();
+                scope.spawn(move || {
+                    let page_size = if query.trim().is_empty() { 18 } else { 10 };
+                    crate::nexus::search_mods(
+                        root,
+                        &query,
+                        "endorsements",
+                        1,
+                        page_size,
+                        adult_interest,
+                        false,
+                        &[],
+                        &[],
+                        &[],
+                    )
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| {
+                handle
+                    .join()
+                    .unwrap_or_else(|_| Err(AppError::msg(crate::tr!("搜索线程异常"))))
+            })
+            .collect()
+    });
+    let mut found = BTreeMap::new();
+    let mut candidates: Vec<NexusModSummary> = Vec::new();
+    let mut search_error: Option<String> = None;
+    for result in search_results {
+        match result {
+            Ok(result) => {
+                for item in result.mods {
+                    if excluded
+                        .iter()
+                        .any(|id| id == &item.game_scoped_id || id == &item.id)
+                    {
+                        continue;
+                    }
+                    if candidates
+                        .iter()
+                        .any(|existing| existing.game_scoped_id == item.game_scoped_id)
+                    {
+                        continue;
+                    }
+                    found.insert(item.game_scoped_id.clone(), item.clone());
+                    found.insert(item.id.clone(), item.clone());
+                    candidates.push(item);
+                }
+            }
+            Err(error) => {
+                if search_error.is_none() {
+                    search_error = Some(error.to_string());
+                }
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return Err(AppError::msg(
+            search_error.unwrap_or_else(|| crate::tr!("Nexus 搜索没有返回候选 Mod")),
+        ));
+    }
+    if adult_interest {
+        // Keep adult-flagged candidates first so the selection model has enough
+        // real adult content to choose from, then rank by endorsements.
+        candidates.sort_by(|a, b| {
+            b.adult
+                .cmp(&a.adult)
+                .then_with(|| b.endorsements.cmp(&a.endorsements))
+                .then_with(|| b.downloads.cmp(&a.downloads))
+        });
+    } else {
+        candidates.sort_by(|a, b| {
+            b.endorsements
+                .cmp(&a.endorsements)
+                .then_with(|| b.downloads.cmp(&a.downloads))
+        });
+    }
+    candidates.truncate(40);
+    let candidate_json: Vec<Value> = candidates
+        .iter()
+        .map(|item| {
+            json!({
+                "modId": item.game_scoped_id,
+                "name": item.name,
+                "summary": truncate_chars(&item.summary, 140),
+                "category": item.category,
+                "downloads": item.downloads,
+                "endorsements": item.endorsements,
+                "adult": item.adult,
+            })
+        })
+        .collect();
+    let extra_instruction = if adult_interest {
+        "玩家明确要求成人（NSFW）内容：只能推荐 adult 为 true 的候选，不要用普通随从、服装或剧情 Mod 充数；如果成人候选不足，请在 summary 中如实说明。"
+    } else if auto {
+        "不要推荐任何实例已经安装或收藏夹里已经收藏的 Mod（同 Nexus ID 或同名）。"
+    } else {
+        ""
+    };
+    let final_prompt = format!(
+        "{context}\n\n下面是从 Nexus Mods 搜索到的真实候选（只能从中选择）：\n{}\n\n请推荐 4-8 个适合的 Skyrim Special Edition Mod。{}\n只输出一个 JSON 对象，不要使用 Markdown 代码块，格式为：{{\"profile\":\"偏好分析（按需求推荐时留空）\",\"summary\":\"推荐思路总结\",\"recommendations\":[{{\"modId\":\"候选里的 modId\",\"reason\":\"推荐理由（简体中文，1-2 句）\"}}]}}。",
+        serde_json::to_string(&candidate_json)?,
+        extra_instruction
+    );
+    let final_reply = chat_completion(
+        root,
+        reference,
+        &[
+            json!({"role": "system", "content": "你是花际启动器的 Skyrim Mod 推荐专家。只能从给定候选中选择，不要编造 Mod 或 Mod ID。只输出要求的 JSON 对象。"}),
+            json!({"role": "user", "content": final_prompt}),
+        ],
+        None,
+        Some(0.3),
+    )?;
+    let final_text = extract_text(final_reply.message.get("content").unwrap_or(&Value::Null));
+    let (mut profile, summary, items) = parse_recommendations(&mut found, &final_text)?;
+    if !auto {
+        profile.clear();
+    }
     if profile.is_empty() && summary.is_empty() && items.is_empty() {
         return Err(AppError::msg(crate::tr!("AI 未返回可用的 Mod 推荐")));
     }
     Ok(AiRecommendationResult {
+        mode: mode.to_string(),
+        instances,
         profile,
         summary,
         request: request.to_string(),
         model: reference.to_string(),
+        favorite_count,
         items,
     })
 }
@@ -1723,6 +3635,7 @@ mod tests {
                 name: "本地测试".to_string(),
                 base_url: "http://127.0.0.1:3425/v1/".to_string(),
                 api_key: Some("secret-key".to_string()),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -1742,6 +3655,7 @@ mod tests {
                 name: "先便宜".to_string(),
                 context_length: Some(1_048_576),
                 max_output: Some(393_216),
+                reasoning_efforts: Vec::new(),
             }],
         )
         .unwrap();
@@ -1758,6 +3672,7 @@ mod tests {
                 name: "改名".to_string(),
                 base_url: "http://127.0.0.1:3425/v1".to_string(),
                 api_key: None,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -1775,9 +3690,12 @@ mod tests {
     fn parses_model_metadata_variants() {
         let value = json!({
             "data": [
-                {"id": "group/cheap", "display_name": "先便宜", "context_length": 1048576, "max_output_tokens": 393216},
-                {"id": "plain", "context_window": 131072, "top_provider": {"context_length": 65536, "max_completion_tokens": 8192}},
-                {"name": "only-name", "max_input_tokens": 32000},
+                {"id": "group/cheap", "display_name": "先便宜", "context_length": 1048576, "max_output_tokens": 393216,
+                 "reasoning": true, "reasoning_levels": ["none", "low", "medium", "high", "xhigh", "max"],
+                 "supported_reasoning_levels": [{"effort": "none"}, {"effort": "max"}]},
+                {"id": "plain", "context_window": 131072, "top_provider": {"context_length": 65536, "max_completion_tokens": 8192},
+                 "capabilities": {"reasoning": {"levels": [{"effort": "high"}, {"effort": "unknown"}]}}},
+                {"name": "only-name", "max_input_tokens": 32000, "supported_effort_levels": "LOW, High"},
                 {"id": ""}
             ]
         });
@@ -1787,10 +3705,85 @@ mod tests {
         assert_eq!(cheap.name, "先便宜");
         assert_eq!(cheap.context_length, Some(1_048_576));
         assert_eq!(cheap.max_output, Some(393_216));
+        assert_eq!(
+            cheap.reasoning_efforts,
+            vec!["none", "low", "medium", "high", "xhigh", "max"]
+        );
         let plain = models.iter().find(|model| model.id == "plain").unwrap();
         assert_eq!(plain.context_length, Some(131_072));
+        assert_eq!(plain.reasoning_efforts, vec!["high"]);
         let only_name = models.iter().find(|model| model.id == "only-name").unwrap();
         assert_eq!(only_name.context_length, Some(32_000));
+        assert_eq!(only_name.reasoning_efforts, vec!["low", "high"]);
+    }
+
+    #[test]
+    fn thinking_effort_uses_model_levels_and_falls_back_safely() {
+        assert_eq!(normalize_thinking_effort(Some("EXTRA-HIGH")).unwrap(), "xhigh");
+        assert_eq!(normalize_thinking_effort(Some("off")).unwrap(), "none");
+        assert_eq!(normalize_thinking_effort(Some("auto")).unwrap(), "auto");
+        assert!(normalize_thinking_effort(Some("extreme")).is_err());
+
+        let declared = AiModelInfo {
+            id: "group/cheap".to_string(),
+            name: "先便宜".to_string(),
+            context_length: Some(1_048_576),
+            max_output: Some(393_216),
+            reasoning_efforts: vec!["none".to_string(), "low".to_string(), "max".to_string()],
+        };
+        assert_eq!(thinking_effort_for_model(&declared, "max"), "max");
+        assert_eq!(thinking_effort_for_model(&declared, "none"), "none");
+        assert_eq!(thinking_effort_for_model(&declared, "high"), "auto");
+        assert_eq!(thinking_effort_for_model(&declared, "auto"), "auto");
+
+        let legacy = AiModelInfo::default();
+        assert_eq!(supported_reasoning_efforts(&legacy), vec!["low", "medium", "high"]);
+        assert_eq!(thinking_effort_for_model(&legacy, "medium"), "medium");
+    }
+
+    #[test]
+    fn detects_adult_intent_and_collects_favorites_for_analysis() {
+        assert!(wants_adult_content("推荐几个成人mod"));
+        assert!(wants_adult_content("推荐 NSFW followers"));
+        assert!(!wants_adult_content("推荐几个捏脸mod"));
+        assert_eq!(
+            classic_query_hints("推荐几个捏脸mod"),
+            vec![
+                "RaceMenu".to_string(),
+                "Expressive Facegen Morphs".to_string(),
+                "face".to_string()
+            ]
+        );
+
+        let (_temp, store) = setup_store();
+        let root = store.root();
+        let collections = crate::favorites::create_collection(root, "喜欢").unwrap();
+        let collection_id = collections[0].id.clone();
+        let favorite = NexusModSummary {
+            id: "uid-77".to_string(),
+            game_scoped_id: "77".to_string(),
+            name: "Favorite UI".to_string(),
+            summary: "界面".to_string(),
+            version: "1.0".to_string(),
+            author: "作者".to_string(),
+            category: "User Interface".to_string(),
+            thumbnail_url: String::new(),
+            endorsements: 10,
+            downloads: 20,
+            unique_downloads: 0,
+            file_size_kb: 0,
+            created_at: String::new(),
+            updated_at: String::new(),
+            adult: true,
+            supports_mod_managers: true,
+        };
+        crate::favorites::set_mod_collections(root, &favorite, &[collection_id]).unwrap();
+        let (text, ids, adult) = favorites_profile(root).unwrap();
+        assert_eq!(ids, vec!["77".to_string()]);
+        assert!(adult);
+        assert!(text.contains("Favorite UI"));
+        assert!(text.contains("喜欢"));
+        assert!(text.contains("成人内容"));
     }
 
     #[test]
@@ -1886,13 +3879,237 @@ mod tests {
             },
         );
         let text = "```json\n{\"profile\":\"喜欢 UI\",\"summary\":\"推荐界面 Mod\",\"recommendations\":[{\"modId\":123,\"reason\":\"更顺手\"},{\"modId\":\"123\",\"reason\":\"重复\"}]}\n```";
-        let (profile, summary, items) = parse_recommendations(temp.path(), &mut found, text).unwrap();
+        let (profile, summary, items) = parse_recommendations(&mut found, text).unwrap();
         assert_eq!(profile, "喜欢 UI");
         assert_eq!(summary, "推荐界面 Mod");
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].summary.name, "SkyUI");
         assert_eq!(items[0].reason, "更顺手");
-        assert!(parse_recommendations(temp.path(), &mut found, "不是 JSON").is_err());
+        assert!(parse_recommendations(&mut found, "不是 JSON").is_err());
+    }
+
+    #[test]
+    fn manual_provider_id_protocol_and_models_roundtrip() {
+        let (_temp, store) = setup_store();
+        let root = store.root();
+        let view = save_provider(
+            root,
+            AiProviderInput {
+                provider_id: Some("siliconflow".to_string()),
+                name: "硅基流动".to_string(),
+                base_url: "https://api.siliconflow.cn/v1".to_string(),
+                protocol: Some("anthropic".to_string()),
+                models: Some(vec![AiModelInfo {
+                    id: "deepseek-ai/DeepSeek-V3".to_string(),
+                    name: "DeepSeek V3".to_string(),
+                    context_length: Some(65_536),
+                    max_output: Some(8192),
+                    reasoning_efforts: Vec::new(),
+                }]),
+                api_key: Some("secret".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(view.providers[0].id, "siliconflow");
+        assert_eq!(view.providers[0].protocol, "anthropic");
+        assert_eq!(view.providers[0].models.len(), 1);
+        assert_eq!(view.providers[0].models[0].name, "DeepSeek V3");
+
+        assert!(save_provider(
+            root,
+            AiProviderInput {
+                provider_id: Some("siliconflow".to_string()),
+                name: "重复".to_string(),
+                base_url: "https://example.com/v1".to_string(),
+                ..Default::default()
+            },
+        )
+        .is_err());
+        assert!(save_provider(
+            root,
+            AiProviderInput {
+                provider_id: Some("Bad ID".to_string()),
+                name: "非法".to_string(),
+                base_url: "https://example.com/v1".to_string(),
+                ..Default::default()
+            },
+        )
+        .is_err());
+
+        let view = save_provider(
+            root,
+            AiProviderInput {
+                id: Some("siliconflow".to_string()),
+                name: "改名".to_string(),
+                base_url: "https://api.siliconflow.cn/v1".to_string(),
+                protocol: Some("gemini".to_string()),
+                models: Some(vec![]),
+                api_key: None,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(view.providers[0].id, "siliconflow");
+        assert_eq!(view.providers[0].protocol, "gemini");
+        assert_eq!(view.providers[0].models.len(), 0);
+        assert!(view.providers[0].has_key);
+    }
+
+    #[test]
+    fn builds_anthropic_and_gemini_tool_payloads() {
+        let messages = vec![
+            json!({"role": "system", "content": "系统"}),
+            json!({"role": "user", "content": "你好"}),
+            json!({"role": "assistant", "content": "", "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "search_nexus_mods", "arguments": "{\"query\":\"UI\"}"}}]}),
+            json!({"role": "tool", "tool_call_id": "call_1", "content": "{\"mods\":[1]}"}),
+        ];
+        let (system, anthropic) = anthropic_messages(&messages);
+        assert_eq!(system, "系统");
+        assert_eq!(anthropic[0]["role"], "user");
+        assert_eq!(anthropic[1]["content"][0]["type"], "tool_use");
+        assert_eq!(anthropic[1]["content"][0]["input"]["query"], "UI");
+        assert_eq!(anthropic[2]["content"][0]["type"], "tool_result");
+        assert_eq!(anthropic[2]["content"][0]["tool_use_id"], "call_1");
+
+        let (system, gemini) = gemini_contents(&messages);
+        assert_eq!(system, "系统");
+        assert_eq!(gemini[1]["role"], "model");
+        assert_eq!(gemini[1]["parts"][0]["functionCall"]["name"], "search_nexus_mods");
+        assert_eq!(gemini[2]["parts"][0]["functionResponse"]["name"], "search_nexus_mods");
+        assert_eq!(gemini[2]["parts"][0]["functionResponse"]["response"]["mods"][0], 1);
+
+        let mut schema = json!({"type": "object", "properties": {"a": {"type": "string"}}, "additionalProperties": false});
+        sanitize_gemini_schema(&mut schema);
+        assert!(schema.get("additionalProperties").is_none());
+        let tools = vec![json!({"type": "function", "function": {"name": "x", "description": "d", "parameters": schema}})];
+        assert_eq!(gemini_tools(&tools)[0]["functionDeclarations"][0]["name"], "x");
+        assert_eq!(anthropic_tools(&tools)[0]["input_schema"]["type"], "object");
+
+        let usage = openai_usage(Some(&json!({"prompt_tokens": 100, "completion_tokens": 20, "total_tokens": 120, "prompt_tokens_details": {"cached_tokens": 40}}))).unwrap();
+        assert_eq!(usage.prompt_tokens, 100);
+        assert_eq!(usage.cached_tokens, 40);
+        let usage = anthropic_usage(Some(&json!({"input_tokens": 50, "output_tokens": 10, "cache_read_input_tokens": 30, "cache_creation_input_tokens": 5}))).unwrap();
+        assert_eq!(usage.prompt_tokens, 85);
+        assert_eq!(usage.cached_tokens, 30);
+        assert_eq!(usage.total_tokens, 95);
+        let usage = gemini_usage(Some(&json!({"promptTokenCount": 70, "candidatesTokenCount": 8, "totalTokenCount": 78, "cachedContentTokenCount": 20}))).unwrap();
+        assert_eq!(usage.prompt_tokens, 70);
+        assert_eq!(usage.cached_tokens, 20);
+    }
+
+    #[test]
+    fn aggregates_all_instances_and_reads_recommend_model() {
+        let (_temp, store) = setup_store();
+        setup_instance(&store, "i_a", "实例甲");
+        setup_instance(&store, "i_b", "实例乙");
+        let (text, _installed, names) = all_instances_profile(&store).unwrap();
+        assert_eq!(names.len(), 2);
+        assert!(text.contains("实例甲"));
+        assert!(text.contains("实例乙"));
+        assert!(recommend_model(store.root()).is_err());
+
+        let root = store.root();
+        let view = save_provider(
+            root,
+            AiProviderInput {
+                provider_id: Some("manual".to_string()),
+                name: "手动".to_string(),
+                base_url: "https://example.com/v1".to_string(),
+                models: Some(vec![AiModelInfo {
+                    id: "model-a".to_string(),
+                    name: "Model A".to_string(),
+                    context_length: None,
+                    max_output: None,
+                    reasoning_efforts: Vec::new(),
+                }]),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let reference = model_reference(&view.providers[0].id, "model-a");
+        let mut config = store.mod_browser_config().unwrap();
+        config.recommend_model = Some(reference.clone());
+        store.save_mod_browser_config(config).unwrap();
+        assert_eq!(recommend_model(root).unwrap(), reference);
+    }
+
+    #[test]
+    fn parses_search_queries_and_thinking_effort() {
+        assert_eq!(
+            parse_search_queries("```json\n{\"queries\":[\"UI\",\"graphics\",\"UI\",\"\"]}\n```"),
+            vec!["UI", "graphics"]
+        );
+        assert_eq!(parse_search_queries("[\"combat\"]"), vec!["combat"]);
+        assert!(parse_search_queries("没有 JSON").is_empty());
+
+        let (_temp, store) = setup_store();
+        let root = store.root();
+        let view = set_thinking_effort(root, Some("high")).unwrap();
+        assert_eq!(view.thinking_effort, "high");
+        assert!(set_thinking_effort(root, Some("extreme")).is_err());
+        assert_eq!(settings_view(root).thinking_effort, "high");
+    }
+
+    /// Streams a real reply and verifies the callback receives the same content
+    /// that is persisted in the conversation.
+    #[test]
+    fn live_streaming_chat_when_endpoint_available() {
+        let Ok(base_url) = std::env::var("HSL_AI_TEST_URL") else {
+            return;
+        };
+        let key = std::env::var("HSL_AI_TEST_KEY").unwrap_or_default();
+        let model_id = std::env::var("HSL_AI_TEST_MODEL").unwrap_or_else(|_| "group/cheap".to_string());
+        let (temp, store) = setup_store();
+        setup_instance(&store, "i_live", "流式联调");
+        let root = store.root();
+        let view = save_provider(
+            root,
+            AiProviderInput {
+                name: "联调".to_string(),
+                base_url,
+                api_key: Some(key),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let provider_id = view.providers[0].id.clone();
+        let models = fetch_models(root, &provider_id).unwrap();
+        let model = models
+            .into_iter()
+            .find(|model| model.id == model_id)
+            .unwrap_or(AiModelInfo {
+                id: model_id.clone(),
+                name: model_id.clone(),
+                context_length: None,
+                max_output: None,
+                reasoning_efforts: Vec::new(),
+            });
+        save_models(root, &provider_id, vec![model]).unwrap();
+        let reference = model_reference(&provider_id, &model_id);
+        set_active_model(root, Some(reference.clone())).unwrap();
+
+        let mut content = String::new();
+        let mut reasoning = String::new();
+        let mut tools: Vec<String> = Vec::new();
+        let result = send_message_stream(
+            root,
+            None,
+            &reference,
+            "请调用工具读取启动器概览，然后只回复：完成",
+            &mut |event| match event {
+                AiStreamEvent::Content(delta) => content.push_str(&delta),
+                AiStreamEvent::Reasoning(delta) => reasoning.push_str(&delta),
+                AiStreamEvent::Reset => content.clear(),
+                AiStreamEvent::Tool(label) => tools.push(label),
+            },
+        )
+        .unwrap();
+        assert!(!result.reply.trim().is_empty());
+        assert_eq!(content, result.reply);
+        assert!(result.usage.is_some(), "streaming should report token usage");
+        assert!(tools.iter().any(|tool| tool == "读取启动器概览"));
+        let _ = (reasoning, temp);
     }
 
     /// End-to-end test against a real OpenAI-compatible endpoint. It runs only
@@ -1914,6 +4131,7 @@ mod tests {
                 name: "联调".to_string(),
                 base_url,
                 api_key: Some(key),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -1928,6 +4146,7 @@ mod tests {
                 name: model_id.clone(),
                 context_length: None,
                 max_output: None,
+                reasoning_efforts: Vec::new(),
             });
         assert!(model.context_length.is_some(), "model metadata should include a context length");
         save_models(root, &provider_id, vec![model]).unwrap();
@@ -1994,6 +4213,7 @@ mod tests {
                 name: "联调".to_string(),
                 base_url,
                 api_key: Some(key),
+                ..Default::default()
             },
         )
         .unwrap();
@@ -2010,7 +4230,6 @@ mod tests {
 
         let result = recommend_mods(
             root,
-            "i_one",
             "想找画质提升和界面优化类 Mod",
             &reference,
         )

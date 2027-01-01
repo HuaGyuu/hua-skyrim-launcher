@@ -193,12 +193,15 @@ pub fn run() {
             commands::ai_save_provider,
             commands::ai_delete_provider,
             commands::ai_fetch_models,
+            commands::ai_fetch_models_preview,
             commands::ai_save_models,
-            commands::ai_set_active_model,
+        commands::ai_set_active_model,
+        commands::ai_set_thinking_effort,
             commands::ai_list_conversations,
             commands::ai_get_conversation,
             commands::ai_delete_conversation,
-            commands::ai_send_message,
+        commands::ai_send_message,
+        commands::ai_send_message_stream,
             commands::ai_recommend_mods,
         ])
         .run(tauri::generate_context!())

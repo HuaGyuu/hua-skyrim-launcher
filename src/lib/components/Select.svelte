@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import Icon from "./Icon.svelte";
 
   export type SelectOption = { value: string; label: string; disabled?: boolean };
@@ -28,6 +29,8 @@
   let open = $state(false);
   let activeIndex = $state(-1);
   let root: HTMLDivElement | undefined = $state();
+  let listEl: HTMLDivElement | undefined = $state();
+  let listStyle = $state("");
 
   const selected = $derived(options.find((option) => option.value === value) ?? null);
 
@@ -35,11 +38,46 @@
     if (disabled) return;
     open = next;
     if (next) {
+      listStyle = "";
       activeIndex = Math.max(
         0,
         options.findIndex((option) => option.value === value)
       );
+      void tick().then(updatePosition);
+    } else {
+      listStyle = "";
     }
+  }
+
+  function portal(node: HTMLElement) {
+    document.body.appendChild(node);
+    return () => node.remove();
+  }
+
+  /** Fixed positioning keeps the list above the window bottom and outside
+   *  clipping ancestors; flip upward when there is not enough space below. */
+  function updatePosition() {
+    if (!open || !root || !listEl) return;
+    const trigger = root.querySelector<HTMLElement>(".hsl-select-trigger");
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const gap = 4;
+    const margin = 8;
+    const maxHeight = 264;
+    const height = Math.min(maxHeight, Math.max(80, listEl.scrollHeight));
+    const spaceBelow = window.innerHeight - rect.bottom - gap - margin;
+    const spaceAbove = rect.top - gap - margin;
+    const above = spaceBelow < height && spaceAbove > spaceBelow;
+    const finalHeight = Math.max(80, Math.min(maxHeight, above ? spaceAbove : spaceBelow));
+    const width = Math.min(360, Math.max(rect.width, 220), window.innerWidth - margin * 2);
+    let left = rect.left;
+    if (left + width > window.innerWidth - margin) {
+      left = Math.max(margin, window.innerWidth - margin - width);
+    }
+    const top = above
+      ? Math.max(margin, rect.top - gap - Math.min(height, finalHeight))
+      : Math.min(window.innerHeight - margin - finalHeight, rect.bottom + gap);
+    listStyle = `left:${left}px; top:${top}px; width:${width}px; max-height:${finalHeight}px;`;
   }
 
   function choose(next: string) {
@@ -83,13 +121,20 @@
 
   function onPointerDown(event: PointerEvent) {
     if (!root || !open) return;
-    if (!root.contains(event.target as Node)) open = false;
+    const target = event.target as Node;
+    if (!root.contains(target) && !listEl?.contains(target)) open = false;
   }
 
   $effect(() => {
     if (!open) return;
     window.addEventListener("pointerdown", onPointerDown, true);
-    return () => window.removeEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
   });
 </script>
 
@@ -109,7 +154,14 @@
     <span class="hsl-select-caret"><Icon name="chevronDown" size={14} /></span>
   </button>
   {#if open}
-    <div class="hsl-select-list" role="listbox" aria-label={ariaLabel || undefined}>
+    <div
+      class="hsl-select-list"
+      role="listbox"
+      aria-label={ariaLabel || undefined}
+      bind:this={listEl}
+      style={listStyle}
+      {@attach portal}
+    >
       {#each options as option, index (option.value)}
         <button
           type="button"
@@ -212,14 +264,14 @@
   }
 
   .hsl-select-list {
-    position: absolute;
-    top: calc(100% + 4px);
+    position: fixed;
+    top: 0;
     left: 0;
-    z-index: 80;
+    z-index: 500;
     display: flex;
     flex-direction: column;
     gap: 1px;
-    min-width: 100%;
+    min-width: 0;
     max-height: 264px;
     overflow-y: auto;
     padding: 4px;

@@ -2,7 +2,6 @@
   import { onMount, untrack } from "svelte";
   import type {
     AiRecommendationResult,
-    AiSettingsView,
     Dashboard,
     FavoriteCollection,
     FavoriteMod,
@@ -67,10 +66,8 @@
   let translatingIds = $state<Record<string, boolean>>({});
 
   // ---------- AI 推荐 ----------
-  let aiSettings = $state<AiSettingsView | null>(null);
-  let aiSettingsLoading = $state(false);
-  let recommendModel = $state("");
   let recommendRequest = $state("");
+  let recommendMode = $state<"auto" | "request">("auto");
   let recommendLoading = $state(false);
   let recommendError = $state("");
   let recommendResult = $state<AiRecommendationResult | null>(null);
@@ -279,7 +276,7 @@
       : tab === "random"
         ? t("每次随机挑选 12 个 Mod，换一批看看有没有新发现。")
         : tab === "recommend"
-          ? t("根据所选实例已装的 Mod，让 AI 分析偏好并推荐真实可用的 Nexus Mod。")
+          ? t("分析全部实例，或按你的需求推荐真实的 Nexus Mod。")
         : tab === "favorites"
           ? t("查看收藏到各个收藏夹的 Mod，点击卡片查看详情。")
           : detailModId
@@ -290,23 +287,9 @@
     { value: "", label: t("选择实例以检测") },
     ...dashboard.instances.map((item) => ({ value: item.id, label: item.name }))
   ]);
-  const recommendInstanceOptions = $derived([
-    { value: "", label: t("选择要分析的实例") },
-    ...dashboard.instances.map((item) => ({ value: item.id, label: item.name }))
-  ]);
-  function modelOptionsFrom(settings: AiSettingsView | null) {
-    const options: Array<{ value: string; label: string }> = [];
-    for (const provider of settings?.providers ?? []) {
-      for (const model of provider.models) {
-        options.push({
-          value: `${provider.id}::${model.id}`,
-          label: `${model.name || model.id} · ${provider.name}`
-        });
-      }
-    }
-    return options;
-  }
-  const recommendModelOptions = $derived(modelOptionsFrom(aiSettings));
+  const recommendModelLabel = $derived(
+    settings?.recommendModel ? settings.recommendModel.split("::").pop() ?? settings.recommendModel : ""
+  );
   const totalPages = $derived.by(() => {
     if (!results) return 0;
     if (results.total !== null) {
@@ -500,49 +483,25 @@
     }
   }
 
-  async function loadAiSettings() {
-    aiSettingsLoading = true;
-    try {
-      const next = await api.aiGetSettings();
-      aiSettings = next;
-      const options = modelOptionsFrom(next);
-      if (!options.some((option) => option.value === recommendModel)) {
-        recommendModel =
-          next.activeModel && options.some((option) => option.value === next.activeModel)
-            ? next.activeModel
-            : (options[0]?.value ?? "");
-      }
-    } catch {
-      // 推荐面板会在没有模型时给出配置入口。
-    } finally {
-      aiSettingsLoading = false;
-    }
-  }
-
-  async function generateRecommendations() {
+  async function generateRecommendations(mode: "auto" | "request") {
     if (recommendLoading) return;
-    if (!instanceId) {
-      toast.error(t("请先选择要分析的实例"), t("无法生成推荐"));
+    if (mode === "request" && !recommendRequest.trim()) {
+      toast.error(t("请输入需求描述"), t("无法生成推荐"));
       return;
     }
-    const model = recommendModel || aiSettings?.activeModel || "";
-    if (!model) {
-      toast.error(
-        t("请先在 AI 助手中配置供应商、保存模型并选择当前模型"),
-        t("尚未配置 AI 模型")
-      );
-      aiAssistant.openDrawer("settings");
+    if (!settings?.recommendModel) {
+      toast.error(t("请先在 Mod 浏览设置中选择 AI 推荐模型"), t("尚未配置推荐模型"));
+      switchTab("settings");
       return;
     }
+    recommendMode = mode;
     recommendTicket += 1;
     const ticket = recommendTicket;
     recommendLoading = true;
     recommendError = "";
     try {
       const result = await api.aiRecommendMods({
-        instanceId,
-        request: recommendRequest.trim() || null,
-        model: model || null
+        request: mode === "request" ? recommendRequest.trim() : null
       });
       if (ticket !== recommendTicket) return;
       recommendResult = result;
@@ -704,7 +663,7 @@
     if (next === "browse" && !results && !searching) void search(1);
     if (next === "random" && !randomResults) void loadRandom();
     if (next === "favorites") void loadFavorites();
-    if (next === "recommend" && !aiSettings && !aiSettingsLoading) void loadAiSettings();
+    if (next === "recommend" && !settings && !settingsLoading) void loadSettings();
   }
 
   $effect(() => {
@@ -712,7 +671,7 @@
     if (tick === seenAiSettingsTick) return;
     seenAiSettingsTick = tick;
     untrack(() => {
-      void loadAiSettings();
+      void loadSettings();
     });
   });
 
@@ -722,7 +681,6 @@
     seenAiMutationTick = tick;
     untrack(() => {
       void loadSettings();
-      void loadAiSettings();
     });
   });
 
@@ -1874,164 +1832,164 @@
     <section class="panel panel-pad recommend-panel">
       <div class="section-title">
         <h3>{t("AI Mod 推荐")}</h3>
-        <span class="tag"><Icon name="spark" size={12} />{t("基于已装 Mod 分析")}</span>
-      </div>
-      <p class="hint recommend-hint">
-        {t("AI 会先读取所选实例的 Mod 列表与插件，分析你的偏好，再通过工具搜索真实的 Nexus Mods 候选并给出推荐理由；不会推荐已安装的 Mod。")}
-      </p>
-      <div class="recommend-form">
-        <div class="recommend-field">
-          <span class="field-label">{t("分析实例")}</span>
-          <Select
-            variant="input"
-            ariaLabel={t("分析实例")}
-            bind:value={instanceId}
-            options={recommendInstanceOptions}
-          />
+        <div class="section-actions">
+          <span class="tag"><Icon name="spark" size={12} />{settings?.recommendModel ? t("模型：{0}", [recommendModelLabel]) : t("未设置推荐模型")}</span>
+          <button class="btn btn-sm" type="button" onclick={() => switchTab("settings")}>
+            <Icon name="settings" size={13} />{t("推荐设置")}
+          </button>
         </div>
-        <div class="recommend-field">
-          <span class="field-label">{t("推荐模型")}</span>
-          {#if recommendModelOptions.length > 0}
-            <Select
-              variant="input"
-              ariaLabel={t("推荐模型")}
-              bind:value={recommendModel}
-              options={recommendModelOptions}
-            />
-          {:else}
-            <div class="recommend-model-empty">
-              <span class="hint">
-                {aiSettingsLoading ? t("正在读取 AI 模型…") : t("还没有可用的 AI 模型。")}
-              </span>
-              <button
-                class="btn btn-sm"
-                type="button"
-                onclick={() => aiAssistant.openDrawer("settings")}
-              >
-                <Icon name="spark" size={13} />{t("配置 AI 模型")}
-              </button>
+      </div>
+      {#if settingsLoading && !settings}
+        <div class="browser-status">
+          <span class="spinner" style="width:16px;height:16px;"></span>{t("正在读取 Mod 浏览设置…")}
+        </div>
+      {:else if !settings?.recommendModel}
+        <div class="notice-strip recommend-notice">
+          <Icon name="info" size={15} />
+          <span>{t("请先在 Mod 浏览设置中指定 AI 推荐模型。")}</span>
+          <button class="btn btn-sm btn-primary" type="button" onclick={() => switchTab("settings")}>{t("前往设置")}</button>
+        </div>
+      {:else}
+        <p class="hint recommend-hint">
+          {t("点击「自动分析」会分析全部实例与收藏夹并推荐 Mod；也可以输入需求，只按需求推荐。")}
+        </p>
+        <div class="form-row recommend-request">
+          <label class="field-label" for="recommend-request">{t("描述需求")}</label>
+          <textarea
+            id="recommend-request"
+            class="input recommend-textarea"
+            rows="2"
+            placeholder={t("例如：想找画质提升、战斗手感或 UI 类 Mod")}
+            bind:value={recommendRequest}
+            disabled={recommendLoading}
+          ></textarea>
+        </div>
+        <div class="recommend-actions">
+          <button
+            class="btn btn-primary"
+            type="button"
+            onclick={() => void generateRecommendations("auto")}
+            disabled={recommendLoading}
+          >
+            {#if recommendLoading && recommendMode === "auto"}
+              <span class="spinner" style="width:14px;height:14px;"></span>
+            {:else}
+              <Icon name="spark" size={15} />
+            {/if}
+            {t("自动分析")}
+          </button>
+          <button
+            class="btn"
+            type="button"
+            onclick={() => void generateRecommendations("request")}
+            disabled={recommendLoading || !recommendRequest.trim()}
+          >
+            {#if recommendLoading && recommendMode === "request"}
+              <span class="spinner" style="width:14px;height:14px;"></span>
+            {/if}
+            {t("按需求推荐")}
+          </button>
+          {#if recommendResult}
+            <span class="muted recommend-meta">
+              {recommendResult.mode === "auto"
+                ? (recommendResult.favoriteCount ?? 0) > 0
+                  ? t("已分析 {0} 个实例 · 含 {1} 个收藏 Mod", [
+                      recommendResult.instances.length,
+                      recommendResult.favoriteCount ?? 0
+                    ])
+                  : t("已分析 {0} 个实例", [recommendResult.instances.length])
+                : t("按需求推荐")}
+            </span>
+          {/if}
+        </div>
+
+        {#if recommendError}
+          <div class="notice-strip danger" style="margin-top:12px;">
+            <Icon name="alert" size={16} /><span>{recommendError}</span>
+            <button class="btn btn-sm" onclick={() => void generateRecommendations(recommendMode)}>{t("重试")}</button>
+          </div>
+        {:else if recommendLoading && !recommendResult}
+          <div class="browser-status">
+            <span class="spinner" style="width:16px;height:16px;"></span>
+            {recommendMode === "auto"
+              ? t("AI 正在分析全部实例与收藏夹并搜索 Nexus Mods…")
+              : t("AI 正在按你的需求搜索 Nexus Mods…")}
+          </div>
+        {:else if recommendResult}
+          {#if recommendResult.profile || recommendResult.summary}
+            <div class="recommend-analysis">
+              {#if recommendResult.profile}
+                <div class="recommend-analysis-block">
+                  <strong><Icon name="spark" size={13} />{t("偏好分析")}</strong>
+                  <p>{recommendResult.profile}</p>
+                </div>
+              {/if}
+              {#if recommendResult.summary}
+                <div class="recommend-analysis-block">
+                  <strong><Icon name="check" size={13} />{t("推荐思路")}</strong>
+                  <p>{recommendResult.summary}</p>
+                </div>
+              {/if}
             </div>
           {/if}
-        </div>
-      </div>
-      <div class="form-row recommend-request">
-        <label class="field-label" for="recommend-request">{t("补充需求（可选）")}</label>
-        <textarea
-          id="recommend-request"
-          class="input recommend-textarea"
-          rows="2"
-          placeholder={t("例如：想找画质提升、战斗手感或 UI 类 Mod；留空则完全由 AI 根据已装 Mod 自动判断。")}
-          bind:value={recommendRequest}
-          disabled={recommendLoading}
-        ></textarea>
-      </div>
-      <div class="recommend-actions">
-        <button
-          class="btn btn-primary"
-          type="button"
-          onclick={() => void generateRecommendations()}
-          disabled={recommendLoading}
-        >
-          {#if recommendLoading}
-            <span class="spinner" style="width:14px;height:14px;"></span>
+          {#if recommendResult.items.length === 0}
+            <div class="empty-browser">
+              <div class="empty-icon"><Icon name="spark" size={24} /></div>
+              <h3>{t("这次没有拿到有效的推荐")}</h3>
+              <p>{t("可以换一个模型或补充具体需求后重试。")}</p>
+            </div>
           {:else}
-            <Icon name="spark" size={15} />
-          {/if}
-          {recommendLoading ? t("正在分析并搜索…") : t("生成推荐")}
-        </button>
-        {#if recommendResult}
-          <span class="muted recommend-meta">
-            {t("模型：{0}", [recommendResult.model.split("::").pop() ?? recommendResult.model])}
-          </span>
-        {/if}
-      </div>
-
-      {#if recommendError}
-        <div class="notice-strip danger" style="margin-top:12px;">
-          <Icon name="alert" size={16} /><span>{recommendError}</span>
-          <button class="btn btn-sm" onclick={() => void generateRecommendations()}>{t("重试")}</button>
-        </div>
-      {:else if recommendLoading && !recommendResult}
-        <div class="browser-status">
-          <span class="spinner" style="width:16px;height:16px;"></span>
-          {t("AI 正在分析已装 Mod 并搜索 Nexus Mods，这一步可能需要几十秒…")}
-        </div>
-      {:else if recommendResult}
-        {#if recommendResult.profile || recommendResult.summary}
-          <div class="recommend-analysis">
-            {#if recommendResult.profile}
-              <div class="recommend-analysis-block">
-                <strong><Icon name="spark" size={13} />{t("偏好分析")}</strong>
-                <p>{recommendResult.profile}</p>
-              </div>
-            {/if}
-            {#if recommendResult.summary}
-              <div class="recommend-analysis-block">
-                <strong><Icon name="check" size={13} />{t("推荐思路")}</strong>
-                <p>{recommendResult.summary}</p>
-              </div>
-            {/if}
-          </div>
-        {/if}
-        {#if recommendResult.items.length === 0}
-          <div class="empty-browser">
-            <div class="empty-icon"><Icon name="spark" size={24} /></div>
-            <h3>{t("这次没有拿到有效的推荐")}</h3>
-            <p>{t("可以换一个模型或补充具体需求后重试。")}</p>
-          </div>
-        {:else}
-          <div class="recommend-results-head">
-            <span class="muted">{t("为你推荐 {0} 个 Mod", [recommendResult.items.length])}</span>
-          </div>
-          <div class="mod-grid recommend-grid">
-            {#each recommendResult.items as item (item.mod.id)}
-              <div class="mod-card recommend-card">
-                <div class="mod-card-top">
-                  {#if item.mod.thumbnailUrl}
-                    <img class="mod-thumb" src={item.mod.thumbnailUrl} alt="" loading="lazy" />
-                  {:else}
-                    <div class="mod-thumb placeholder"><Icon name="package" size={22} /></div>
-                  {/if}
-                  <div class="mod-card-copy">
-                    <div class="mod-title" title={item.mod.name}>{item.mod.name}</div>
-                    <div class="mod-card-meta">
-                      <span>{item.mod.author || t("未知作者")}</span>
-                      {#if item.mod.version}<span>v{item.mod.version}</span>{/if}
-                      {#if item.mod.category}
-                        <span class="tag category-tag">{nexusCategoryLabel(item.mod.category)}</span>
-                      {/if}
+            <div class="recommend-results-head">
+              <span class="muted">{t("为你推荐 {0} 个 Mod", [recommendResult.items.length])}</span>
+            </div>
+            <div class="mod-grid recommend-grid">
+              {#each recommendResult.items as item (item.mod.id)}
+                <div class="mod-card recommend-card">
+                  <div class="mod-card-top">
+                    {#if item.mod.thumbnailUrl}
+                      <img class="mod-thumb" src={item.mod.thumbnailUrl} alt="" loading="lazy" />
+                    {:else}
+                      <div class="mod-thumb placeholder"><Icon name="package" size={22} /></div>
+                    {/if}
+                    <div class="mod-card-copy">
+                      <div class="mod-title" title={item.mod.name}>{item.mod.name}</div>
+                      <div class="mod-card-meta">
+                        <span>{item.mod.author || t("未知作者")}</span>
+                        {#if item.mod.version}<span>v{item.mod.version}</span>{/if}
+                        {#if item.mod.category}
+                          <span class="tag category-tag">{nexusCategoryLabel(item.mod.category)}</span>
+                        {/if}
+                      </div>
+                    </div>
+                  </div>
+                  <p class="mod-summary">{item.mod.summary || t("暂无简介")}</p>
+                  <div class="recommend-reason">
+                    <strong>{t("推荐理由")}</strong>
+                    <p>{item.reason}</p>
+                  </div>
+                  <div class="mod-card-foot">
+                    <div class="mod-stats">
+                      <span><Icon name="download" size={12} />{formatCount(item.mod.downloads)}</span>
+                      <span><Icon name="spark" size={12} />{formatCount(item.mod.endorsements)}</span>
+                      {#if item.mod.adult}<span class="tag gold">{t("成人内容")}</span>{/if}
+                    </div>
+                    <div class="mod-card-actions">
+                      <button class="btn btn-sm btn-primary" onclick={() => void openMod(item.mod)}>
+                        {t("查看详情")}
+                      </button>
                     </div>
                   </div>
                 </div>
-                <p class="mod-summary">{item.mod.summary || t("暂无简介")}</p>
-                <div class="recommend-reason">
-                  <strong>{t("推荐理由")}</strong>
-                  <p>{item.reason}</p>
-                </div>
-                <div class="mod-card-foot">
-                  <div class="mod-stats">
-                    <span><Icon name="download" size={12} />{formatCount(item.mod.downloads)}</span>
-                    <span><Icon name="spark" size={12} />{formatCount(item.mod.endorsements)}</span>
-                    {#if item.mod.adult}<span class="tag gold">{t("成人内容")}</span>{/if}
-                  </div>
-                  <div class="mod-card-actions">
-                    <button class="btn btn-sm btn-primary" onclick={() => void openMod(item.mod)}>
-                      {t("查看详情")}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            {/each}
+              {/each}
+            </div>
+          {/if}
+        {:else}
+          <div class="empty-browser recommend-empty">
+            <div class="empty-icon"><Icon name="spark" size={24} /></div>
+            <h3>{t("让 AI 帮你挑下一批 Mod")}</h3>
+            <p>{t("点击「自动分析」分析全部实例，或输入需求后按需求推荐。")}</p>
           </div>
         {/if}
-      {:else}
-        <div class="empty-browser recommend-empty">
-          <div class="empty-icon"><Icon name="spark" size={24} /></div>
-          <h3>{t("让 AI 帮你挑下一批 Mod")}</h3>
-          <p>
-            {t("选择一个实例，AI 会读取其中已装的 Mod 与插件来分析你的偏好，再搜索真实的 Nexus Mods 给出推荐与理由。")}
-          </p>
-        </div>
       {/if}
     </section>
   {:else if tab === "favorites"}
@@ -3450,6 +3408,10 @@
   .recommend-panel {
     display: flex;
     flex-direction: column;
+  }
+
+  .recommend-notice {
+    margin-top: 12px;
   }
 
   .recommend-hint {

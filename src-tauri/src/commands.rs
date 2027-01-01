@@ -836,6 +836,21 @@ pub fn save_mod_browser_settings(
             }
         }
     };
+    let recommend_model = match input.recommend_model.as_deref() {
+        None => Store::new(root.clone())
+            .mod_browser_config()
+            .ok()
+            .and_then(|config| config.recommend_model),
+        Some(value) => {
+            let value = value.trim();
+            if value.is_empty() {
+                None
+            } else {
+                crate::ai::ensure_model(&root, value).map_err(|error| error.to_string())?;
+                Some(value.to_string())
+            }
+        }
+    };
     let config = crate::model::ModBrowserConfig {
         download_dir,
         auto_enable: input.auto_enable,
@@ -843,6 +858,7 @@ pub fn save_mod_browser_settings(
         translation_engine: engine,
         translation_target: target,
         translation_model,
+        recommend_model,
         auto_translate_list: input.auto_translate_list,
         auto_translate_detail: input.auto_translate_detail,
     };
@@ -1412,6 +1428,14 @@ pub fn ai_fetch_models(
 }
 
 #[tauri::command(async)]
+pub fn ai_fetch_models_preview(
+    state: State<'_, AppState>,
+    input: crate::ai::AiProviderInput,
+) -> Result<Vec<crate::ai::AiModelInfo>, String> {
+    cmd(crate::ai::fetch_models_preview(&state.root(), input))
+}
+
+#[tauri::command(async)]
 pub fn ai_save_models(
     state: State<'_, AppState>,
     provider_id: String,
@@ -1426,6 +1450,14 @@ pub fn ai_set_active_model(
     model: Option<String>,
 ) -> Result<crate::ai::AiSettingsView, String> {
     cmd(crate::ai::set_active_model(&state.root(), model))
+}
+
+#[tauri::command(async)]
+pub fn ai_set_thinking_effort(
+    state: State<'_, AppState>,
+    effort: Option<String>,
+) -> Result<crate::ai::AiSettingsView, String> {
+    cmd(crate::ai::set_thinking_effort(&state.root(), effort.as_deref()))
 }
 
 #[tauri::command(async)]
@@ -1466,20 +1498,50 @@ pub fn ai_send_message(
 }
 
 #[tauri::command(async)]
-pub fn ai_recommend_mods(
+pub fn ai_send_message_stream(
     state: State<'_, AppState>,
-    instance_id: String,
-    request: Option<String>,
+    conversation_id: Option<String>,
     model: Option<String>,
-) -> Result<crate::ai::AiRecommendationResult, String> {
+    text: String,
+    on_event: tauri::ipc::Channel<serde_json::Value>,
+) -> Result<crate::ai::AiChatResult, String> {
     let root = state.root();
     cmd((|| {
         let reference = crate::ai::resolve_model(&root, model.as_deref())?;
-        crate::ai::recommend_mods(
+        crate::ai::send_message_stream(
             &root,
-            &instance_id,
-            request.as_deref().unwrap_or(""),
+            conversation_id.as_deref(),
             &reference,
+            &text,
+            &mut |event| {
+                let payload = match event {
+                    crate::ai::AiStreamEvent::Content(delta) => {
+                        serde_json::json!({"kind": "content", "delta": delta})
+                    }
+                    crate::ai::AiStreamEvent::Reasoning(delta) => {
+                        serde_json::json!({"kind": "reasoning", "delta": delta})
+                    }
+                    crate::ai::AiStreamEvent::Reset => {
+                        serde_json::json!({"kind": "reset"})
+                    }
+                    crate::ai::AiStreamEvent::Tool(label) => {
+                        serde_json::json!({"kind": "tool", "label": label})
+                    }
+                };
+                let _ = on_event.send(payload);
+            },
         )
+    })())
+}
+
+#[tauri::command(async)]
+pub fn ai_recommend_mods(
+    state: State<'_, AppState>,
+    request: Option<String>,
+) -> Result<crate::ai::AiRecommendationResult, String> {
+    let root = state.root();
+    cmd((|| {
+        let reference = crate::ai::recommend_model(&root)?;
+        crate::ai::recommend_mods(&root, request.as_deref().unwrap_or(""), &reference)
     })())
 }

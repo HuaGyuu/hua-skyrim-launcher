@@ -64,12 +64,15 @@ pub struct ModBrowserConfig {
     /// `app` (follow the launcher language), `zh-Hans`, `en-US`, `ja`, `ko`.
     #[serde(default = "default_translation_target")]
     pub translation_target: String,
-    /// Model reference (`providerId::modelId`) used when
-    /// `translation_engine` is `ai`. None falls back to the chat model.
-    #[serde(default)]
-    pub translation_model: Option<String>,
-    #[serde(default)]
-    pub auto_translate_list: bool,
+  /// Model reference (`providerId::modelId`) used when
+  /// `translation_engine` is `ai`. None falls back to the chat model.
+  #[serde(default)]
+  pub translation_model: Option<String>,
+  /// Model reference used by the AI recommendation tab in the Mod browser.
+  #[serde(default)]
+  pub recommend_model: Option<String>,
+  #[serde(default)]
+  pub auto_translate_list: bool,
     #[serde(default)]
     pub auto_translate_detail: bool,
 }
@@ -81,9 +84,10 @@ impl Default for ModBrowserConfig {
             auto_enable: true,
             translation_enabled: true,
             translation_engine: default_translation_engine(),
-        translation_target: default_translation_target(),
-        translation_model: None,
-        auto_translate_list: false,
+      translation_target: default_translation_target(),
+      translation_model: None,
+      recommend_model: None,
+      auto_translate_list: false,
             auto_translate_detail: false,
         }
     }

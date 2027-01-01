@@ -97,7 +97,7 @@
 </script>
 
 <div class="heatmap">
-  <div class="heatmap-head">
+  <aside class="heatmap-side">
     <div class="heatmap-title">
       <div class="section-title">
         <h3>{t("月热力图")}</h3>
@@ -123,68 +123,72 @@
         title={t("下个月")}
       >›</button>
     </div>
-  </div>
 
-  <div class="heatmap-metrics">
-    <div class="heatmap-metric">
-      <span>{t("本月总时长")}</span>
-      <strong>{formatDuration(monthTotal)}</strong>
+    <div class="heatmap-metrics">
+      <div class="heatmap-metric">
+        <span>{t("本月总时长")}</span>
+        <strong>{formatDuration(monthTotal)}</strong>
+      </div>
+      <div class="heatmap-metric">
+        <span>{t("有游玩记录")}</span>
+        <strong>{t("{0} 天", [monthActiveDays])}</strong>
+      </div>
+      <div class="heatmap-metric">
+        <span>{t("会话次数")}</span>
+        <strong>{t("{0} 次", [monthSessions])}</strong>
+      </div>
     </div>
-    <div class="heatmap-metric">
-      <span>{t("有游玩记录")}</span>
-      <strong>{t("{0} 天", [monthActiveDays])}</strong>
-    </div>
-    <div class="heatmap-metric">
-      <span>{t("会话次数")}</span>
-      <strong>{t("{0} 次", [monthSessions])}</strong>
-    </div>
-  </div>
 
-  <div class="heatmap-weekdays" aria-hidden="true">
-    {#each weekdays as weekday (weekday)}
-      <span>{t(weekday)}</span>
-    {/each}
-  </div>
-  <div class="heatmap-grid" role="list" aria-label={t("{0} 的每日游玩热力图", [monthLabel(month)])}>
-    {#each cells as cell, index (cell?.date ?? `blank-${index}`)}
-      {#if cell}
-        <div
-          class={`heat-cell level-${cell.level}${cell.date === todayKey ? " today" : ""}`}
-          role="listitem"
-          title={cellTitle(cell)}
-          aria-label={cellTitle(cell)}
-        >
-          <span>{cell.day}</span>
-        </div>
-      {:else}
-        <div class="heat-cell blank" aria-hidden="true"></div>
-      {/if}
-    {/each}
-  </div>
+    <div class="heatmap-legend" aria-hidden="true">
+      <span>{t("少")}</span>
+      <i class="legend level-0"></i>
+      <i class="legend level-1"></i>
+      <i class="legend level-2"></i>
+      <i class="legend level-3"></i>
+      <i class="legend level-4"></i>
+      <span>{t("多")}</span>
+    </div>
+  </aside>
 
-  <div class="heatmap-legend" aria-hidden="true">
-    <span>{t("少")}</span>
-    <i class="legend level-0"></i>
-    <i class="legend level-1"></i>
-    <i class="legend level-2"></i>
-    <i class="legend level-3"></i>
-    <i class="legend level-4"></i>
-    <span>{t("多")}</span>
+  <div class="heatmap-board">
+    <div class="heatmap-weekdays" aria-hidden="true">
+      {#each weekdays as weekday (weekday)}
+        <span>{t(weekday)}</span>
+      {/each}
+    </div>
+    <div class="heatmap-grid" role="list" aria-label={t("{0} 的每日游玩热力图", [monthLabel(month)])}>
+      {#each cells as cell, index (cell?.date ?? `blank-${index}`)}
+        {#if cell}
+          <div
+            class={`heat-cell level-${cell.level}${cell.date === todayKey ? " today" : ""}`}
+            role="listitem"
+            title={cellTitle(cell)}
+            aria-label={cellTitle(cell)}
+          >
+            <span>{cell.day}</span>
+          </div>
+        {:else}
+          <div class="heat-cell blank" aria-hidden="true"></div>
+        {/if}
+      {/each}
+    </div>
   </div>
 </div>
 
 <style>
   .heatmap {
+    display: grid;
+    grid-template-columns: minmax(200px, 250px) minmax(0, 1fr);
+    align-items: start;
+    gap: 22px;
+    width: 100%;
+  }
+
+  .heatmap-side {
     display: flex;
     flex-direction: column;
     gap: 10px;
-  }
-
-  .heatmap-head {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 16px;
+    min-width: 0;
   }
 
   .heatmap-title {
@@ -193,80 +197,90 @@
 
   .heatmap-title .section-title {
     justify-content: flex-start;
-    margin-bottom: 4px;
+    margin-bottom: 2px;
   }
 
   .heatmap-sub {
     margin: 0;
     color: var(--muted-2);
     font-size: 11px;
+    line-height: 1.6;
   }
 
   .heatmap-nav {
     display: inline-flex;
-    flex: 0 0 auto;
+    align-self: flex-start;
     align-items: center;
     gap: 8px;
   }
 
   .heatmap-nav strong {
-    min-width: 104px;
+    min-width: 92px;
     color: var(--text);
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 620;
     text-align: center;
   }
 
   .heatmap-arrow {
-    width: 30px;
-    min-height: 30px;
+    width: 26px;
+    min-height: 26px;
     padding: 0;
-    font-size: 17px;
+    font-size: 15px;
     line-height: 1;
   }
 
   .heatmap-metrics {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
+    display: grid;
+    gap: 6px;
   }
 
   .heatmap-metric {
     display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 110px;
-    padding: 8px 11px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 10px;
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: 8px;
     background: var(--surface-soft);
   }
 
   .heatmap-metric span {
     color: var(--muted-2);
     font-size: 10.5px;
+    white-space: nowrap;
   }
 
   .heatmap-metric strong {
     color: var(--text);
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 650;
+    white-space: nowrap;
+  }
+
+  .heatmap-board {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+    container-type: inline-size;
   }
 
   .heatmap-weekdays,
   .heatmap-grid {
     display: grid;
     grid-template-columns: repeat(7, minmax(0, 1fr));
-    gap: 5px;
+    gap: 6px;
   }
 
   .heatmap-weekdays {
-    margin-bottom: -4px;
+    margin-bottom: -1px;
   }
 
   .heatmap-weekdays span {
     color: var(--muted-2);
-    font-size: 10.5px;
+    font-size: clamp(10px, 1.6cqi, 12px);
     text-align: center;
   }
 
@@ -274,14 +288,14 @@
     display: flex;
     align-items: flex-start;
     justify-content: flex-end;
-    aspect-ratio: 1 / 0.8;
-    min-height: 34px;
-    padding: 4px 6px;
+    aspect-ratio: 1 / 0.62;
+    min-height: 28px;
+    padding: clamp(3px, 0.8cqi, 7px);
     border: 1px solid var(--border);
-    border-radius: 9px;
+    border-radius: 8px;
     background: var(--surface-soft);
     color: var(--muted-2);
-    font-size: 10.5px;
+    font-size: clamp(9px, 1.8cqi, 13px);
     font-variant-numeric: tabular-nums;
     transition:
       transform 0.15s var(--ease-out),
@@ -330,7 +344,7 @@
   .heatmap-legend {
     display: flex;
     align-items: center;
-    justify-content: flex-end;
+    justify-content: flex-start;
     gap: 5px;
     color: var(--muted-2);
     font-size: 10px;
@@ -338,8 +352,8 @@
 
   .legend {
     display: inline-block;
-    width: 11px;
-    height: 11px;
+    width: 9px;
+    height: 9px;
     border: 1px solid var(--border);
     border-radius: 3px;
     background: var(--surface-soft);
@@ -366,9 +380,9 @@
   }
 
   @media (max-width: 760px) {
-    .heatmap-head {
-      flex-direction: column;
-      gap: 8px;
+    .heatmap {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 14px;
     }
 
     .heat-cell {

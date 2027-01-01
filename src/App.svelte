@@ -28,10 +28,10 @@
   import PreflightModal from "./lib/components/PreflightModal.svelte";
   import TooltipLayer from "./lib/components/TooltipLayer.svelte";
   import LaunchOverlay from "./lib/components/LaunchOverlay.svelte";
-  import AiAssistant from "./lib/components/AiAssistant.svelte";
+  import AiView from "./lib/components/AiView.svelte";
   import { aiAssistant } from "./lib/ai.svelte";
 
-  type View = "dashboard" | "home" | "settings" | "instance" | "save" | "stats" | "browse" | "storage";
+  type View = "dashboard" | "home" | "settings" | "instance" | "save" | "stats" | "browse" | "ai" | "storage";
   type InstanceTab = "overview" | "mods" | "tools" | "saves" | "settings";
 
   let dashboard = $state<Dashboard | null>(null);
@@ -60,6 +60,7 @@
   let pendingLaunchId = $state<string | null>(null);
   let lastFinishedTick = 0;
   let lastAiMutationTick = 0;
+  let lastAiNavigateTick = 0;
   let windowShown = false;
 
   const statsInstanceSummary = $derived(
@@ -81,6 +82,32 @@
     // 禁用 WebView 的默认右键菜单（返回 / 刷新 / 另存为 / 打印…）。
     const suppressContextMenu = (event: MouseEvent) => event.preventDefault();
     window.addEventListener("contextmenu", suppressContextMenu);
+    // 关闭 WebView2 的自动填充 / 已保存信息提示，新渲染的输入框也一并处理。
+    const disableAutofill = (root: ParentNode) => {
+      root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea").forEach((field) => {
+        const type = field instanceof HTMLInputElement ? field.type : "textarea";
+        if (["checkbox", "radio", "file", "range", "color", "hidden", "button", "submit"].includes(type)) {
+          return;
+        }
+        field.setAttribute("autocomplete", type === "password" ? "new-password" : "off");
+        field.setAttribute("autocorrect", "off");
+        field.setAttribute("autocapitalize", "off");
+        field.setAttribute("spellcheck", "false");
+        field.setAttribute("data-lpignore", "true");
+      });
+    };
+    disableAutofill(document);
+    const autofillObserver = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node instanceof Element) {
+            if (node.matches("input, textarea")) disableAutofill(node.parentElement ?? document);
+            else disableAutofill(node);
+          }
+        }
+      }
+    });
+    autofillObserver.observe(document.body, { childList: true, subtree: true });
     // 先把当前语言同步给后端，保证首个后端报错就是当前语言；失败也继续启动。
     void (async () => {
       try {
@@ -113,6 +140,7 @@
     const revealTimer = setTimeout(reveal, 1200);
     return () => {
       clearTimeout(revealTimer);
+      autofillObserver.disconnect();
       window.removeEventListener("contextmenu", suppressContextMenu);
     };
   });
@@ -167,6 +195,16 @@
             // 读取失败只影响刷新后的显示，不打断当前 AI 对话。
           });
       }
+    });
+  });
+
+  // 报错弹窗、Mod 浏览设置等外部入口请求打开 AI 页面时切换主视图。
+  $effect(() => {
+    const tick = aiAssistant.navigateTick;
+    if (tick === lastAiNavigateTick) return;
+    lastAiNavigateTick = tick;
+    untrack(() => {
+      if (view !== "ai") openAi();
     });
   });
 
@@ -317,6 +355,15 @@
     saveTarget = null;
     instanceInitialTab = "overview";
     view = "storage";
+    statsInstanceId = null;
+    detail = null;
+    detailError = "";
+  }
+
+  function openAi() {
+    saveTarget = null;
+    instanceInitialTab = "overview";
+    view = "ai";
     statsInstanceId = null;
     detail = null;
     detailError = "";
@@ -509,6 +556,7 @@
       else if (target === "home") backHome();
       else if (target === "stats") openStats();
       else if (target === "browse") openBrowse();
+      else if (target === "ai") openAi();
       else if (target === "storage") openStorage();
       else openSettings();
     }}
@@ -643,7 +691,7 @@
           onBaseRegistered={handleBaseRegistered}
         />
       {/if}
-    {:else if dashboard}
+    {:else if view !== "ai" && dashboard}
       <HomeView
         {dashboard}
         {busyId}
@@ -659,11 +707,11 @@
         onBaseRegistered={handleBaseRegistered}
       />
     {/if}
+    <AiView active={view === "ai"} />
   </main>
 </div>
 
 <LaunchOverlay />
-<AiAssistant />
 <Toasts />
 <ErrorDialog />
 <TooltipLayer />

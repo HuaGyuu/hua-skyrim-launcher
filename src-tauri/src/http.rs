@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::Write;
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use crate::error::{AppError, AppResult, ResultExt};
 
 pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-pub const USER_AGENT: &str = "Hua-Skyrim-Launcher/0.3.1";
+pub const USER_AGENT: &str = "Hua-Skyrim-Launcher/0.3.2";
 
 #[derive(Debug, Clone)]
 pub struct HttpResponse {
@@ -110,6 +110,102 @@ pub fn request(
         status,
         body: stdout,
     })
+}
+
+/// Streams an HTTP response body line by line for SSE endpoints. Headers are
+/// captured from curl's `-D -` output so redirects still resolve to the final
+/// status code. `on_line` receives each body line as soon as it arrives.
+pub fn stream_sse(
+    url: &str,
+    headers: &[(String, String)],
+    body: &[u8],
+    timeout_secs: u64,
+    mut on_line: impl FnMut(&str),
+) -> AppResult<()> {
+    let mut command = base_curl();
+    command.args([
+        "-sS",
+        "-N",
+        "-L",
+        "--ssl-no-revoke",
+        "--connect-timeout",
+        "12",
+        "--max-time",
+        &timeout_secs.to_string(),
+        "-X",
+        "POST",
+        "-D",
+        "-",
+        "-H",
+        &format!("User-Agent: {USER_AGENT}"),
+    ]);
+    for (name, value) in headers {
+        command.arg("-H").arg(format!("{name}: {value}"));
+    }
+    let path = std::env::temp_dir().join(format!("hsl-http-{}.bin", uuid::Uuid::new_v4()));
+    {
+        let mut file = fs::File::create(&path)?;
+        file.write_all(body)?;
+    }
+    command
+        .arg("--data-binary")
+        .arg(format!("@{}", path.display()))
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|error| AppError::msg(crate::tr!("无法启动系统组件 curl.exe（{}）", error)))?;
+    let stdout = child.stdout.take().expect("piped stdout");
+    let mut reader = BufReader::new(stdout);
+    let mut line = String::new();
+    let mut status: u16 = 0;
+    let mut in_headers = true;
+    let mut raw = String::new();
+    loop {
+        line.clear();
+        let read = reader.read_line(&mut line)?;
+        if read == 0 {
+            break;
+        }
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.starts_with("HTTP/") {
+            if let Some(code) = trimmed.split_whitespace().nth(1).and_then(|value| value.parse::<u16>().ok()) {
+                status = code;
+            }
+            in_headers = true;
+            continue;
+        }
+        if in_headers {
+            if trimmed.is_empty() {
+                in_headers = false;
+            }
+            continue;
+        }
+        raw.push_str(trimmed);
+        raw.push('\n');
+        on_line(trimmed);
+    }
+    let output = child.wait_with_output()?;
+    let _ = fs::remove_file(&path);
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let message = if raw.trim().is_empty() {
+            first_line(&stderr)
+        } else {
+            crate::ai::error_excerpt(&raw)
+        };
+        return Err(AppError::msg(crate::tr!("AI 请求失败：{}", message)));
+    }
+    if status != 0 && !(200..300).contains(&status) {
+        return Err(AppError::msg(crate::tr!(
+            "AI 请求失败（{}）：{}",
+            status,
+            crate::ai::error_excerpt(&raw)
+        )));
+    }
+    Ok(())
 }
 
 /// Streams a signed CDN URL into `dest` with progress polling and cancellation.
