@@ -3,13 +3,13 @@
   import Icon from "./Icon.svelte";
   import { t } from "../i18n.svelte";
 
-  type View = "dashboard" | "home" | "settings" | "instance" | "save" | "stats" | "browse";
+  type View = "dashboard" | "home" | "settings" | "instance" | "save" | "stats" | "browse" | "storage";
   let {
     view,
     onNavigate
   }: {
     view: View;
-    onNavigate: (view: "dashboard" | "home" | "stats" | "settings" | "browse") => void;
+    onNavigate: (view: "dashboard" | "home" | "stats" | "settings" | "browse" | "storage") => void;
   } = $props();
 
   const active = $derived(view === "instance" || view === "save" ? "home" : view);
@@ -51,6 +51,14 @@
     >
       <Icon name="chart" size={21} />
       <span>{t("统计")}</span>
+    </button>
+    <button
+      class={`rail-item${active === "storage" ? " active" : ""}`}
+      onclick={() => onNavigate("storage")}
+      title={t("空间占用")}
+    >
+      <Icon name="database" size={21} />
+      <span>{t("空间")}</span>
     </button>
     <button
       class={`rail-item${active === "settings" ? " active" : ""}`}

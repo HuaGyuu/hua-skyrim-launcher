@@ -11,7 +11,9 @@ import type {
   ErrorCenterReport,
   FavoriteCollection,
   ImportSavesResult,
+  InstanceConfigPick,
   InstanceDetail,
+  InstanceImportResult,
   LaunchResult,
   ModBrowserSettings,
   ModBrowserSettingsInput,
@@ -31,6 +33,8 @@ import type {
   RuntimeStatus,
   SaveBackupSettings,
   SaveDetail,
+  StorageCleanupResult,
+  StorageUsage,
   Tool,
   ToolRunInfo,
   TranslateResult,
@@ -239,7 +243,22 @@ export const api = {
     call<TranslateResult>("translate_texts", { engine, target, texts }),
   translateTest: (engine: string, target: string) =>
     call<string>("translate_test", { engine, target }),
-  clearTranslationCache: () => call<void>("clear_translation_cache")
+  clearTranslationCache: () => call<void>("clear_translation_cache"),
+  exportInstanceConfig: (id: string) => call<string | null>("export_instance_config", { id }),
+  pickInstanceConfig: (id: string) =>
+    call<InstanceConfigPick | null>("pick_instance_config", { id }),
+  importInstanceConfig: (id: string, path: string, importIni: boolean) =>
+    call<InstanceImportResult>("import_instance_config", { id, path, importIni }),
+  getStorageUsage: () => call<StorageUsage>("get_storage_usage"),
+  clearTempFiles: () => call<StorageCleanupResult>("clear_temp_files"),
+  clearStorageTranslationCache: () =>
+    call<StorageCleanupResult>("clear_translation_cache_usage"),
+  clearInstanceLogs: (id: string) =>
+    call<StorageCleanupResult>("clear_instance_logs", { id }),
+  clearAutoBackups: (id: string) =>
+    call<StorageCleanupResult>("clear_auto_backups", { id }),
+  clearConflictCache: (id: string) =>
+    call<StorageCleanupResult>("clear_conflict_cache", { id })
 };
 
 export function errorText(error: unknown): string {

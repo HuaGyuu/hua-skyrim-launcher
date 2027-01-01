@@ -21,6 +21,7 @@
   import SaveDetailView from "./lib/components/SaveDetailView.svelte";
   import StatsView from "./lib/components/StatsView.svelte";
   import InstanceStatsView from "./lib/components/InstanceStatsView.svelte";
+  import StorageView from "./lib/components/StorageView.svelte";
   import ModBrowserView from "./lib/components/ModBrowserView.svelte";
   import CreateInstanceModal from "./lib/components/CreateInstanceModal.svelte";
   import ErrorDialog from "./lib/components/ErrorDialog.svelte";
@@ -28,7 +29,7 @@
   import TooltipLayer from "./lib/components/TooltipLayer.svelte";
   import LaunchOverlay from "./lib/components/LaunchOverlay.svelte";
 
-  type View = "dashboard" | "home" | "settings" | "instance" | "save" | "stats" | "browse";
+  type View = "dashboard" | "home" | "settings" | "instance" | "save" | "stats" | "browse" | "storage";
   type InstanceTab = "overview" | "mods" | "tools" | "saves" | "settings";
 
   let dashboard = $state<Dashboard | null>(null);
@@ -288,6 +289,15 @@
     detailError = "";
   }
 
+  function openStorage() {
+    saveTarget = null;
+    instanceInitialTab = "overview";
+    view = "storage";
+    statsInstanceId = null;
+    detail = null;
+    detailError = "";
+  }
+
   async function pickBase() {
     try {
       const path = await api.pickFolder();
@@ -475,6 +485,7 @@
       else if (target === "home") backHome();
       else if (target === "stats") openStats();
       else if (target === "browse") openBrowse();
+      else if (target === "storage") openStorage();
       else openSettings();
     }}
   />
@@ -577,6 +588,8 @@
           running={runtime.status.running}
         />
       {/if}
+    {:else if view === "storage"}
+      <StorageView onOpenInstance={openInstance} />
     {:else if view === "dashboard" && dashboard}
       {#if dashboard.base}
         <DashboardView

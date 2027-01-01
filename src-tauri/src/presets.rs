@@ -1,7 +1,8 @@
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::error::{AppError, AppResult};
-use crate::model::{InstanceDetail, OrderSnapshot, Preset, PresetList};
+use crate::model::{InstanceDetail, OrderSnapshot, Preset, PresetList, SnapshotMod};
 use crate::store::Store;
 use crate::util::{new_id, now_ms, read_json, write_json};
 
@@ -218,6 +219,81 @@ pub fn delete(store: &Store, id: &str, preset_id: &str) -> AppResult<PresetList>
         write_active(store, id, None)?;
     }
     report(store, id)
+}
+
+/// Merges presets from an exported instance configuration into an instance.
+/// `id_map` maps the source instance's Mod ids to this instance's Mod ids, so
+/// collected Mod states are remapped; Mods not installed here are dropped from
+/// the preset. Name clashes get an import suffix and new ids are generated.
+/// Returns `(imported, skipped)`.
+pub fn import_presets(
+    store: &Store,
+    id: &str,
+    incoming: &[Preset],
+    id_map: &HashMap<String, String>,
+) -> AppResult<(usize, usize)> {
+    if incoming.is_empty() {
+        return Ok((0, 0));
+    }
+    let mut presets = list(store, id)?;
+    let mut imported = 0usize;
+    let mut skipped = 0usize;
+    let now = now_ms();
+    for source in incoming {
+        if presets.len() >= MAX_PRESETS {
+            skipped += 1;
+            continue;
+        }
+        let raw_name: String = source.name.trim().chars().take(MAX_NAME_CHARS).collect();
+        let base = if raw_name.is_empty() {
+            crate::tr!("导入的预设")
+        } else {
+            raw_name
+        };
+        let mut name = base.clone();
+        let mut counter = 1usize;
+        while presets
+            .iter()
+            .any(|entry| entry.name.eq_ignore_ascii_case(&name))
+        {
+            let suffix = if counter == 1 {
+                crate::tr!("（导入）")
+            } else {
+                crate::tr!("（导入 {}）", counter)
+            };
+            let suffix_len = suffix.chars().count();
+            let max_base = MAX_NAME_CHARS.saturating_sub(suffix_len);
+            let trimmed: String = base.chars().take(max_base).collect();
+            name = format!("{trimmed}{suffix}");
+            counter += 1;
+        }
+        let mods: Vec<SnapshotMod> = source
+            .mods
+            .iter()
+            .filter_map(|item| {
+                id_map.get(&item.id).map(|target| SnapshotMod {
+                    id: target.clone(),
+                    enabled: item.enabled,
+                })
+            })
+            .collect();
+        presets.push(Preset {
+            id: new_id("p"),
+            name,
+            kind: normalize_kind(&source.kind),
+            note: source.note.trim().chars().take(MAX_NOTE_CHARS).collect(),
+            created_at: now,
+            updated_at: now,
+            mods,
+            plugin_order: source.plugin_order.clone(),
+            disabled_plugins: source.disabled_plugins.clone(),
+        });
+        imported += 1;
+    }
+    if imported > 0 {
+        write_list(store, id, &presets)?;
+    }
+    Ok((imported, skipped))
 }
 
 #[cfg(test)]

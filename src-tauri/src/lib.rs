@@ -11,6 +11,7 @@ mod http;
 mod i18n;
 mod inifile;
 mod launch;
+mod manifest;
 mod model;
 mod nexus;
 mod playstats;
@@ -21,6 +22,7 @@ mod runtime;
 mod saves;
 mod secrets;
 mod snapshots;
+mod storage;
 mod store;
 mod tools;
 mod translate;
@@ -172,6 +174,15 @@ pub fn run() {
             commands::translate_texts,
             commands::translate_test,
             commands::clear_translation_cache,
+            commands::export_instance_config,
+            commands::pick_instance_config,
+            commands::import_instance_config,
+            commands::get_storage_usage,
+            commands::clear_temp_files,
+            commands::clear_translation_cache_usage,
+            commands::clear_instance_logs,
+            commands::clear_auto_backups,
+            commands::clear_conflict_cache,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

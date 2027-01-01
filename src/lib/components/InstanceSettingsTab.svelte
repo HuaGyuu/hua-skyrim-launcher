@@ -1,7 +1,8 @@
 <script lang="ts">
-  import type { Accent, InstanceDetail } from "../types";
+  import type { Accent, InstanceConfigPick, InstanceDetail } from "../types";
   import { ACCENTS } from "../types";
   import { api, errorText } from "../api";
+  import { formatDateTime } from "../format";
   import { accentLabel, t } from "../i18n.svelte";
   import { toast } from "../toast.svelte";
   import Icon from "./Icon.svelte";
@@ -25,6 +26,11 @@
   let deleting = $state(false);
   let cloneOpen = $state(false);
   let cloning = $state(false);
+  let exporting = $state(false);
+  let importPick = $state<InstanceConfigPick | null>(null);
+  let importPreview = $derived(importPick?.preview ?? null);
+  let importing = $state(false);
+  let importIni = $state(true);
   let savingSnapshotKeep = $state(false);
   let snapshotKeep = $state("");
   let lastKeepSyncId = "";
@@ -134,6 +140,56 @@
       toast.error(errorText(error), t("复制实例失败"));
     } finally {
       cloning = false;
+    }
+  }
+
+  async function exportConfig() {
+    if (exporting) return;
+    exporting = true;
+    try {
+      const path = await api.exportInstanceConfig(detail.summary.id);
+      if (!path) return;
+      toast.success(t("实例配置已导出到 {0}", [path]), t("导出完成"));
+    } catch (error) {
+      toast.error(errorText(error), t("导出配置失败"));
+    } finally {
+      exporting = false;
+    }
+  }
+
+  async function pickImport() {
+    if (locked) return;
+    try {
+      const picked = await api.pickInstanceConfig(detail.summary.id);
+      if (!picked) return;
+      importPick = picked;
+      importIni = picked.preview.hasIni;
+    } catch (error) {
+      toast.error(errorText(error), t("读取配置失败"));
+    }
+  }
+
+  async function confirmImport() {
+    if (!importPick || importing) return;
+    importing = true;
+    try {
+      const result = await api.importInstanceConfig(
+        detail.summary.id,
+        importPick.path,
+        importIni && importPick.preview.hasIni
+      );
+      importPick = null;
+      onUpdate(result.detail);
+      toast.success(
+        t("已导入配置：匹配 {0} 个 Mod，导入 {1} 个预设", [
+          result.matchedMods,
+          result.importedPresets
+        ])
+      );
+    } catch (error) {
+      toast.error(errorText(error), t("导入配置失败"));
+    } finally {
+      importing = false;
     }
   }
 </script>
@@ -261,6 +317,27 @@
   </button>
 </section>
 
+<section class="panel panel-pad" style="margin-top:16px;">
+  <div class="section-title"><h3>{t("配置导入导出")}</h3></div>
+  <p class="modal-copy">
+    {t("导出当前实例的 Mod 列表、启用状态、排序、预设与 INI 设置（不含 Mod 文件和存档），在另一个实例或其他电脑上导入还原。")}
+  </p>
+  <div class="form-actions config-actions">
+    <button class="btn" onclick={() => void exportConfig()} disabled={exporting}>
+      {#if exporting}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
+      <Icon name="download" size={14} />{t("导出配置")}
+    </button>
+    <button
+      class="btn"
+      onclick={() => void pickImport()}
+      disabled={locked}
+      title={locked ? t("游戏运行中，退出后可修改") : undefined}
+    >
+      <Icon name="upload" size={14} />{t("导入配置")}
+    </button>
+  </div>
+</section>
+
 <div class="danger-zone">
   <h4>{t("危险区域")}</h4>
   <p>
@@ -323,3 +400,161 @@
     </button>
   </div>
 </Modal>
+
+<Modal
+  open={importPick !== null}
+  title={t("导入实例配置")}
+  width="620px"
+  onClose={() => {
+    if (!importing) importPick = null;
+  }}
+>
+  {#if importPick && importPreview}
+    <div class="modal-icon-badge"><Icon name="upload" size={20} /></div>
+    <p class="modal-copy">
+      {t("将把「{0}」的配置导入到当前实例「{1}」。", [
+        importPreview.sourceName || t("未知来源"),
+        importPreview.targetName
+      ])}
+    </p>
+    <p class="import-meta">
+      {importPreview.appVersion ? `v${importPreview.appVersion} · ` : ""}{formatDateTime(importPreview.exportedAt)}
+    </p>
+    <div class="import-stats">
+      <div class="import-stat"><span>{t("配置中的 Mod")}</span><strong>{importPreview.totalMods}</strong></div>
+      <div class="import-stat"><span>{t("匹配的 Mod")}</span><strong>{importPreview.matchedMods}</strong></div>
+      <div class="import-stat"><span>{t("未安装的 Mod")}</span><strong>{importPreview.missingMods.length}</strong></div>
+      <div class="import-stat"><span>{t("当前实例额外的 Mod")}</span><strong>{importPreview.extraMods}</strong></div>
+      <div class="import-stat"><span>{t("启用状态变化")}</span><strong>{importPreview.enabledChanges}</strong></div>
+      <div class="import-stat"><span>{t("预设")}</span><strong>{importPreview.presetCount}</strong></div>
+    </div>
+    {#if importPreview.missingMods.length > 0}
+      <div class="import-missing">
+        <span class="field-label">{t("以下 Mod 在当前实例中未安装，导入时会跳过：")}</span>
+        <div class="import-missing-list" title={importPreview.missingMods.join("\n")}>
+          {#each importPreview.missingMods.slice(0, 8) as name}
+            <span class="tag">{name}</span>
+          {/each}
+          {#if importPreview.missingMods.length > 8}
+            <span class="tag">{t("等 {0} 个", [importPreview.missingMods.length])}</span>
+          {/if}
+        </div>
+      </div>
+    {/if}
+    {#each importPreview.warnings as warning}
+      <div class="notice-strip warning" style="margin-top:10px;">
+        <Icon name="info" size={15} />
+        <span>{warning}</span>
+      </div>
+    {/each}
+    {#if importPreview.hasIni}
+      <label class="import-ini">
+        <input type="checkbox" bind:checked={importIni} disabled={importing} />
+        <span>
+          <strong>{t("同时导入 INI 设置（{0}）", [importPreview.iniFiles.join("、")])}</strong>
+          <small>{t("导入前会把当前 INI 备份到实例的 config/ini-backups/，Skyrim.ini 里的存档路径会自动改回当前实例。")}</small>
+        </span>
+      </label>
+    {:else}
+      <p class="muted import-no-ini">{t("这份配置不包含 INI 设置。")}</p>
+    {/if}
+    <p class="modal-copy" style="margin-top:12px;">
+      {t("导入前会自动保存一份排序快照，可在「排序快照」页签里还原。未安装的 Mod 会被跳过，当前实例独有的 Mod 会保留并排在列表末尾。")}
+    </p>
+    <div class="form-actions" style="margin-top:20px;">
+      <button class="btn" onclick={() => (importPick = null)} disabled={importing}>{t("取消")}</button>
+      <button class="btn btn-primary" onclick={() => void confirmImport()} disabled={importing || locked}>
+        {#if importing}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
+        {importing ? t("正在导入…") : t("确认导入")}
+      </button>
+    </div>
+  {/if}
+</Modal>
+
+<style>
+  .config-actions {
+    justify-content: flex-start;
+    margin-top: 12px;
+  }
+
+  .import-meta {
+    margin-top: 4px;
+    color: var(--muted-2);
+    font-size: 11.5px;
+  }
+
+  .import-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 8px;
+    margin-top: 14px;
+  }
+
+  .import-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 9px 11px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.025);
+  }
+
+  .import-stat span {
+    color: var(--muted);
+    font-size: 11px;
+  }
+
+  .import-stat strong {
+    font-size: 17px;
+    font-weight: 650;
+  }
+
+  .import-missing {
+    margin-top: 12px;
+  }
+
+  .import-missing-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 76px;
+    overflow: hidden;
+  }
+
+  .import-ini {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    margin-top: 12px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.025);
+    cursor: pointer;
+  }
+
+  .import-ini input {
+    margin-top: 2px;
+    accent-color: var(--gold);
+  }
+
+  .import-ini strong {
+    display: block;
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+
+  .import-ini small {
+    display: block;
+    margin-top: 3px;
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.6;
+  }
+
+  .import-no-ini {
+    margin-top: 12px;
+    font-size: 12px;
+  }
+</style>

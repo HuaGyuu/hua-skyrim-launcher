@@ -1120,3 +1120,108 @@ pub fn translate_test(
 pub fn clear_translation_cache(state: State<'_, AppState>) -> Result<(), String> {
     cmd(crate::translate::clear_cache(&state.root()))
 }
+
+#[tauri::command]
+pub fn export_instance_config(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<String>, String> {
+    let store = store(&state);
+    let manifest = cmd(crate::manifest::export(&store, &id))?;
+    let default_name = crate::manifest::default_file_name(&manifest.name);
+    let Some(mut path) = rfd::FileDialog::new()
+        .set_title(crate::tr!("导出实例配置"))
+        .set_file_name(default_name.as_str())
+        .add_filter(crate::tr!("实例配置"), &["json"])
+        .save_file()
+    else {
+        return Ok(None);
+    };
+    if path.extension().is_none() {
+        path.set_extension("json");
+    }
+    let text = cmd(serde_json::to_string_pretty(&manifest).map_err(|error| {
+        crate::error::AppError::msg(crate::tr!("无法生成配置内容：{}", error))
+    }))?;
+    cmd(crate::util::write_text(&path, &text))?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+pub fn pick_instance_config(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<Option<crate::model::InstanceConfigPick>, String> {
+    let store = store(&state);
+    let Some(path) = rfd::FileDialog::new()
+        .set_title(crate::tr!("选择实例配置文件"))
+        .add_filter(crate::tr!("实例配置"), &["json"])
+        .pick_file()
+    else {
+        return Ok(None);
+    };
+    let manifest = cmd(crate::manifest::read_file(&path))?;
+    let preview = cmd(crate::manifest::preview(&store, &id, &manifest))?;
+    Ok(Some(crate::model::InstanceConfigPick {
+        path: path.to_string_lossy().to_string(),
+        preview,
+    }))
+}
+
+#[tauri::command(async)]
+pub fn import_instance_config(
+    state: State<'_, AppState>,
+    id: String,
+    path: String,
+    import_ini: bool,
+) -> Result<crate::model::InstanceImportResult, String> {
+    cmd(crate::manifest::import_path(
+        &store(&state),
+        &id,
+        Path::new(&path),
+        import_ini,
+    ))
+}
+
+#[tauri::command(async)]
+pub fn get_storage_usage(state: State<'_, AppState>) -> Result<crate::model::StorageUsage, String> {
+    Ok(crate::storage::usage(&store(&state)))
+}
+
+#[tauri::command(async)]
+pub fn clear_temp_files(
+    state: State<'_, AppState>,
+) -> Result<crate::model::StorageCleanupResult, String> {
+    cmd(crate::storage::clear_temp(&store(&state)))
+}
+
+#[tauri::command(async)]
+pub fn clear_translation_cache_usage(
+    state: State<'_, AppState>,
+) -> Result<crate::model::StorageCleanupResult, String> {
+    cmd(crate::storage::clear_translation_cache(&store(&state)))
+}
+
+#[tauri::command(async)]
+pub fn clear_instance_logs(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<crate::model::StorageCleanupResult, String> {
+    cmd(crate::storage::clear_logs(&store(&state), &id))
+}
+
+#[tauri::command(async)]
+pub fn clear_auto_backups(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<crate::model::StorageCleanupResult, String> {
+    cmd(crate::storage::clear_auto_backups(&store(&state), &id))
+}
+
+#[tauri::command(async)]
+pub fn clear_conflict_cache(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<crate::model::StorageCleanupResult, String> {
+    cmd(crate::storage::clear_conflict_cache(&store(&state), &id))
+}

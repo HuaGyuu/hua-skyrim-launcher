@@ -14,7 +14,7 @@ multiple instances that are isolated from one another. Each instance has its own
 At launch, SKSE enters the selected instance. The current instance's Mod files are never written back to the shared base, and saves
 are never shared with other instances.
 
-> Current version: `0.2.35` · License: GPL-3.0-or-later · Platform: Windows 10/11 x64
+> Current version: `0.2.36` · License: GPL-3.0-or-later · Platform: Windows 10/11 x64
 >
 > Releases and installers: [github.com/HuaGyuu/hua-skyrim-launcher/releases](https://github.com/HuaGyuu/hua-skyrim-launcher/releases)
 
@@ -45,6 +45,8 @@ The default look is a white base with a Skyrim blue accent. In Settings you can 
 - **Instance Error Center**: The "Error Center" in the instance overview collects Compatibility Check findings, system dialog records, and error summaries from SKSE, RaceMenu (skee64), CrashLogger, and Papyrus logs. Expand an entry to read the original log. At the end of every game session, SKSE, Papyrus, and crash logs from the shared Documents folder are saved as per-instance snapshots under `logs/skse-*/`. From the Error Center you can also turn Papyrus script logging for the instance on or off with one click (this writes `[Papyrus] bEnableLogging` to the instance's `config\Skyrim.ini`).
 - **Playtime tracking**: Automatically accumulates playtime for each instance (settled when the game exits or is stopped) and records daily playtime by local date (older sessions are backfilled from `logs/launch-*.log`). The "Stats" page shows total playtime, a daily playtime line chart and daily details, the instance ranking, and any game currently running. Click an instance to open its own stats page with its daily chart and recent sessions.
 - **In-app update checks and downloads**: "Software update" in Settings checks GitHub for the latest Release. When a new version is available, it shows the release notes and installer size, downloads the installer in-app with a progress bar, and starts it (in `/UPDATE` mode, which preserves existing data and the installation location).
+- **Instance configuration export and import**: in "Instance → Settings → Import / export configuration" you can export an instance's Mod list and enabled states, Mod order, plugin order, presets, and INI settings into one JSON file (Mod files and saves are not included). Before importing, a preview shows the Mods in the file, the Mods matched in this instance, Mods not installed here, extra Mods in this instance, enabled-state changes, and the preset count; nothing is applied until you confirm. A sort snapshot is saved automatically first; clashing preset names get an import suffix; Mods not installed here are skipped, and Mods unique to this instance are kept at the end of the list. You can choose whether to import INI too; existing INI files are backed up to `config/ini-backups/` in the instance, and `Skyrim.ini`'s save path is pointed back to this instance.
+- **Storage usage and cleanup**: the "Storage" page in the sidebar shows the total Data Directory usage, split into instances, runtime, translation cache, temporary files, and other files. Each instance breaks its usage down into Mods, saves, save backups, logs, overwrite, config, and other, and lists its largest Mods. You can clear the translation cache, `downloads-tmp` temporary files, instance logs and SKSE log snapshots, automatic save backups (manual backups are kept), and the conflict scan cache (rebuilt on demand); logs and backups of an instance are never cleaned while its game is running.
 - **Changeable Data Directory**: Settings can migrate the Data Directory to any empty folder: existing instances, Mods, saves, and settings are copied automatically (the old directory is left in place as a backup), and `%APPDATA%\HuaSkyrimLauncher\data-root.txt` is written to remember the new location. You can also restore the default directory. Migration is not allowed while the game is running. The current Data Directory can also be opened directly from Settings.
 - **Import saves between instances**: On an instance's "Saves" page you can import saves from another instance into the current one. A same-named `.ess` file is never overwritten. Nothing is backed up automatically by default; back up first, or enable automatic backups.
 - **Delete one or all saves**: Every save card on the instance's "Saves" page has a delete button, and the toolbar offers "Delete all saves". After you confirm, the `.ess` save and its same-named `.skse` co-save are deleted. Nothing is backed up automatically by default, so back up first or enable automatic backups. "Delete all saves" only clears the current saves and never touches the "Backups" list. Deleting saves is not allowed while the game is running. A deleted save cannot be undone; it can only be restored from a backup.
@@ -151,7 +153,7 @@ pnpm tauri build
 ```
 
 The NSIS installer is written to `src-tauri\target\release\bundle\nsis\` with a filename like
-`Hua Skyrim Launcher_0.2.35_x64-setup.exe`.
+`Hua Skyrim Launcher_0.2.36_x64-setup.exe`.
 
 > In-app update checks rely on the `curl.exe` bundled with Windows to access the GitHub API and Release assets; `/UPDATE` install mode preserves the Data Directory, shortcuts, and the remembered installation location.
 

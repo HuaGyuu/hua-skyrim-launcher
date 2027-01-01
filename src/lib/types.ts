@@ -680,3 +680,81 @@ export type TranslateResult = {
   cached: number;
   usedChars: number;
 };
+
+export type InstanceImportPreview = {
+  sourceName: string;
+  exportedAt: number;
+  appVersion: string;
+  targetName: string;
+  totalMods: number;
+  matchedMods: number;
+  missingMods: string[];
+  extraMods: number;
+  enabledChanges: number;
+  presetCount: number;
+  hasIni: boolean;
+  iniFiles: string[];
+  warnings: string[];
+};
+
+export type InstanceConfigPick = {
+  path: string;
+  preview: InstanceImportPreview;
+};
+
+export type InstanceImportResult = {
+  matchedMods: number;
+  missingMods: number;
+  importedPresets: number;
+  skippedPresets: number;
+  iniImported: boolean;
+  iniBackupDir: string | null;
+  detail: InstanceDetail;
+};
+
+export type StorageModSize = {
+  id: string;
+  name: string;
+  enabled: boolean;
+  bytes: number;
+};
+
+export type StorageInstanceUsage = {
+  id: string;
+  name: string;
+  accent: string;
+  totalBytes: number;
+  modsBytes: number;
+  savesBytes: number;
+  backupsBytes: number;
+  logsBytes: number;
+  overwriteBytes: number;
+  configBytes: number;
+  otherBytes: number;
+  conflictCacheBytes: number;
+  modSizes: StorageModSize[];
+  modCount: number;
+  saveCount: number;
+  backupCount: number;
+  autoBackupCount: number;
+  running: boolean;
+};
+
+export type StorageUsage = {
+  root: string;
+  computedAt: number;
+  totalBytes: number;
+  instancesBytes: number;
+  runtimeBytes: number;
+  cacheBytes: number;
+  tempBytes: number;
+  otherBytes: number;
+  instances: StorageInstanceUsage[];
+  runningCount: number;
+};
+
+export type StorageCleanupResult = {
+  freedBytes: number;
+  removedFiles: number;
+  usage: StorageUsage;
+};

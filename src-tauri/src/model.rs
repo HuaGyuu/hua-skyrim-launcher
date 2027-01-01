@@ -953,3 +953,186 @@ pub struct PandoraInstallProgress {
     pub downloaded: u64,
     pub total: u64,
 }
+
+/// Format marker of an exported instance configuration file.
+pub const INSTANCE_MANIFEST_FORMAT: &str = "hsl-instance";
+/// Current version of the exported instance configuration file.
+pub const INSTANCE_MANIFEST_VERSION: u32 = 1;
+
+/// Portable instance configuration: Mod metadata / order / enabled state,
+/// plugin order, presets and optionally INI text. It never contains Mod
+/// files or saves.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceManifest {
+    pub format: String,
+    pub version: u32,
+    #[serde(default)]
+    pub app_version: String,
+    #[serde(default)]
+    pub exported_at: i64,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub accent: String,
+    #[serde(default)]
+    pub save_mode: String,
+    /// Mods in display order (highest priority first).
+    #[serde(default)]
+    pub mods: Vec<ManifestMod>,
+    /// Effective plugin load order (top to bottom).
+    #[serde(default)]
+    pub plugin_order: Vec<String>,
+    #[serde(default)]
+    pub disabled_plugins: Vec<String>,
+    #[serde(default)]
+    pub presets: Vec<Preset>,
+    #[serde(default)]
+    pub ini: Option<ManifestIni>,
+}
+
+/// One Mod record inside an exported instance configuration. `id` is the
+/// source instance's Mod id, used to remap preset entries on import.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestMod {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub plugins: Vec<String>,
+    #[serde(default)]
+    pub source_archive: String,
+    #[serde(default)]
+    pub file_count: u64,
+    #[serde(default)]
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub root_file_count: u64,
+    #[serde(default)]
+    pub installed_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nexus_mod_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nexus_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestIni {
+    #[serde(default)]
+    pub skyrim_ini: Option<String>,
+    #[serde(default)]
+    pub skyrim_prefs_ini: Option<String>,
+}
+
+/// What importing one configuration file into a specific instance would do.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceImportPreview {
+    pub source_name: String,
+    pub exported_at: i64,
+    pub app_version: String,
+    pub target_name: String,
+    pub total_mods: usize,
+    pub matched_mods: usize,
+    /// Mod names from the manifest that are not installed in the target.
+    pub missing_mods: Vec<String>,
+    /// Mods already installed in the target that the manifest does not mention.
+    pub extra_mods: usize,
+    /// Matched Mods whose enabled flag will change.
+    pub enabled_changes: usize,
+    pub preset_count: usize,
+    pub has_ini: bool,
+    pub ini_files: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Result of picking a configuration file: its path and the import preview.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceConfigPick {
+    pub path: String,
+    pub preview: InstanceImportPreview,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceImportResult {
+    pub matched_mods: usize,
+    pub missing_mods: usize,
+    pub imported_presets: usize,
+    pub skipped_presets: usize,
+    pub ini_imported: bool,
+    pub ini_backup_dir: Option<String>,
+    pub detail: InstanceDetail,
+}
+
+/// On-disk size of one installed Mod directory.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageModSize {
+    pub id: String,
+    pub name: String,
+    pub enabled: bool,
+    pub bytes: u64,
+}
+
+/// Disk usage of one instance, split into the folders that matter for cleanup.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageInstanceUsage {
+    pub id: String,
+    pub name: String,
+    pub accent: String,
+    pub total_bytes: u64,
+    pub mods_bytes: u64,
+    pub saves_bytes: u64,
+    pub backups_bytes: u64,
+    pub logs_bytes: u64,
+    pub overwrite_bytes: u64,
+    pub config_bytes: u64,
+    /// Everything else directly under the instance directory (metadata, caches,
+    /// `localappdata`, ...).
+    pub other_bytes: u64,
+    /// Size of `conflicts-cache.json`, which is rebuilt on demand.
+    pub conflict_cache_bytes: u64,
+    /// Installed Mods sorted by on-disk size, largest first.
+    pub mod_sizes: Vec<StorageModSize>,
+    pub mod_count: usize,
+    pub save_count: usize,
+    /// Number of entries under `backups/saves`.
+    pub backup_count: usize,
+    /// Automatic save backups (removable with the cleanup action).
+    pub auto_backup_count: usize,
+    pub running: bool,
+}
+
+/// Payload of `get_storage_usage` and every cleanup command.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageUsage {
+    pub root: String,
+    pub computed_at: i64,
+    pub total_bytes: u64,
+    pub instances_bytes: u64,
+    pub runtime_bytes: u64,
+    /// Size of the root `cache` folder (translation cache).
+    pub cache_bytes: u64,
+    /// Size of the root `downloads-tmp` folder (leftover temporary files).
+    pub temp_bytes: u64,
+    /// Remaining files directly under the data root.
+    pub other_bytes: u64,
+    pub instances: Vec<StorageInstanceUsage>,
+    pub running_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageCleanupResult {
+    pub freed_bytes: u64,
+    pub removed_files: u64,
+    pub usage: StorageUsage,
+}
