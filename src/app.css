@@ -1374,6 +1374,23 @@ p {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: transform 0.18s var(--ease-out);
+}
+
+.save-shot-open {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.save-shot-open:hover img {
+  transform: scale(1.035);
 }
 
 .save-shot-time {
@@ -1387,6 +1404,7 @@ p {
   font-size: 10.5px;
   line-height: 1.45;
   backdrop-filter: blur(6px);
+  pointer-events: none;
 }
 
 .save-identity {

@@ -1527,5 +1527,7 @@
   "无法粘贴图片": "Could not paste image",
   "最多只能附加 {0} 张图片": "You can attach at most {0} images",
   "图片过大，单张图片不能超过 {0} MB": "The image is too large; each image must be at most {0} MB",
-  "无法读取粘贴的图片": "Could not read the pasted image"
+  "无法读取粘贴的图片": "Could not read the pasted image",
+  "查看大图": "View full size",
+  "图片预览": "Image preview"
 }

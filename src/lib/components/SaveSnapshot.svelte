@@ -14,6 +14,7 @@
   let { saveDetail, detailed = false }: Props = $props();
 
   let allPluginsOpen = $state(false);
+  let coverOpen = $state(false);
   let missingListEl = $state<HTMLDivElement | null>(null);
   let missingListClipped = $state(false);
 
@@ -83,7 +84,15 @@
 <div class="save-hero">
   <div class="save-shot">
     {#if saveDetail.cover}
-      <img src={saveDetail.cover} alt={t("存档截图")} />
+      <button
+        type="button"
+        class="save-shot-open"
+        onclick={() => (coverOpen = true)}
+        title={t("查看大图")}
+        aria-label={t("查看大图")}
+      >
+        <img src={saveDetail.cover} alt={t("存档截图")} />
+      </button>
     {:else}
       <Icon name="save" size={36} />
     {/if}
@@ -280,3 +289,25 @@
     </button>
   {/snippet}
 </Modal>
+
+<Modal
+  open={coverOpen && Boolean(saveDetail.cover)}
+  title={t("存档截图")}
+  width="min(960px, calc(100vw - 64px))"
+  onClose={() => (coverOpen = false)}
+>
+  {#if saveDetail.cover}
+    <img class="save-preview-image" src={saveDetail.cover} alt={t("存档截图")} />
+  {/if}
+</Modal>
+
+<style>
+  .save-preview-image {
+    display: block;
+    max-width: 100%;
+    max-height: calc(100vh - 220px);
+    margin: 0 auto;
+    border-radius: 8px;
+    object-fit: contain;
+  }
+</style>

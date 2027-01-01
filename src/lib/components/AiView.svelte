@@ -32,6 +32,7 @@
   let pendingText = $state("");
   let pendingImages = $state<PendingImage[]>([]);
   let attachments = $state<PendingImage[]>([]);
+  let previewImage = $state<string | null>(null);
   let streamingContent = $state("");
   let streamingReasoning = $state("");
   let streamingTools = $state<string[]>([]);
@@ -790,7 +791,15 @@
                       {#if message.images?.length}
                         <div class="ai-bubble-images">
                           {#each message.images as image, imageIndex (imageIndex)}
-                            <img src={imageSrc(image)} alt={t("粘贴的图片")} />
+                            <button
+                              type="button"
+                              class="ai-bubble-image"
+                              onclick={() => (previewImage = imageSrc(image))}
+                              title={t("查看大图")}
+                              aria-label={t("查看大图")}
+                            >
+                              <img src={imageSrc(image)} alt={t("粘贴的图片")} />
+                            </button>
                           {/each}
                         </div>
                       {/if}
@@ -830,7 +839,15 @@
                     {#if pendingImages.length}
                       <div class="ai-bubble-images">
                         {#each pendingImages as image (image.id)}
-                          <img src={imageSrc(image)} alt={t("粘贴的图片")} />
+                          <button
+                            type="button"
+                            class="ai-bubble-image"
+                            onclick={() => (previewImage = imageSrc(image))}
+                            title={t("查看大图")}
+                            aria-label={t("查看大图")}
+                          >
+                            <img src={imageSrc(image)} alt={t("粘贴的图片")} />
+                          </button>
                         {/each}
                       </div>
                     {/if}
@@ -897,7 +914,15 @@
                 <div class="ai-attachments" aria-label={t("已附加的图片")}>
                   {#each attachments as image (image.id)}
                     <div class="ai-attachment">
-                      <img src={imageSrc(image)} alt={t("粘贴的图片")} />
+                      <button
+                        type="button"
+                        class="ai-attachment-open"
+                        onclick={() => (previewImage = imageSrc(image))}
+                        title={t("查看大图")}
+                        aria-label={t("查看大图")}
+                      >
+                        <img src={imageSrc(image)} alt={t("粘贴的图片")} />
+                      </button>
                       <button
                         type="button"
                         class="ai-attachment-remove"
@@ -1339,6 +1364,17 @@
       </button>
     {/snippet}
   </Modal>
+
+  <Modal
+    open={previewImage !== null}
+    title={t("图片预览")}
+    width="min(960px, calc(100vw - 64px))"
+    onClose={() => (previewImage = null)}
+  >
+    {#if previewImage}
+      <img class="ai-preview-image" src={previewImage} alt={t("图片预览")} />
+    {/if}
+  </Modal>
 </div>
 
 <style>
@@ -1537,13 +1573,28 @@
     margin-bottom: 0;
   }
 
-  .ai-bubble-images img {
-    display: block;
-    max-width: min(200px, 100%);
-    max-height: 150px;
+  .ai-bubble-image {
+    display: inline-flex;
+    padding: 0;
     border: 1px solid var(--border);
     border-radius: 9px;
     background: var(--surface-soft);
+    overflow: hidden;
+    line-height: 0;
+    cursor: zoom-in;
+    transition: border-color 0.15s ease;
+  }
+
+  .ai-bubble-image:hover {
+    border-color: rgba(var(--accent-rgb), 0.55);
+  }
+
+  .ai-bubble-image img {
+    display: block;
+    max-width: min(200px, 100%);
+    max-height: 150px;
+    width: auto;
+    height: auto;
     object-fit: cover;
   }
 
@@ -1816,12 +1867,30 @@
     background: var(--surface-soft);
   }
 
+  .ai-attachment-open {
+    display: block;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: none;
+    border-radius: 11px;
+    background: transparent;
+    overflow: hidden;
+    line-height: 0;
+    cursor: zoom-in;
+  }
+
   .ai-attachment img {
     display: block;
     width: 100%;
     height: 100%;
     border-radius: 11px;
     object-fit: cover;
+    transition: transform 0.15s var(--ease-out);
+  }
+
+  .ai-attachment-open:hover img {
+    transform: scale(1.05);
   }
 
   .ai-attachment-remove {
@@ -1844,6 +1913,15 @@
   .ai-attachment-remove:hover {
     border-color: rgba(var(--accent-rgb), 0.45);
     color: var(--text);
+  }
+
+  .ai-preview-image {
+    display: block;
+    max-width: 100%;
+    max-height: calc(100vh - 220px);
+    margin: 0 auto;
+    border-radius: 8px;
+    object-fit: contain;
   }
 
   .ai-input {
