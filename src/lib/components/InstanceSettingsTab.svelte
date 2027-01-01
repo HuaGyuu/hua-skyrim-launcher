@@ -1,7 +1,14 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-  import type { Accent, InstanceConfigPick, InstanceDetail, InstanceExportProgress } from "../types";
+  import type {
+    Accent,
+    InstanceConfigPick,
+    InstanceDetail,
+    InstanceExportProgress,
+    InstanceImportProgress,
+    InstancePackagePick
+  } from "../types";
   import { ACCENTS } from "../types";
   import { api, errorText } from "../api";
   import { formatBytes, formatDateTime } from "../format";
@@ -36,6 +43,11 @@
   let exportingAll = $state(false);
   let exportProgress = $state<InstanceExportProgress | null>(null);
   let unlistenExport: UnlistenFn | null = null;
+  let packagePick = $state<InstancePackagePick | null>(null);
+  let packagePreview = $derived(packagePick?.preview ?? null);
+  let importingAll = $state(false);
+  let importProgress = $state<InstanceImportProgress | null>(null);
+  let unlistenImport: UnlistenFn | null = null;
   let disposed = false;
   let savingSnapshotKeep = $state(false);
   let snapshotKeep = $state("");
@@ -45,6 +57,12 @@
   const exportPercent = $derived(
     exportProgress && exportProgress.totalBytes > 0
       ? Math.min(100, Math.round((exportProgress.doneBytes / exportProgress.totalBytes) * 100))
+      : 0
+  );
+
+  const importPercent = $derived(
+    importProgress && importProgress.totalBytes > 0
+      ? Math.min(100, Math.round((importProgress.doneBytes / importProgress.totalBytes) * 100))
       : 0
   );
 
@@ -59,12 +77,24 @@
       .catch(() => {
         // 进度事件监听失败不影响导出本身；完成后仍会弹出结果提示。
       });
+    void listen<InstanceImportProgress>("instance-import-progress", (event) => {
+      if (importingAll) importProgress = event.payload;
+    })
+      .then((unlisten) => {
+        if (disposed) unlisten();
+        else unlistenImport = unlisten;
+      })
+      .catch(() => {
+        // 进度事件监听失败不影响导入本身；完成后仍会弹出结果提示。
+      });
   });
 
   onDestroy(() => {
     disposed = true;
     unlistenExport?.();
     unlistenExport = null;
+    unlistenImport?.();
+    unlistenImport = null;
   });
 
   $effect(() => {
@@ -247,6 +277,41 @@
       exportProgress = null;
     }
   }
+
+  async function pickPackageImport() {
+    if (importingAll || exportingAll) return;
+    try {
+      const picked = await api.pickInstancePackageImport();
+      if (!picked) return;
+      packagePick = picked;
+      importProgress = null;
+    } catch (error) {
+      toast.error(errorText(error), t("读取实例包失败"));
+    }
+  }
+
+  async function confirmPackageImport() {
+    if (!packagePick || importingAll) return;
+    importingAll = true;
+    importProgress = null;
+    try {
+      const result = await api.importInstancePackage(packagePick.path);
+      packagePick = null;
+      toast.success(
+        t("已导入全部内容：新实例「{0}」，{1} 个文件", [
+          result.detail.summary.name,
+          result.fileCount
+        ]),
+        t("导入完成")
+      );
+      onOpenInstance(result.detail.summary.id);
+    } catch (error) {
+      toast.error(errorText(error), t("导入全部内容失败"));
+    } finally {
+      importingAll = false;
+      importProgress = null;
+    }
+  }
 </script>
 
 <div class="settings-grid">
@@ -375,17 +440,21 @@
 <section class="panel panel-pad" style="margin-top:16px;">
   <div class="section-title"><h3>{t("实例导入导出")}</h3></div>
   <p class="modal-copy">
-    {t("导出配置保存 Mod 列表、启用状态、排序、预设与 INI 设置（不含 Mod 文件和存档）；导出全部内容会把实例目录中除存档与存档备份外的文件（含 Mod 文件、配置、覆盖层、工具、快照与日志）打包成 ZIP，用于完整备份或迁移。")}
+    {t("导出配置保存 Mod 列表、启用状态、排序、预设与 INI 设置（不含 Mod 文件和存档）；导出全部内容会把实例目录中除存档与存档备份外的文件（含 Mod 文件、配置、覆盖层、工具、快照与日志）打包成 ZIP。导入配置会按 Mod 名称套用到当前实例；导入全部内容会把 ZIP 还原成一个新实例，不导入存档。")}
   </p>
   <div class="form-actions config-actions">
-    <button class="btn" onclick={() => void exportConfig()} disabled={exporting || exportingAll}>
+    <button
+      class="btn"
+      onclick={() => void exportConfig()}
+      disabled={exporting || exportingAll || importingAll}
+    >
       {#if exporting}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
       <Icon name="download" size={14} />{t("导出配置")}
     </button>
     <button
       class="btn"
       onclick={() => void pickImport()}
-      disabled={locked || exportingAll}
+      disabled={locked || exportingAll || importingAll}
       title={locked ? t("游戏运行中，退出后可修改") : undefined}
     >
       <Icon name="upload" size={14} />{t("导入配置")}
@@ -393,11 +462,18 @@
     <button
       class="btn"
       onclick={() => void exportAll()}
-      disabled={exportingAll || locked}
+      disabled={exportingAll || locked || importingAll}
       title={locked ? t("游戏运行中，退出后可修改") : undefined}
     >
       {#if exportingAll}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
       <Icon name="download" size={14} />{t("导出全部内容")}
+    </button>
+    <button
+      class="btn"
+      onclick={() => void pickPackageImport()}
+      disabled={importingAll || exportingAll}
+    >
+      <Icon name="upload" size={14} />{t("导入全部内容")}
     </button>
   </div>
   {#if exportingAll}
@@ -557,10 +633,96 @@
   {/if}
 </Modal>
 
+<Modal
+  open={packagePick !== null && packagePreview !== null}
+  title={t("导入全部内容")}
+  width="620px"
+  onClose={() => {
+    if (!importingAll) packagePick = null;
+  }}
+>
+  {#if packagePick && packagePreview}
+    <div class="modal-icon-badge"><Icon name="package" size={20} /></div>
+    <p class="modal-copy">
+      {t("将把「{0}」的全部内容导入为一个新实例「{1}」。", [
+        packagePreview.sourceName || t("未知来源"),
+        packagePreview.suggestedName
+      ])}
+    </p>
+    <p class="import-meta">
+      {packagePreview.appVersion ? `v${packagePreview.appVersion} · ` : ""}{formatDateTime(packagePreview.exportedAt)}
+    </p>
+    <div class="import-stats">
+      <div class="import-stat"><span>{t("Mod 数量")}</span><strong>{packagePreview.modCount}</strong></div>
+      <div class="import-stat"><span>{t("文件数量")}</span><strong>{packagePreview.fileCount}</strong></div>
+      <div class="import-stat"><span>{t("解压后大小")}</span><strong>{formatBytes(packagePreview.totalBytes)}</strong></div>
+    </div>
+    {#if packagePreview.folders.length > 0}
+      <div class="package-folders">
+        <span class="field-label">{t("包含的内容")}</span>
+        <div class="package-folder-list">
+          {#each packagePreview.folders as folder (folder)}
+            <span class="tag">{folder}</span>
+          {/each}
+        </div>
+      </div>
+    {/if}
+    {#each packagePreview.warnings as warning}
+      <div class="notice-strip warning" style="margin-top:10px;">
+        <Icon name="info" size={15} />
+        <span>{warning}</span>
+      </div>
+    {/each}
+    <div class="notice-strip warning" style="margin-top:12px;">
+      <Icon name="info" size={15} />
+      <span>{t("实例包不包含存档与存档备份，新实例会从空存档开始，原实例的存档来源不会恢复。导入不会修改当前实例，也不会影响共享游戏本体。")}</span>
+    </div>
+    {#if importingAll}
+      <div class="export-progress" aria-label={t("导入进度")}>
+        <div class="export-progress-track">
+          <span
+            class={`export-progress-fill${importProgress && importProgress.totalBytes > 0 ? "" : " indeterminate"}`}
+            style={importProgress && importProgress.totalBytes > 0 ? `width: ${importPercent}%;` : ""}
+          ></span>
+        </div>
+        <span class="export-progress-copy">
+          {#if importProgress}
+            {t("正在解压 {0} / {1} 个文件 · {2} / {3}", [
+              importProgress.doneFiles,
+              importProgress.totalFiles,
+              formatBytes(importProgress.doneBytes),
+              formatBytes(importProgress.totalBytes)
+            ])}
+          {:else}
+            {t("正在准备导入…")}
+          {/if}
+        </span>
+      </div>
+    {/if}
+    <div class="form-actions" style="margin-top:20px;">
+      <button class="btn" onclick={() => (packagePick = null)} disabled={importingAll}>{t("取消")}</button>
+      <button class="btn btn-primary" onclick={() => void confirmPackageImport()} disabled={importingAll}>
+        {#if importingAll}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
+        {importingAll ? t("正在导入…") : t("开始导入")}
+      </button>
+    </div>
+  {/if}
+</Modal>
+
 <style>
   .config-actions {
     justify-content: flex-start;
     margin-top: 12px;
+  }
+
+  .package-folders {
+    margin-top: 12px;
+  }
+
+  .package-folder-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
   .export-progress {

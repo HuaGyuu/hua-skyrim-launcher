@@ -144,7 +144,7 @@ impl Store {
         write_json(&dir.join("instance.json"), meta)
     }
 
-    fn create_instance_dirs(&self, dir: &Path) -> AppResult<()> {
+    pub(crate) fn create_instance_dirs(&self, dir: &Path) -> AppResult<()> {
         for sub in [
             "mods",
             "saves",
@@ -186,7 +186,7 @@ impl Store {
         Ok(info)
     }
 
-    fn list_instance_ids(&self) -> Vec<String> {
+    pub(crate) fn list_instance_ids(&self) -> Vec<String> {
         let Ok(entries) = fs::read_dir(self.instances_dir()) else {
             return Vec::new();
         };

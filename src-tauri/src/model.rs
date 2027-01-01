@@ -1178,3 +1178,51 @@ pub struct InstanceExportProgress {
     pub done_files: usize,
     pub total_files: usize,
 }
+
+/// What importing a full instance package would create.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstancePackagePreview {
+    pub source_name: String,
+    pub app_version: String,
+    pub exported_at: i64,
+    /// Name offered for the new instance, made unique against existing ones.
+    pub suggested_name: String,
+    pub accent: String,
+    pub mod_count: usize,
+    pub file_count: usize,
+    /// Total size of the files that will be extracted.
+    pub total_bytes: u64,
+    /// Top-level folders found in the package (mods, config, tools, ...).
+    pub folders: Vec<String>,
+    pub excluded: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+/// Result of picking a full instance package: its path and the preview.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstancePackagePick {
+    pub path: String,
+    pub preview: InstancePackagePreview,
+}
+
+/// Result of importing a full instance package as a new instance.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstancePackageImportResult {
+    pub detail: InstanceDetail,
+    pub file_count: usize,
+    pub total_bytes: u64,
+}
+
+/// Emitted as `instance-import-progress` while a full package is extracted.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstanceImportProgress {
+    pub archive_path: String,
+    pub done_bytes: u64,
+    pub total_bytes: u64,
+    pub done_files: usize,
+    pub total_files: usize,
+}

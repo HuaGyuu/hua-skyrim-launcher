@@ -1,6 +1,6 @@
 {
   "name": "hua-skyrim-launcher",
-  "version": "0.2.37",
+  "version": "0.2.38",
   "description": "一个面向《上古卷轴5：天际特别版》的轻量实例启动器：共享游戏本体，隔离 mod、存档与配置",
   "type": "module",
   "scripts": {

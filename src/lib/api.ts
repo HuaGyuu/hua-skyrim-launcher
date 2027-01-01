@@ -13,6 +13,8 @@ import type {
   ImportSavesResult,
   InstanceConfigPick,
   InstanceDetail,
+  InstancePackageImportResult,
+  InstancePackagePick,
   InstancePackageExport,
   InstanceImportResult,
   LaunchResult,
@@ -253,6 +255,10 @@ export const api = {
   pickInstancePackage: (id: string) => call<string | null>("pick_instance_package", { id }),
   exportInstancePackage: (id: string, path: string) =>
     call<InstancePackageExport>("export_instance_package", { id, path }),
+  pickInstancePackageImport: () =>
+    call<InstancePackagePick | null>("pick_instance_package_import"),
+  importInstancePackage: (path: string) =>
+    call<InstancePackageImportResult>("import_instance_package", { path }),
   getStorageUsage: () => call<StorageUsage>("get_storage_usage"),
   clearTempFiles: () => call<StorageCleanupResult>("clear_temp_files"),
   clearStorageTranslationCache: () =>

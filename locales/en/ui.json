@@ -1307,5 +1307,19 @@
   "正在打包 {0} / {1} 个文件 · {2} / {3}": "Packing files {0} / {1} · {2} / {3}",
   "正在统计要导出的文件…": "Collecting files to export…",
   "已导出全部内容到 {0}（{1}，{2} 个文件）": "Exported everything to {0} ({1}, {2} files)",
-  "导出全部内容失败": "Failed to export everything"
+  "导出全部内容失败": "Failed to export everything",
+  "导出配置保存 Mod 列表、启用状态、排序、预设与 INI 设置（不含 Mod 文件和存档）；导出全部内容会把实例目录中除存档与存档备份外的文件（含 Mod 文件、配置、覆盖层、工具、快照与日志）打包成 ZIP。导入配置会按 Mod 名称套用到当前实例；导入全部内容会把 ZIP 还原成一个新实例，不导入存档。": "Export configuration saves the Mod list, enabled states, order, presets, and INI settings (Mod files and saves are not included). Export everything packs every file in the instance folder except saves and save backups (including Mod files, config, overwrite, tools, snapshots, and logs) into a ZIP archive. Import configuration applies a configuration to the current instance by Mod name; Import everything restores a ZIP archive as a new instance without saves.",
+  "导入全部内容": "Import everything",
+  "读取实例包失败": "Failed to read the instance package",
+  "已导入全部内容：新实例「{0}」，{1} 个文件": "Imported everything as new instance \"{0}\" ({1} files)",
+  "导入全部内容失败": "Failed to import everything",
+  "将把「{0}」的全部内容导入为一个新实例「{1}」。": "This imports everything from \"{0}\" as a new instance \"{1}\".",
+  "Mod 数量": "Mods",
+  "文件数量": "Files",
+  "解压后大小": "Extracted size",
+  "包含的内容": "Included content",
+  "实例包不包含存档与存档备份，新实例会从空存档开始，原实例的存档来源不会恢复。导入不会修改当前实例，也不会影响共享游戏本体。": "The package does not contain saves or save backups, so the new instance starts with no saves and its save source is not restored. Importing does not modify the current instance or affect the shared game base.",
+  "导入进度": "Import progress",
+  "正在解压 {0} / {1} 个文件 · {2} / {3}": "Extracting files {0} / {1} · {2} / {3}",
+  "正在准备导入…": "Preparing import…"
 }

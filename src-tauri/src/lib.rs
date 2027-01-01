@@ -180,6 +180,8 @@ pub fn run() {
             commands::import_instance_config,
             commands::pick_instance_package,
             commands::export_instance_package,
+            commands::pick_instance_package_import,
+            commands::import_instance_package,
             commands::get_storage_usage,
             commands::clear_temp_files,
             commands::clear_translation_cache_usage,

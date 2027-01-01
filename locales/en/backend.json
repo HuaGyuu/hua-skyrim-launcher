@@ -405,5 +405,16 @@
   "ZIP 压缩包": "ZIP archive",
   "导出全部内容": "Export everything",
   "无法写入导出压缩包：{}": "Failed to write the export archive: {}",
-  "无法写入 {}：{}": "Failed to write {}: {}"
+  "无法写入 {}：{}": "Failed to write {}: {}",
+  "导入实例": "Imported instance",
+  "导入全部内容": "Import everything",
+  "实例包 ZIP": "Instance package ZIP",
+  "无法读取实例包：{}": "Failed to read the instance package: {}",
+  "实例包缺少 {} 文件，可能已损坏": "The instance package is missing {} and may be damaged",
+  "实例包内容无法解析：{}": "Failed to parse the instance package: {}",
+  "这不是花际启动器导出的实例包": "This package was not exported by Hua Skyrim Launcher",
+  "不支持的实例包版本（v{}），当前只支持 v{}": "Unsupported instance package version (v{}); only v{} is supported",
+  "实例包内容不一致，可能已损坏": "The instance package is inconsistent and may be damaged",
+  "实例包包含不安全的路径：{}": "The instance package contains an unsafe path: {}",
+  "实例包中没有 mods 文件夹，Mod 列表会保留但文件缺失": "The package has no mods folder; the Mod list is kept but its files are missing"
 }

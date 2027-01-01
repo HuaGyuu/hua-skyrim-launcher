@@ -727,6 +727,39 @@ export type InstanceExportProgress = {
   totalFiles: number;
 };
 
+export type InstancePackagePreview = {
+  sourceName: string;
+  appVersion: string;
+  exportedAt: number;
+  suggestedName: string;
+  accent: string;
+  modCount: number;
+  fileCount: number;
+  totalBytes: number;
+  folders: string[];
+  excluded: string[];
+  warnings: string[];
+};
+
+export type InstancePackagePick = {
+  path: string;
+  preview: InstancePackagePreview;
+};
+
+export type InstancePackageImportResult = {
+  detail: InstanceDetail;
+  fileCount: number;
+  totalBytes: number;
+};
+
+export type InstanceImportProgress = {
+  archivePath: string;
+  doneBytes: number;
+  totalBytes: number;
+  doneFiles: number;
+  totalFiles: number;
+};
+
 export type StorageModSize = {
   id: string;
   name: string;

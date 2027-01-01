@@ -1251,6 +1251,64 @@ pub fn export_instance_package(
     ))
 }
 
+/// Opens the file dialog for a full instance package (`.zip`) and returns the
+/// chosen path with a preview of the instance it would create.
+#[tauri::command]
+pub fn pick_instance_package_import(
+    state: State<'_, AppState>,
+) -> Result<Option<crate::model::InstancePackagePick>, String> {
+    let store = store(&state);
+    let Some(path) = rfd::FileDialog::new()
+        .set_title(crate::tr!("导入全部内容"))
+        .add_filter(crate::tr!("实例包 ZIP"), &["zip"])
+        .pick_file()
+    else {
+        return Ok(None);
+    };
+    let preview = cmd(crate::package::preview(&store, &path))?;
+    Ok(Some(crate::model::InstancePackagePick {
+        path: path.to_string_lossy().to_string(),
+        preview,
+    }))
+}
+
+/// Emits `instance-import-progress` for the full-import progress bar. Events
+/// are throttled to one per 120 ms (plus the final one).
+fn instance_import_progress(
+    app: tauri::AppHandle,
+    archive_path: String,
+) -> impl FnMut(u64, u64, usize, usize) {
+    let last = std::cell::Cell::new(0i64);
+    move |done: u64, total: u64, done_files: usize, total_files: usize| {
+        let now = crate::util::now_ms();
+        if done < total && now.saturating_sub(last.get()) < 120 {
+            return;
+        }
+        last.set(now);
+        let _ = app.emit(
+            "instance-import-progress",
+            crate::model::InstanceImportProgress {
+                archive_path: archive_path.clone(),
+                done_bytes: done,
+                total_bytes: total,
+                done_files,
+                total_files,
+            },
+        );
+    }
+}
+
+#[tauri::command(async)]
+pub fn import_instance_package(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+) -> Result<crate::model::InstancePackageImportResult, String> {
+    let store = store(&state);
+    let progress = instance_import_progress(app, path.clone());
+    cmd(crate::package::import(&store, Path::new(&path), Some(progress)))
+}
+
 #[tauri::command(async)]
 pub fn get_storage_usage(state: State<'_, AppState>) -> Result<crate::model::StorageUsage, String> {
     Ok(crate::storage::usage(&store(&state)))
