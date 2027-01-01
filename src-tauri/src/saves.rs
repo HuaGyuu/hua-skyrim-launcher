@@ -85,6 +85,14 @@ fn rgba_to_rgb(pixels: &[u8]) -> Vec<u8> {
     rgb
 }
 
+/// 游戏读档界面会把存档截图提亮后再显示（实测约为 `0.85 × 原值 + 12.6`）。
+/// 直接展示存档里的原始像素会显得偏暗，这里按同样的曲线校正，让启动器与游戏内观感一致。
+fn match_ingame_cover_tone(rgb: &mut [u8]) {
+    for value in rgb {
+        *value = (f32::from(*value) * 0.85 + 12.6).round().clamp(0.0, 255.0) as u8;
+    }
+}
+
 fn encode_cover_png(width: u32, height: u32, rgb: &[u8]) -> AppResult<Vec<u8>> {
     let mut out = Vec::new();
     let mut encoder = png::Encoder::new(&mut out, width, height);
@@ -142,7 +150,9 @@ pub fn read_save_cover(instance_dir: &Path, file_name: &str) -> AppResult<Vec<u8
     let pixel_len = width as usize * height as usize * 4;
     let mut pixels = vec![0u8; pixel_len];
     file.read_exact(&mut pixels).map_err(|_| missing_cover())?;
-    encode_cover_png(width, height, &rgba_to_rgb(&pixels))
+    let mut rgb = rgba_to_rgb(&pixels);
+    match_ingame_cover_tone(&mut rgb);
+    encode_cover_png(width, height, &rgb)
 }
 
 fn save_parse_error() -> AppError {
@@ -1279,7 +1289,8 @@ mod tests {
         ess.extend_from_slice(&2u32.to_le_bytes());
         ess.extend_from_slice(&1u32.to_le_bytes());
         ess.extend_from_slice(&2u16.to_le_bytes());
-        // Two RGBA pixels: red then green.
+        // Two RGBA pixels: red then green. The extracted cover is tone-mapped
+        // to match how Skyrim's load menu brightens the thumbnail.
         ess.extend_from_slice(&[255, 0, 0, 255, 0, 255, 0, 128]);
         fs::write(saves.join("Cover.ess"), &ess).unwrap();
 
@@ -1290,7 +1301,7 @@ mod tests {
         let info = reader.next_frame(&mut buf).unwrap();
         assert_eq!((info.width, info.height), (2, 1));
         assert_eq!(info.color_type, png::ColorType::Rgb);
-        assert_eq!(&buf[..info.buffer_size()], &[255, 0, 0, 0, 255, 0]);
+        assert_eq!(&buf[..info.buffer_size()], &[229, 13, 13, 13, 229, 13]);
     }
 
     #[test]
