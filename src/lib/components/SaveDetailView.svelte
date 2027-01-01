@@ -13,9 +13,8 @@
     accent: string;
     fileName: string;
     onBack: () => void;
-    onOpenInstance: () => void;
   };
-  let { instanceId, instanceName, accent, fileName, onBack, onOpenInstance }: Props = $props();
+  let { instanceId, instanceName, accent, fileName, onBack }: Props = $props();
 
   let saveDetail = $state<SaveDetail | null>(null);
   let loading = $state(true);
@@ -56,7 +55,7 @@
   <div class="save-detail-top">
     <button class="back-button" onclick={onBack}>
       <Icon name="back" size={15} />
-      {t("返回存档列表")}
+      {t("返回")}
     </button>
   </div>
 
@@ -66,10 +65,6 @@
       <h1 class="page-title">{t("存档详情")}</h1>
       <p class="page-subtitle" title={fileName}>{instanceName} · {fileName}</p>
     </div>
-    <button class="btn" onclick={onOpenInstance}>
-      <Icon name="package" size={15} />
-      {t("进入实例")}
-    </button>
   </div>
 
   {#if loading && !saveDetail}
@@ -86,7 +81,7 @@
         <button class="btn" onclick={() => void load(instanceId, fileName, true)}>
           <Icon name="refresh" size={14} />{t("重试")}
         </button>
-        <button class="btn" onclick={onBack}>{t("返回存档列表")}</button>
+        <button class="btn" onclick={onBack}>{t("返回")}</button>
       </div>
     </section>
   {:else if saveDetail}

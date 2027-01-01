@@ -209,11 +209,6 @@
     detailError = "";
   }
 
-  function openSaveTargetInstance() {
-    const target = saveTarget;
-    if (target) void openInstance(target.instanceId);
-  }
-
   function backFromSaveDetail() {
     const target = saveTarget;
     saveTarget = null;
@@ -539,7 +534,6 @@
         accent={saveTarget.accent}
         fileName={saveTarget.fileName}
         onBack={backFromSaveDetail}
-        onOpenInstance={openSaveTargetInstance}
       />
     {:else if view === "settings" && dashboard}
       <SettingsView
