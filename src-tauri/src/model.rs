@@ -1179,16 +1179,15 @@ pub struct InstanceExportProgress {
     pub total_files: usize,
 }
 
-/// What importing a full instance package would create.
+/// What importing a full instance package would do to the current instance.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstancePackagePreview {
     pub source_name: String,
     pub app_version: String,
     pub exported_at: i64,
-    /// Name offered for the new instance, made unique against existing ones.
-    pub suggested_name: String,
-    pub accent: String,
+    /// Name of the current instance whose content would be replaced.
+    pub target_name: String,
     pub mod_count: usize,
     pub file_count: usize,
     /// Total size of the files that will be extracted.
@@ -1207,7 +1206,7 @@ pub struct InstancePackagePick {
     pub preview: InstancePackagePreview,
 }
 
-/// Result of importing a full instance package as a new instance.
+/// Result of importing a full instance package into the current instance.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstancePackageImportResult {

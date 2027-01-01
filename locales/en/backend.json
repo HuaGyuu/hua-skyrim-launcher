@@ -416,5 +416,7 @@
   "不支持的实例包版本（v{}），当前只支持 v{}": "Unsupported instance package version (v{}); only v{} is supported",
   "实例包内容不一致，可能已损坏": "The instance package is inconsistent and may be damaged",
   "实例包包含不安全的路径：{}": "The instance package contains an unsafe path: {}",
-  "实例包中没有 mods 文件夹，Mod 列表会保留但文件缺失": "The package has no mods folder; the Mod list is kept but its files are missing"
+  "实例包中没有 mods 文件夹，Mod 列表会保留但文件缺失": "The package has no mods folder; the Mod list is kept but its files are missing",
+  "无法读取实例目录": "Failed to read the instance directory",
+  "无法替换当前实例内容：{}": "Failed to replace the current instance's content: {}"
 }

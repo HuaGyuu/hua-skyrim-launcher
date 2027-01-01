@@ -731,8 +731,7 @@ export type InstancePackagePreview = {
   sourceName: string;
   appVersion: string;
   exportedAt: number;
-  suggestedName: string;
-  accent: string;
+  targetName: string;
   modCount: number;
   fileCount: number;
   totalBytes: number;

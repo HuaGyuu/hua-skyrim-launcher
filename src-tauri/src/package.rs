@@ -12,7 +12,7 @@ use crate::model::{
     INSTANCE_PACKAGE_FORMAT, INSTANCE_PACKAGE_VERSION,
 };
 use crate::store::Store;
-use crate::util::{new_id, now_ms, sanitize_accent, sanitize_name, validate_mod_id};
+use crate::util::{new_id, now_ms, validate_mod_id, write_json};
 
 /// Marker entry at the root of every full export archive.
 pub const PACKAGE_MARKER: &str = "hsl-package.json";
@@ -271,9 +271,9 @@ pub fn export<F: FnMut(u64, u64, usize, usize)>(
     })
 }
 
-/// One file of an imported package, relative to the new instance directory.
+/// One file of an imported package, relative to the target instance directory.
 fn archive_entry_path(name: &str) -> AppResult<Option<PathBuf>> {
-    if name == PACKAGE_MARKER || name == "instance.json" {
+    if name.eq_ignore_ascii_case(PACKAGE_MARKER) || name.eq_ignore_ascii_case("instance.json") {
         return Ok(None);
     }
     let normalized = name.replace('\\', "/");
@@ -457,50 +457,12 @@ fn source_name(meta: &InstanceMeta, marker: &InstancePackageMeta) -> String {
     }
 }
 
-/// Picks a name for the imported instance that does not clash with an existing
-/// instance: the original name when free, otherwise with an import suffix.
-fn unique_instance_name(store: &Store, base: &str) -> String {
-    let existing: Vec<String> = store
-        .list_instance_ids()
-        .into_iter()
-        .filter_map(|id| store.load_meta(&id).ok())
-        .map(|meta| meta.name)
-        .collect();
-    let clean: String = base.trim().chars().filter(|c| !c.is_control()).collect();
-    let base = if clean.is_empty() {
-        crate::tr!("导入实例")
-    } else {
-        clean
-    };
-    let truncate = |text: &str, max: usize| -> String { text.chars().take(max).collect() };
-    let first = truncate(&base, 48);
-    if !existing.iter().any(|name| name.eq_ignore_ascii_case(&first)) {
-        return first;
-    }
-    for counter in 1..1000usize {
-        let suffix = if counter == 1 {
-            crate::tr!("（导入）")
-        } else {
-            crate::tr!("（导入 {}）", counter)
-        };
-        let head = truncate(&base, 48usize.saturating_sub(suffix.chars().count()));
-        let candidate = format!("{head}{suffix}");
-        if !existing
-            .iter()
-            .any(|name| name.eq_ignore_ascii_case(&candidate))
-        {
-            return candidate;
-        }
-    }
-    truncate(&base, 48)
-}
-
-/// Reads the package metadata and summarizes what importing it would create.
-pub fn preview(store: &Store, path: &Path) -> AppResult<InstancePackagePreview> {
+/// Reads the package metadata and summarizes what importing it would replace in
+/// the current instance.
+pub fn preview(store: &Store, target_id: &str, path: &Path) -> AppResult<InstancePackagePreview> {
+    let target = store.load_meta(target_id)?;
     let inspection = inspect_archive(path)?;
     let source = source_name(&inspection.meta, &inspection.marker);
-    let suggested_name = unique_instance_name(store, &source);
-    let accent = sanitize_accent(&inspection.meta.accent).unwrap_or_else(|_| "frost".to_string());
     let mut warnings = Vec::new();
     if !inspection.meta.mods.is_empty()
         && !inspection
@@ -516,8 +478,7 @@ pub fn preview(store: &Store, path: &Path) -> AppResult<InstancePackagePreview> 
         source_name: source,
         app_version: inspection.marker.app_version.clone(),
         exported_at: inspection.marker.exported_at,
-        suggested_name,
-        accent,
+        target_name: target.name,
         mod_count: inspection.meta.mods.len(),
         file_count: inspection.file_count,
         total_bytes: inspection.total_bytes,
@@ -588,75 +549,121 @@ fn extract_archive<F: FnMut(u64, u64, usize, usize)>(
     Ok(())
 }
 
-/// Imports a full instance package as a brand-new instance. Mod files, config,
-/// overwrite, tools, presets and snapshots are extracted into a fresh instance
-/// directory; saves and save backups are never imported. The new instance's
-/// `Skyrim.ini` save path and `tools.json` paths are pointed at the new
-/// instance, and the original instance is left untouched.
+/// Imports a full instance package into the current instance, replacing its
+/// Mod files, config, overwrite, tools, presets, snapshots and logs with the
+/// package contents. The instance's identity, its saves, save backups and play
+/// history are kept; `Skyrim.ini` and `tools.json` paths are pointed at this
+/// instance. The package is extracted into a staging directory first and only
+/// swapped in after a complete extraction, so a failure leaves the instance as
+/// it was.
 pub fn import<F: FnMut(u64, u64, usize, usize)>(
     store: &Store,
+    target_id: &str,
     archive_path: &Path,
     mut progress: Option<F>,
 ) -> AppResult<InstancePackageImportResult> {
+    store.ensure_mutable(target_id)?;
+    let target_meta = store.load_meta(target_id)?;
     let inspection = inspect_archive(archive_path)?;
-    let id = new_id("i");
-    let dir = store.instance_dir(&id)?;
-    if dir.exists() {
+    let target_dir = store.instance_dir(target_id)?;
+    let Some(parent) = target_dir.parent() else {
+        return Err(AppError::msg(crate::tr!("无法读取实例目录")));
+    };
+    fs::create_dir_all(parent)
+        .with_context(|| crate::tr!("无法创建目录 {}", parent.display()))?;
+    let staging = parent.join(format!(".import-{}", new_id("i")));
+    let replaced = parent.join(format!(".replaced-{}", new_id("i")));
+    if staging.exists() || replaced.exists() {
         return Err(AppError::msg(crate::tr!("生成的实例标识发生冲突，请重试")));
     }
-    let source = source_name(&inspection.meta, &inspection.marker);
-    let name = sanitize_name(&unique_instance_name(store, &source))?;
-    let accent =
-        sanitize_accent(&inspection.meta.accent).unwrap_or_else(|_| "frost".to_string());
-    store.create_instance_dirs(&dir)?;
+    fs::create_dir_all(&staging)
+        .with_context(|| crate::tr!("无法创建目录 {}", staging.display()))?;
     let build = (|| -> AppResult<()> {
         extract_archive(
             archive_path,
-            &dir,
+            &staging,
             inspection.total_bytes,
             inspection.file_count,
             &mut progress,
         )?;
-        // tools.json stores absolute paths inside the old instance directory;
+        store.create_instance_dirs(&staging)?;
+        // Keep the current instance's saves, save backups and play history.
+        for keep in ["saves", "backups"] {
+            let from = target_dir.join(keep);
+            if from.is_dir() {
+                crate::util::copy_dir_all(&from, &staging.join(keep))?;
+            }
+        }
+        let history = staging.join(crate::playstats::PLAY_HISTORY_FILE);
+        let target_history = target_dir.join(crate::playstats::PLAY_HISTORY_FILE);
+        if target_history.is_file() {
+            fs::copy(&target_history, &history)
+                .with_context(|| crate::tr!("无法复制 {} 到 {}", target_history.display(), history.display()))?;
+        } else if history.is_file() {
+            fs::remove_file(&history)
+                .with_context(|| crate::tr!("无法删除 {}", history.display()))?;
+        }
+        // tools.json stores absolute paths inside the source instance directory;
         // point them at this instance instead (the folder name is the id).
         if !inspection.marker.instance_id.is_empty() {
-            let tools_path = dir.join("tools.json");
+            let tools_path = staging.join("tools.json");
             if tools_path.is_file() {
                 if let Ok(text) = fs::read_to_string(&tools_path) {
-                    let replaced = text.replace(&inspection.marker.instance_id, &id);
-                    if replaced != text {
-                        crate::util::write_text(&tools_path, &replaced)?;
+                    let rewritten =
+                        text.replace(&inspection.marker.instance_id, target_id);
+                    if rewritten != text {
+                        crate::util::write_text(&tools_path, &rewritten)?;
                     }
                 }
             }
         }
-        let ini = dir.join("config").join("Skyrim.ini");
+        let ini = staging.join("config").join("Skyrim.ini");
         if ini.is_file() {
-            crate::inifile::ensure_save_path(&ini, &crate::inifile::virtual_save_folder(&id))?;
+            crate::inifile::ensure_save_path(
+                &ini,
+                &crate::inifile::virtual_save_folder(target_id),
+            )?;
         }
         let meta = InstanceMeta {
-            id: id.clone(),
-            name,
-            accent,
-            created_at: now_ms(),
-            last_played_at: None,
-            steam_saves: false,
-            save_mode: "new".to_string(),
+            id: target_meta.id.clone(),
+            name: target_meta.name.clone(),
+            accent: target_meta.accent.clone(),
+            created_at: target_meta.created_at,
+            last_played_at: target_meta.last_played_at,
+            steam_saves: target_meta.steam_saves,
+            save_mode: target_meta.save_mode.clone(),
             mods: inspection.meta.mods.clone(),
             plugin_order: inspection.meta.plugin_order.clone(),
             disabled_plugins: inspection.meta.disabled_plugins.clone(),
-            play_time_ms: inspection.meta.play_time_ms,
-            save_backup: inspection.meta.save_backup.clone(),
-            auto_snapshot_keep: inspection.meta.auto_snapshot_keep,
+            play_time_ms: target_meta.play_time_ms,
+            save_backup: target_meta.save_backup.clone(),
+            auto_snapshot_keep: target_meta.auto_snapshot_keep,
         };
-        store.save_meta(&meta)?;
+        write_json(&staging.join("instance.json"), &meta)?;
         Ok(())
     })();
     if let Err(error) = build {
-        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&staging);
         return Err(error);
     }
-    let detail = store.instance_detail(&id)?;
+    if let Err(error) = fs::rename(&target_dir, &replaced) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(AppError::msg(crate::tr!(
+            "无法替换当前实例内容：{}",
+            error
+        )));
+    }
+    if let Err(error) = fs::rename(&staging, &target_dir) {
+        let _ = fs::rename(&replaced, &target_dir);
+        let _ = fs::remove_dir_all(&staging);
+        return Err(AppError::msg(crate::tr!(
+            "无法替换当前实例内容：{}",
+            error
+        )));
+    }
+    // Best effort: the old content is no longer needed once the swap succeeded.
+    let _ = fs::remove_dir_all(&replaced);
+    let detail = store.instance_detail(target_id)?;
     Ok(InstancePackageImportResult {
         detail,
         file_count: inspection.file_count,
@@ -920,25 +927,31 @@ mod tests {
     }
 
     #[test]
-    fn import_creates_new_instance_without_saves_and_rewrites_paths() {
+    fn import_replaces_current_instance_content_and_keeps_saves_and_stats() {
         let (temp, store) = setup_store();
-        let dir = setup_instance(&store, "i_source", "来源实例");
+        let source_dir = setup_instance(&store, "i_source", "来源实例");
         let binary: Vec<u8> = (0..=255u8).cycle().take(4096).collect();
-        fs::write(dir.join("mods/m_a/Data/a.esp"), &binary).unwrap();
+        fs::write(source_dir.join("mods/m_a/Data/a.esp"), &binary).unwrap();
         fs::write(
-            dir.join("config/Skyrim.ini"),
+            source_dir.join("config/Skyrim.ini"),
             "[General]\nsLocalSavePath=Saves\\__HSL_i_source__\\\n",
         )
         .unwrap();
-        fs::write(dir.join("tools/pandora/Pandora.exe"), b"exe").unwrap();
+        fs::write(source_dir.join("tools/pandora/Pandora.exe"), b"exe").unwrap();
         fs::write(
-            dir.join("tools.json"),
+            source_dir.join("tools.json"),
             r#"[{"id":"pandora","exe":"D:\\data\\instances\\i_source\\tools\\pandora\\Pandora.exe","cwd":"D:\\data\\instances\\i_source\\tools\\pandora"}]"#,
         )
         .unwrap();
-        fs::write(dir.join("logs/launch.log"), b"log").unwrap();
-        fs::write(dir.join("saves/Save1.ess"), b"secret-save").unwrap();
-        fs::write(dir.join("backups/saves/old/Save1.ess"), b"secret-backup").unwrap();
+        fs::write(source_dir.join("logs/launch.log"), b"log").unwrap();
+        fs::write(source_dir.join("saves/Save1.ess"), b"secret-save").unwrap();
+        fs::write(source_dir.join("backups/saves/old/Save1.ess"), b"secret-backup")
+            .unwrap();
+        fs::write(
+            source_dir.join(crate::playstats::PLAY_HISTORY_FILE),
+            b"source-history",
+        )
+        .unwrap();
         crate::presets::create(&store, "i_source", "ENB", "enb", "").unwrap();
 
         let archive = temp.path().join("source.zip");
@@ -950,14 +963,39 @@ mod tests {
         )
         .unwrap();
 
-        let first_preview = preview(&store, &archive).unwrap();
+        // The target instance already has its own Mods, config, saves and stats.
+        let target_dir = setup_instance(&store, "i_target", "目标实例");
+        let mut target_meta = store.load_meta("i_target").unwrap();
+        target_meta.accent = "gold".to_string();
+        target_meta.created_at = 111;
+        target_meta.last_played_at = Some(222);
+        target_meta.play_time_ms = 12_345;
+        target_meta.save_mode = "copy".to_string();
+        store.save_meta(&target_meta).unwrap();
+        fs::create_dir_all(target_dir.join("mods/m_old")).unwrap();
+        fs::write(target_dir.join("mods/m_a/Data/old.esp"), b"old").unwrap();
+        fs::write(target_dir.join("mods/m_old/old.esp"), b"old").unwrap();
+        fs::write(target_dir.join("overwrite/data/old.esp"), b"old").unwrap();
+        fs::write(target_dir.join("stale.txt"), b"stale").unwrap();
+        fs::write(target_dir.join("saves/SaveT.ess"), b"target-save").unwrap();
+        fs::write(
+            target_dir.join("backups/saves/old/SaveT.ess"),
+            b"target-backup",
+        )
+        .unwrap();
+        fs::write(
+            target_dir.join(crate::playstats::PLAY_HISTORY_FILE),
+            b"target-history",
+        )
+        .unwrap();
+
+        let first_preview = preview(&store, "i_target", &archive).unwrap();
         assert_eq!(first_preview.source_name, "来源实例");
-        // The source instance still exists here, so the imported copy gets a
-        // suffix to keep instance names unique.
-        assert_eq!(first_preview.suggested_name, "来源实例（导入）");
+        assert_eq!(first_preview.target_name, "目标实例");
         assert_eq!(first_preview.mod_count, 1);
-        // config, logs, mod, tool, tools.json, presets.json, preset-active.json
-        assert_eq!(first_preview.file_count, 7);
+        // config, logs, mod, tool, tools.json, presets.json, preset-active.json,
+        // play-history.json
+        assert_eq!(first_preview.file_count, 8);
         assert_eq!(
             first_preview.folders,
             vec!["config", "logs", "mods", "tools"]
@@ -968,20 +1006,25 @@ mod tests {
         let events = RefCell::new(Vec::new());
         let result = import(
             &store,
+            "i_target",
             &archive,
             Some(|done, total, files, all| {
                 events.borrow_mut().push((done, total, files, all));
             }),
         )
         .unwrap();
-        let new_id = result.detail.summary.id.clone();
-        assert_ne!(new_id, "i_source");
-        assert_eq!(result.detail.summary.name, "来源实例（导入）");
+        assert_eq!(result.detail.summary.id, "i_target");
+        assert_eq!(result.detail.summary.name, "目标实例");
+        assert_eq!(result.detail.summary.accent, "gold");
+        assert_eq!(result.detail.summary.created_at, 111);
+        assert_eq!(result.detail.summary.last_played_at, Some(222));
+        assert_eq!(result.detail.summary.play_time_ms, 12_345);
+        assert_eq!(result.detail.summary.save_mode, "copy");
         assert_eq!(result.detail.summary.mod_count, 1);
         assert_eq!(result.detail.mods.len(), 1);
         assert_eq!(result.detail.mods[0].name, "甲");
         assert_eq!(result.detail.mods[0].id, "m_a");
-        assert_eq!(result.detail.summary.save_count, 0);
+        assert_eq!(result.detail.summary.save_count, 1);
         assert_eq!(result.file_count, first_preview.file_count);
         assert_eq!(result.total_bytes, first_preview.total_bytes);
 
@@ -998,57 +1041,63 @@ mod tests {
             )
         );
 
-        let new_dir = store.instance_dir(&new_id).unwrap();
+        let target_dir_now = store.instance_dir("i_target").unwrap();
         assert_eq!(
-            fs::read(new_dir.join("mods/m_a/Data/a.esp")).unwrap(),
+            fs::read(target_dir_now.join("mods/m_a/Data/a.esp")).unwrap(),
             binary
         );
-        assert!(new_dir.join("tools/pandora/Pandora.exe").is_file());
-        assert!(new_dir.join("presets.json").is_file());
-        assert!(new_dir.join("logs/launch.log").is_file());
-        assert!(!new_dir.join(PACKAGE_MARKER).exists());
-        assert!(!new_dir.join("saves/Save1.ess").exists());
-        assert!(!new_dir.join("backups/saves/old/Save1.ess").exists());
+        assert!(!target_dir_now.join("mods/m_a/Data/old.esp").exists());
+        assert!(!target_dir_now.join("mods/m_old").exists());
+        assert!(!target_dir_now.join("overwrite/data/old.esp").exists());
+        assert!(!target_dir_now.join("stale.txt").exists());
+        assert!(target_dir_now.join("tools/pandora/Pandora.exe").is_file());
+        assert!(target_dir_now.join("presets.json").is_file());
+        assert!(target_dir_now.join("logs/launch.log").is_file());
+        assert!(!target_dir_now.join(PACKAGE_MARKER).exists());
+        assert!(!target_dir_now.join("saves/Save1.ess").exists());
+        assert!(!target_dir_now.join("backups/saves/old/Save1.ess").exists());
+        assert!(target_dir_now.join("saves/SaveT.ess").is_file());
+        assert!(target_dir_now.join("backups/saves/old/SaveT.ess").is_file());
+        assert_eq!(
+            fs::read(target_dir_now.join(crate::playstats::PLAY_HISTORY_FILE)).unwrap(),
+            b"target-history"
+        );
 
-        let ini = fs::read_to_string(new_dir.join("config/Skyrim.ini")).unwrap();
-        assert!(ini.contains(&format!("__HSL_{new_id}__")));
+        let ini = fs::read_to_string(target_dir_now.join("config/Skyrim.ini")).unwrap();
+        assert!(ini.contains("__HSL_i_target__"));
         assert!(!ini.contains("__HSL_i_source__"));
         let tools: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(new_dir.join("tools.json")).unwrap())
+            serde_json::from_str(&fs::read_to_string(target_dir_now.join("tools.json")).unwrap())
                 .unwrap();
         let exe = tools[0]["exe"].as_str().unwrap();
-        assert!(exe.contains(&format!("instances\\{new_id}\\tools")));
+        assert!(exe.contains("instances\\i_target\\tools"));
         assert!(!exe.contains("i_source"));
 
-        let meta = store.load_meta(&new_id).unwrap();
-        assert_eq!(meta.id, new_id);
-        assert_eq!(meta.save_mode, "new");
-        assert!(!meta.steam_saves);
+        let meta = store.load_meta("i_target").unwrap();
+        assert_eq!(meta.id, "i_target");
+        assert_eq!(meta.name, "目标实例");
+        assert_eq!(meta.save_mode, "copy");
+        assert_eq!(meta.play_time_ms, 12_345);
         assert_eq!(meta.mods.len(), 1);
-        assert!(meta.created_at > 0);
         // The source instance stays untouched.
-        assert!(dir.join("saves/Save1.ess").is_file());
+        assert!(source_dir.join("saves/Save1.ess").is_file());
+        assert!(source_dir.join("mods/m_a/Data/a.esp").is_file());
 
-        // Importing the same package again picks a unique name and a new id.
-        let second_preview = preview(&store, &archive).unwrap();
-        assert_eq!(second_preview.suggested_name, "来源实例（导入 2）");
-        let second = import(
-            &store,
-            &archive,
-            None::<fn(u64, u64, usize, usize)>,
-        )
-        .unwrap();
-        assert_eq!(second.detail.summary.name, "来源实例（导入 2）");
-        assert_ne!(second.detail.summary.id, new_id);
-        assert_eq!(
-            preview(&store, &archive).unwrap().suggested_name,
-            "来源实例（导入 3）"
-        );
+        // Importing the same package again updates the same instance in place.
+        let second_preview = preview(&store, "i_target", &archive).unwrap();
+        assert_eq!(second_preview.target_name, "目标实例");
+        let second = import(&store, "i_target", &archive, None::<fn(u64, u64, usize, usize)>)
+            .unwrap();
+        assert_eq!(second.detail.summary.id, "i_target");
+        assert_eq!(second.detail.summary.name, "目标实例");
+        assert_eq!(store.list_instance_ids(), vec!["i_source", "i_target"]);
+        assert!(store.instance_dir("i_target").unwrap().join("saves/SaveT.ess").is_file());
     }
 
     #[test]
     fn preview_rejects_non_packages_and_unsafe_entry_paths() {
         let (temp, store) = setup_store();
+        let target_dir = setup_instance(&store, "i_target", "目标实例");
         let plain = temp.path().join("plain.zip");
         {
             let mut writer = zip::ZipWriter::new(File::create(&plain).unwrap());
@@ -1057,10 +1106,18 @@ mod tests {
             writer.write_all(b"hi").unwrap();
             writer.finish().unwrap();
         }
-        let error = preview(&store, &plain).unwrap_err();
+        let error = preview(&store, "i_target", &plain).unwrap_err();
         assert!(error.to_string().contains("不是花际启动器导出的实例包"));
-        assert!(import(&store, &plain, None::<fn(u64, u64, usize, usize)>).is_err());
-        assert!(store.list_instance_ids().is_empty());
+        assert!(import(
+            &store,
+            "i_target",
+            &plain,
+            None::<fn(u64, u64, usize, usize)>
+        )
+        .is_err());
+        // The rejected package leaves the target instance untouched.
+        assert!(target_dir.join("mods/m_a/Data").is_dir());
+        assert_eq!(store.list_instance_ids(), vec!["i_target"]);
 
         assert!(archive_entry_path("../evil.txt").is_err());
         assert!(archive_entry_path("mods/../../evil.txt").is_err());
@@ -1072,6 +1129,7 @@ mod tests {
         assert!(archive_entry_path("Backups/x").unwrap().is_none());
         assert!(archive_entry_path(PACKAGE_MARKER).unwrap().is_none());
         assert!(archive_entry_path("instance.json").unwrap().is_none());
+        assert!(archive_entry_path("INSTANCE.JSON").unwrap().is_none());
         assert_eq!(
             archive_entry_path("mods\\m_a\\Data\\a.esp").unwrap().unwrap(),
             PathBuf::from("mods").join("m_a").join("Data").join("a.esp")
@@ -1081,6 +1139,7 @@ mod tests {
     #[test]
     fn preview_rejects_incomplete_or_mismatched_packages() {
         let (temp, store) = setup_store();
+        setup_instance(&store, "i_target", "目标实例");
         let marker = InstancePackageMeta {
             format: INSTANCE_PACKAGE_FORMAT.to_string(),
             version: INSTANCE_PACKAGE_VERSION,
@@ -1107,19 +1166,19 @@ mod tests {
         };
 
         let missing_meta = write_package("missing.zip", &marker, None);
-        let error = preview(&store, &missing_meta).unwrap_err();
+        let error = preview(&store, "i_target", &missing_meta).unwrap_err();
         assert!(error.to_string().contains("instance.json"));
 
         let source_dir = setup_instance(&store, "i_source", "来源");
         let meta_json = fs::read_to_string(source_dir.join("instance.json")).unwrap();
         let mismatched = write_package("mismatch.zip", &marker, Some(&meta_json));
-        let error = preview(&store, &mismatched).unwrap_err();
+        let error = preview(&store, "i_target", &mismatched).unwrap_err();
         assert!(error.to_string().contains("不一致"));
 
         let mut newer = marker.clone();
         newer.version = INSTANCE_PACKAGE_VERSION + 1;
         let future = write_package("future.zip", &newer, Some(&meta_json));
-        let error = preview(&store, &future).unwrap_err();
+        let error = preview(&store, "i_target", &future).unwrap_err();
         assert!(error.to_string().contains("不支持的实例包版本"));
     }
 }

@@ -1252,12 +1252,16 @@ pub fn export_instance_package(
 }
 
 /// Opens the file dialog for a full instance package (`.zip`) and returns the
-/// chosen path with a preview of the instance it would create.
+/// chosen path with a preview of what importing it would replace in the current
+/// instance.
 #[tauri::command]
 pub fn pick_instance_package_import(
     state: State<'_, AppState>,
+    id: String,
 ) -> Result<Option<crate::model::InstancePackagePick>, String> {
     let store = store(&state);
+    cmd(store.ensure_mutable(&id))?;
+    cmd(store.load_meta(&id))?;
     let Some(path) = rfd::FileDialog::new()
         .set_title(crate::tr!("导入全部内容"))
         .add_filter(crate::tr!("实例包 ZIP"), &["zip"])
@@ -1265,7 +1269,7 @@ pub fn pick_instance_package_import(
     else {
         return Ok(None);
     };
-    let preview = cmd(crate::package::preview(&store, &path))?;
+    let preview = cmd(crate::package::preview(&store, &id, &path))?;
     Ok(Some(crate::model::InstancePackagePick {
         path: path.to_string_lossy().to_string(),
         preview,
@@ -1302,11 +1306,18 @@ fn instance_import_progress(
 pub fn import_instance_package(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
+    id: String,
     path: String,
 ) -> Result<crate::model::InstancePackageImportResult, String> {
     let store = store(&state);
+    cmd(store.ensure_mutable(&id))?;
     let progress = instance_import_progress(app, path.clone());
-    cmd(crate::package::import(&store, Path::new(&path), Some(progress)))
+    cmd(crate::package::import(
+        &store,
+        &id,
+        Path::new(&path),
+        Some(progress),
+    ))
 }
 
 #[tauri::command(async)]

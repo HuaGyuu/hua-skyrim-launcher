@@ -281,7 +281,7 @@
   async function pickPackageImport() {
     if (importingAll || exportingAll) return;
     try {
-      const picked = await api.pickInstancePackageImport();
+      const picked = await api.pickInstancePackageImport(detail.summary.id);
       if (!picked) return;
       packagePick = picked;
       importProgress = null;
@@ -295,16 +295,16 @@
     importingAll = true;
     importProgress = null;
     try {
-      const result = await api.importInstancePackage(packagePick.path);
+      const result = await api.importInstancePackage(detail.summary.id, packagePick.path);
       packagePick = null;
+      onUpdate(result.detail);
       toast.success(
-        t("已导入全部内容：新实例「{0}」，{1} 个文件", [
+        t("已把全部内容导入当前实例「{0}」（{1} 个文件）", [
           result.detail.summary.name,
           result.fileCount
         ]),
         t("导入完成")
       );
-      onOpenInstance(result.detail.summary.id);
     } catch (error) {
       toast.error(errorText(error), t("导入全部内容失败"));
     } finally {
@@ -440,7 +440,7 @@
 <section class="panel panel-pad" style="margin-top:16px;">
   <div class="section-title"><h3>{t("实例导入导出")}</h3></div>
   <p class="modal-copy">
-    {t("导出配置保存 Mod 列表、启用状态、排序、预设与 INI 设置（不含 Mod 文件和存档）；导出全部内容会把实例目录中除存档与存档备份外的文件（含 Mod 文件、配置、覆盖层、工具、快照与日志）打包成 ZIP。导入配置会按 Mod 名称套用到当前实例；导入全部内容会把 ZIP 还原成一个新实例，不导入存档。")}
+    {t("导出配置保存 Mod 列表、启用状态、排序、预设与 INI 设置（不含 Mod 文件和存档）；导出全部内容会把实例目录中除存档与存档备份外的文件（含 Mod 文件、配置、覆盖层、工具、快照与日志）打包成 ZIP。导入配置会按 Mod 名称套用到当前实例；导入全部内容会把 ZIP 还原到当前实例并替换其内容，不导入存档。")}
   </p>
   <div class="form-actions config-actions">
     <button
@@ -449,7 +449,7 @@
       disabled={exporting || exportingAll || importingAll}
     >
       {#if exporting}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
-      <Icon name="download" size={14} />{t("导出配置")}
+      <Icon name="export" size={14} />{t("导出配置")}
     </button>
     <button
       class="btn"
@@ -457,7 +457,7 @@
       disabled={locked || exportingAll || importingAll}
       title={locked ? t("游戏运行中，退出后可修改") : undefined}
     >
-      <Icon name="upload" size={14} />{t("导入配置")}
+      <Icon name="import" size={14} />{t("导入配置")}
     </button>
     <button
       class="btn"
@@ -466,14 +466,15 @@
       title={locked ? t("游戏运行中，退出后可修改") : undefined}
     >
       {#if exportingAll}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
-      <Icon name="download" size={14} />{t("导出全部内容")}
+      <Icon name="export" size={14} />{t("导出全部内容")}
     </button>
     <button
       class="btn"
       onclick={() => void pickPackageImport()}
-      disabled={importingAll || exportingAll}
+      disabled={importingAll || exportingAll || locked}
+      title={locked ? t("游戏运行中，退出后可修改") : undefined}
     >
-      <Icon name="upload" size={14} />{t("导入全部内容")}
+      <Icon name="import" size={14} />{t("导入全部内容")}
     </button>
   </div>
   {#if exportingAll}
@@ -644,9 +645,9 @@
   {#if packagePick && packagePreview}
     <div class="modal-icon-badge"><Icon name="package" size={20} /></div>
     <p class="modal-copy">
-      {t("将把「{0}」的全部内容导入为一个新实例「{1}」。", [
+      {t("将把「{0}」的全部内容导入当前实例「{1}」。", [
         packagePreview.sourceName || t("未知来源"),
-        packagePreview.suggestedName
+        packagePreview.targetName
       ])}
     </p>
     <p class="import-meta">
@@ -675,7 +676,7 @@
     {/each}
     <div class="notice-strip warning" style="margin-top:12px;">
       <Icon name="info" size={15} />
-      <span>{t("实例包不包含存档与存档备份，新实例会从空存档开始，原实例的存档来源不会恢复。导入不会修改当前实例，也不会影响共享游戏本体。")}</span>
+      <span>{t("导入会替换当前实例的 Mod、配置、覆盖层、工具、预设、排序快照与日志；当前实例的存档、存档备份与游玩统计会保留，且不会影响共享游戏本体。")}</span>
     </div>
     {#if importingAll}
       <div class="export-progress" aria-label={t("导入进度")}>
@@ -701,7 +702,11 @@
     {/if}
     <div class="form-actions" style="margin-top:20px;">
       <button class="btn" onclick={() => (packagePick = null)} disabled={importingAll}>{t("取消")}</button>
-      <button class="btn btn-primary" onclick={() => void confirmPackageImport()} disabled={importingAll}>
+      <button
+        class="btn btn-primary"
+        onclick={() => void confirmPackageImport()}
+        disabled={importingAll || locked}
+      >
         {#if importingAll}<span class="spinner" style="width:14px;height:14px;"></span>{/if}
         {importingAll ? t("正在导入…") : t("开始导入")}
       </button>

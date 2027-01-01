@@ -1321,5 +1321,9 @@
   "实例包不包含存档与存档备份，新实例会从空存档开始，原实例的存档来源不会恢复。导入不会修改当前实例，也不会影响共享游戏本体。": "The package does not contain saves or save backups, so the new instance starts with no saves and its save source is not restored. Importing does not modify the current instance or affect the shared game base.",
   "导入进度": "Import progress",
   "正在解压 {0} / {1} 个文件 · {2} / {3}": "Extracting files {0} / {1} · {2} / {3}",
-  "正在准备导入…": "Preparing import…"
+  "正在准备导入…": "Preparing import…",
+  "导出配置保存 Mod 列表、启用状态、排序、预设与 INI 设置（不含 Mod 文件和存档）；导出全部内容会把实例目录中除存档与存档备份外的文件（含 Mod 文件、配置、覆盖层、工具、快照与日志）打包成 ZIP。导入配置会按 Mod 名称套用到当前实例；导入全部内容会把 ZIP 还原到当前实例并替换其内容，不导入存档。": "Export configuration saves the Mod list, enabled states, order, presets, and INI settings (Mod files and saves are not included). Export everything packs every file in the instance folder except saves and save backups (including Mod files, config, overwrite, tools, snapshots, and logs) into a ZIP archive. Import configuration applies a configuration to the current instance by Mod name; Import everything restores a ZIP archive into the current instance and replaces its content, without saves.",
+  "已把全部内容导入当前实例「{0}」（{1} 个文件）": "Imported everything into the current instance \"{0}\" ({1} files)",
+  "将把「{0}」的全部内容导入当前实例「{1}」。": "This imports everything from \"{0}\" into the current instance \"{1}\".",
+  "导入会替换当前实例的 Mod、配置、覆盖层、工具、预设、排序快照与日志；当前实例的存档、存档备份与游玩统计会保留，且不会影响共享游戏本体。": "Importing replaces this instance's Mods, config, overwrite, tools, presets, sort snapshots, and logs; its saves, save backups, and play stats are kept, and the shared game base is untouched."
 }
