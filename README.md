@@ -21,15 +21,19 @@
 
 默认是白色主调 + 天际蓝强调色；设置页可以切换“晴空 / 夜幕”模式，以及蓝、青、紫、金、玫瑰五种强调色。界面支持简体中文与 English，切换后立即生效。
 
-![浅色首页](docs/screenshots/home-light.png)
+![浅色首页：最新存档](docs/screenshots/home-light.png)
 
 ![实例 Mod 页：Mod 面板与文件冲突](docs/screenshots/instance-mods-light.png)
 
 ![Mod 浏览（Nexus Mods）](docs/screenshots/mod-browser-light.png)
 
-![Mod 详情：标签、图集与语言](docs/screenshots/mod-detail-light.png)
+![AI 助手：对话与工具调用](docs/screenshots/ai-chat-light.png)
 
 ![游玩统计：每日游玩时长折线图](docs/screenshots/play-stats-light.png)
+
+![存档详情：角色统计（Misc Stats）](docs/screenshots/save-stats-light.png)
+
+![存储空间：磁盘占用与分类](docs/screenshots/storage-light.png)
 
 ## 功能
 
